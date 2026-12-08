@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">How a point lies in its repositories</title>
+  <desc id="d">In the points repository, a run's directory under the data set's place holds the payload's parts and the manifest, which is written last. The payload is a tar of the frozen catalog, the chunk index and the steps' evidence. The manifest vouches for the chunk index and references the chunks, which lie in the objects repository as one encrypted object each under the same data set's place.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="330" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="16" y="34" width="460" height="280" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="28" y="26" font-size="12" font-weight="700" fill="#8A5700">POINTS REPOSITORY: ONE BUCKET</text>
+  <rect x="556" y="34" width="308" height="280" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="568" y="26" font-size="12" font-weight="700" fill="#8A5700">OBJECTS REPOSITORY: ONE BUCKET</text>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="32" y="50" width="428" height="56" rx="8"/>
+    <rect x="32" y="130" width="428" height="56" rx="8"/>
+    <rect x="48" y="214" width="188" height="84" rx="8"/>
+    <rect x="572" y="50" width="276" height="56" rx="8"/>
+  </g>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="256" y="214" width="188" height="84" rx="8"/>
+    <rect x="572" y="214" width="276" height="84" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="246" y="74">&lt;cluster&gt;/&lt;namespace&gt;/&lt;data set&gt;/</text>
+    <text x="246" y="154">backups/&lt;yyyy&gt;/&lt;mm&gt;/&lt;dd&gt;/&lt;run&gt;/</text>
+    <text x="142" y="240">data/&lt;nnnnn&gt;.age</text>
+    <text x="710" y="74">&lt;cluster&gt;/&lt;namespace&gt;/&lt;data set&gt;/</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="350" y="240">manifest.json</text>
+    <text x="710" y="240">objects/&lt;id&gt;/00000.age</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="246" y="94">the data set's place</text>
+    <text x="246" y="174">one run, named after its start in UTC</text>
+    <text x="142" y="260">the payload, in parts of</text>
+    <text x="142" y="276">at most 32 MiB: catalog,</text>
+    <text x="142" y="292">chunks.json, evidence</text>
+    <text x="710" y="94">the same data set's place</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="350" y="260">written last: sizes,</text>
+    <text x="350" y="276">SHA-256, recipients</text>
+    <text x="710" y="260">one chunk of a file:</text>
+    <text x="710" y="276">compressed, then encrypted</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M246 106V128"/>
+    <path d="M142 186V212"/>
+    <path d="M350 186V212"/>
+    <path d="M710 106V212"/>
+    <path d="M444 256H570"/>
+  </g>
+  <g font-size="12" fill="#1A2133" text-anchor="middle">
+    <text x="516" y="248">references</text>
+  </g>
+</svg>

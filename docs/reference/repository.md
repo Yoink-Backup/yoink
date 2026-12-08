@@ -2,8 +2,13 @@
 
 ## Overview
 
-The backup platform writes every backup into a repository: a bucket of one region and one retention
-class, locked in compliance mode, which is also its catalog (`internal/repository`):
+The platform writes every backup into a repository: a bucket of one region and one retention class, locked in
+compliance mode, which is also its catalog (`internal/repository`). This page describes the keys of a repository, how a
+point's files become chunks, and how the compression is chosen.
+
+![A point's parts and manifest lie in the points repository, and the manifest and its chunk index name the chunks in the objects repository](../figures/reference-repository-layout.svg)
+
+## The keys of a repository
 
 ```text
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts of at most 32 MiB
@@ -12,29 +17,43 @@ class, locked in compliance mode, which is also its catalog (`internal/repositor
 <cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: the points' chunks
 ```
 
-A run is named after its start in UTC (`20261124t101500z`). A backup counts once its manifest exists; nothing is ever
-overwritten or deleted. Each part is an [age](https://age-encryption.org/v1) file of its own, encrypted before it leaves
-the data's namespace to two recipients: the trust zone's escrow key, whose private half lies only in the hosting's
-escrow, and
-the namespace's key, which the broker derives from the cluster's restore master with HKDF-SHA-256 and which the
-scheduled restore tests use. The manifest holds no data and no secret: the data set, the run, the tier and schedule, the
-engine's and tool's versions, the recipients, and each part's size and SHA-256 with the plaintext's.
+- A run is named after its start in UTC (`20261124t101500z`).
+- A backup counts once its manifest exists. Nothing is ever overwritten or deleted.
+- Each part is an [age](https://age-encryption.org/v1) file of its own, encrypted before it leaves the data's namespace
+  to two recipients: the trust zone's escrow key and the namespace's key
+  ([keys and encryption](../security-model.md#keys-and-encryption)).
+- The manifest holds no data and no secret: the data set, the run, the tier and schedule, the engine's and tool's
+  versions, the recipients, and each part's size and SHA-256 with the plaintext's.
 
 ## Chunks and compression
 
-A procedure point's payload is a tar of its frozen catalog, its chunk index `chunks.json` and
-the steps' evidence; it holds no file's bytes. The seal cuts every file of the point into chunks by their content and
-stores each chunk as one object `objects/<id>/00000.age` of the data set's place in the objects repository: compressed,
-then encrypted to the point's recipients, under a random ID. The chunk index names every chunk once (its size and
-SHA-256 as captured, its compression, its stored copy's size, SHA-256, ID, version and write time) and each file's
-chunks in order. The manifest vouches for the index (check `chunks`), lists the chunks' IDs among its `references`,
-which the copier copies to every other site before the manifest and the reader counts, and records `compression`,
-`chunkCount`, `chunksStored`, `chunkBytes` (the distinct chunks' bytes) and `storedBytes` (the bytes the seal stored,
-after compression). A fetch, a restore test and `--offline restore` read each chunk by its version, check its stored
-copy, decompress it, check it and every file against the index, and hand over the files as before; a restore test
-reads every chunk. `--offline restore` of a chunked point needs the region's objects repository beside its
-backups (`--object-bucket <region>/<bucket>`) and writes the tar with the files as `point/<path>`, as an earlier
-point's. Points sealed before chunking hold their files in the tar and restore as they did.
+A procedure point's payload is a tar of its frozen catalog, its chunk index `chunks.json` and the steps' evidence. It
+holds no file's bytes:
+
+1. The seal cuts every file of the point into chunks by their content.
+2. It stores each chunk as one object `objects/<id>/00000.age` of the data set's place in the objects repository:
+   compressed, then encrypted to the point's recipients, under a random ID.
+3. The chunk index names every chunk once (its size and SHA-256 as captured, its compression, its stored copy's size,
+   SHA-256, ID, version and write time) and each file's chunks in order.
+4. The manifest vouches for the index (check `chunks`) and lists the chunks' IDs among its `references`, which the
+   copier copies to every other site before the manifest and the reader counts.
+
+The manifest also records:
+
+| Field | Meaning |
+| --- | --- |
+| `compression` | The compression of the point's chunks |
+| `chunkCount`, `chunksStored` | The point's chunks, and those the seal stored |
+| `chunkBytes` | The distinct chunks' bytes |
+| `storedBytes` | The bytes the seal stored, after compression |
+
+**Reading a point.** A fetch, a restore test and `--offline restore` read each chunk by its version, check its stored
+copy, decompress it, check it and every file against the index, and hand over the files. A restore test reads every
+chunk. `--offline restore` of a chunked point needs the region's objects repository beside its backups
+(`--object-bucket <region>/<bucket>`) and writes the tar with the files as `point/<path>`. Points sealed before
+chunking hold their files in the tar and restore as they did.
+
+### How the seal chunks
 
 | Part | Choice | Why |
 | --- | --- | --- |
@@ -43,16 +62,25 @@ point's. Points sealed before chunking hold their files in the tar and restore a
 | Gear table | derived per namespace from the restore master (HKDF-SHA-256) | The stored sizes do not reveal a known file by its chunk boundaries; a restore needs no such key |
 | Compression | per chunk, before encryption: `zstd` at a level, or `none` | A chunk that compresses to no fewer bytes is stored as it is |
 
-A seal stores only the chunks its data set's newest point lacks. It references a chunk of that point only while the
-stored copy is reusable at the run's start (written at most the reuse window of 30 days, less a day, before it), so
-the objects repository's lock outlasts the run's retention and no key needs a right to extend a lock. The window is
-fixed in the program: the 60-day objects lock it assumes less the 30-day point lock (`ObjectDays` and `PointDays` in
-`internal/repository`). A plan whose objects store at a copy's site locks for less than that copy's retention plus the window fails
-the tiers that name it.
-Extending locks instead would save the copy a seal stores again once per reuse window, but it needs a retention right
-(`PutObjectRetention`) that can lock any object for any time, in compliance mode beyond anyone's reach, at every site.
-Chunks are never shared between data sets: another data set's points may be encrypted to another namespace's key, and
-the broker grants a fetch only the objects of its own data set's points.
+### Which chunks a seal stores
+
+- A seal stores only the chunks its data set's newest point lacks.
+- It references a chunk of that point only while the stored copy is reusable at the run's start: written at most the
+  reuse window of 30 days, less a day, before it. So the objects repository's lock outlasts the run's retention and no
+  key needs a right to extend a lock.
+- The window is fixed in the program: the 60-day objects lock it assumes less the 30-day point lock (`ObjectDays` and
+  `PointDays` in `internal/repository`).
+- A plan whose objects store at a copy's site locks for less than that copy's retention plus the window fails the tiers
+  that name it.
+- Chunks are never shared between data sets: another data set's points may be encrypted to another namespace's key,
+  and the broker grants a fetch only the objects of its own data set's points.
+
+!!! note
+    Extending locks instead would save the copy a seal stores again once per reuse window. It needs a retention right
+    (`PutObjectRetention`) that can lock any object for any time, in compliance mode beyond anyone's reach, at every
+    site, so no key has it.
+
+### Who chooses the compression
 
 The compression comes from the custom resources, the same for every procedure:
 
@@ -64,10 +92,15 @@ The compression comes from the custom resources, the same for every procedure:
 | `BackupProcedure.spec.compression` | procedure author | The compression of the procedure's DataSets, such as `none` for media that is compressed already |
 | `DataSet.spec.compression` | app operator | This DataSet's compression, over the procedure's |
 
-The DataSet's choice wins over the procedure's, which wins over the tier's default; without a tier `compression` the
-default is `zstd` at level 3. A choice of an algorithm the tier does not allow takes the tier's default, a level outside
-its range the nearest level within it. The program's zstd encoder offers four strengths and maps each zstd level to
-the nearest: 1 and 2, 3 to 5, 6 to 9, and 10 and above.
+| Case | Compression used |
+| --- | --- |
+| Several levels choose | The DataSet's choice wins over the procedure's, which wins over the tier's default |
+| The tier has no `compression` | `zstd` at level 3 |
+| A choice names an algorithm the tier does not allow | The tier's default |
+| A choice names a level outside the tier's range | The nearest level within it |
+
+The program's zstd encoder offers four strengths and maps each zstd level to the nearest: 1 and 2, 3 to 5, 6 to 9, and
+10 and above.
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2

@@ -3,10 +3,15 @@
 ## Overview
 
 Every repository is one bucket (or container) of a write-once object storage, its `BackupStore`, which names the driver
-that reaches it in `spec.backend.driver`. The broker, the copier, the reader, the drills, the archive API's catalog,
-the recovery bundle and `yoink --offline` use only the drivers' common interface (`internal/store`), so the copies of one plan may lie on backends of different
-kinds: the capture copy on S3 and an off-site copy on Azure Blob or Google Cloud Storage, for example. The copier copies between any two drivers,
-streaming, with its bounded object workers.
+that reaches it in `spec.backend.driver`: `s3`, `azureBlob` or `gcs`. This page says what the platform asks of a
+backend, which S3-compatible backends qualify, and which key each driver takes.
+
+Every part of the platform uses only the drivers' common interface (`internal/store`): the broker, the copier, the
+reader, the drills, the archive API's catalog, the recovery bundle and `yoink --offline`. So the copies of one plan may
+lie on backends of different kinds, and the copier copies between any two drivers, streaming, with its bounded object
+workers.
+
+## What the platform asks of a backend
 
 The platform asks five things of a backend, which each driver declares as its capabilities:
 
@@ -21,21 +26,24 @@ The platform asks five things of a backend, which each driver declares as its ca
 | The copier's streamed copy | An object moves without being held | Streamed under the source's SHA-256, which the store verifies | Block by block, each under its MD5, committed once the whole matches the SHA-256 | A resumable upload in chunks of 8 MiB, its last chunk sent once the whole matches the SHA-256, with the whole's MD5 |
 | A write over a locked object | The recovery bundle relocks a blob before its lock ends | A new version, locked anew | A new version under the container's policy | Refused until the object's retention ends: the bundle keeps the blob and writes it again once its lock has ended |
 
-A BackupStore's `immutability.mechanism` must be its driver's (`s3ObjectLock`, `azureVersionImmutability`,
-`gcsObjectRetention`), only the
-`s3` driver takes a `region` and an `addressing`, and only `azureBlob` takes `credential: accountKey`: the API server
-refuses any other combination. A driver that lacked one of the five would fail every tier whose plan names its stores.
+The API server refuses a BackupStore that breaks one of these rules:
+
+| Field | Rule |
+| --- | --- |
+| `immutability.mechanism` | Must be its driver's: `s3ObjectLock`, `azureVersionImmutability` or `gcsObjectRetention` |
+| `region`, `addressing` | Only the `s3` driver takes them |
+| `credential: accountKey` | Only `azureBlob` takes it |
+
+A driver that lacked one of the five would fail every tier whose plan names its stores.
 
 !!! note
-    The drivers' tests run against emulators where a trustworthy one exists (Azurite for Azure Blob), which prove the
-    requests, the grants' signatures and the conditional creates, but enforce no retention lock and, for Azurite, keep
-    no versions. No emulator serves Google Cloud Storage's XML API with V4 signatures, preconditions, hashes and Object
-    Retention Lock, so the `gcs` driver's tests run against a stand-in written from Google's documentation
-    (`internal/gcs/gcstest`), which proves the driver against that reading of it, not against the service. The reader
-    checks the lock of every object on the real backend, so a lock that does not hold shows in
-    `yoink_object_lock_wrong`. A driver's status becomes **Verified** with a passing run of the same proofs against
-    the service itself, locks and refused deletes included ([real-service CI](../real-service-ci.md)); until the
-    project's accounts for that run exist, `azureBlob` stands on Azurite and `gcs` on the stand-in.
+    A driver's status becomes **Verified** with a passing run of its proofs against the service itself, locks and
+    refused deletes included ([real-service CI](../real-service-ci.md)). Until the project's accounts for that run
+    exist, `azureBlob` stands on the Azurite emulator, which proves the requests, the grants' signatures and the
+    conditional creates but enforces no retention lock and keeps no versions, and `gcs` on a stand-in written from
+    Google's documentation (`internal/gcs/gcstest`), which proves the driver against that reading of it, not against
+    the service. The reader checks the lock of every object on the real backend, so a lock that does not hold shows in
+    `yoink_object_lock_wrong`.
 
 ## A tier across three backends
 
@@ -114,14 +122,14 @@ spec:
   restoreTests: [{every: 168h, select: [latest], copies: onlineOnly}]
 ```
 
-The broker writes the capture copy through grants of the S3 store, the copier copies each point from it to the Azure
-container and the Google Cloud Storage bucket (the third from the second when the first is unreachable), and a restore
-reads whichever copy it names. The capture site's driver is the broker's (`--driver`), so a plan whose capture copy
-lies on Azure or Google Cloud Storage works alike. `internal/e2e` runs this path against VersityGW, Azurite and the
-Google Cloud Storage stand-in: a point sealed through grants into the S3 store, copied to both, and fetched through
-grants from each copy, restores what was sealed. Without the platform, `yoink --offline` restores from a copy on any
-of the three through its driver ([restore without the platform](restore-without-the-platform.md)), which
-`internal/e2e` also runs against each.
+| Who | Does what |
+| --- | --- |
+| The broker | Writes the capture copy through grants of the S3 store. The capture site's driver is the broker's (`--driver`), so a plan whose capture copy lies on Azure or Google Cloud Storage works alike |
+| The copier | Copies each point from it to the Azure container and the Google Cloud Storage bucket, the third from the second when the first is unreachable |
+| A restore | Reads whichever copy it names |
+| `yoink --offline` | Restores from a copy on any of the three through its driver, without the platform ([restore without the platform](restore-without-the-platform.md)) |
+
+`internal/e2e` runs both paths against VersityGW, Azurite and the Google Cloud Storage stand-in.
 
 ## S3-compatible backends
 
@@ -150,9 +158,8 @@ The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT 
 
 ## Keys of each driver
 
-Each identity's `--key-dir` holds one directory per site (see
-[stores and keys](copier-and-age-reader.md#stores-and-keys)). The files depend on the
-site's driver:
+Each identity's `--key-dir` holds one directory per site
+([stores and keys](copier-and-age-reader.md#stores-and-keys)). The files depend on the site's driver:
 
 | Driver | Files | What the key is |
 | --- | --- | --- |
@@ -161,10 +168,15 @@ site's driver:
 | `azureBlob` (`credential: accountKey`) | `access_key` (the account's name), `secret_key` (its key) | The storage account's key: the weaker option, see below |
 | `gcs` | `access_key` (the HMAC key's ID), `secret_key` (its secret) | An HMAC key of a service account whose IAM role is granted on the site's bucket only |
 
-Without a key directory, on a notebook or in the recovery bundle's Job, the same keys come from the environment:
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` hold a key of two parts of any driver, and `AZURE_TENANT_ID`,
-`AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` (or `AZURE_FEDERATED_TOKEN_FILE`, the file of a federated token) an
-Azure client identity ([restore without the platform](restore-without-the-platform.md)).
+Without a key directory, on a notebook or in the recovery bundle's Job, the same keys come from the environment
+([restore without the platform](restore-without-the-platform.md#keys)):
+
+| Key | Environment |
+| --- | --- |
+| A key of two parts, of any driver | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| An Azure client identity | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`, or `AZURE_FEDERATED_TOKEN_FILE`, the file of a federated token |
+
+### Azure Blob roles
 
 The `azureBlob` driver signs its requests with a bearer token of the identity and its grants with a user delegation
 key, which it asks for with `generateUserDelegationKey` and keeps for up to seven days. A user delegation SAS acts with
@@ -177,11 +189,17 @@ data actions:
 | The copier | `blobs/read` on the containers it reads from, `blobs/add/action` and `blobs/write` on the copies' containers |
 | The age reader, the catalog, the restore identity | `blobs/read` (versions included) |
 
-None of them has `blobs/delete` on a repository, `immutableStorage/runAsSuperUser` or any action on the container or its immutability
-policy. A locked policy cannot be shortened or removed by anyone, these identities included, and a container that holds
-a locked version cannot be deleted. An account key, by contrast, controls the whole account: whoever holds it can
-create containers, change their settings and delete everything the lock does not yet hold. Use `credential:
-accountKey` only where the hosting cannot issue identities.
+- None of them has `blobs/delete` on a repository, `immutableStorage/runAsSuperUser` or any action on the container or
+  its immutability policy.
+- A locked policy cannot be shortened or removed by anyone, these identities included, and a container that holds a
+  locked version cannot be deleted.
+
+!!! warning
+    An account key controls the whole account: whoever holds it can create containers, change their settings and
+    delete everything the lock does not yet hold. Use `credential: accountKey` only where the hosting cannot issue
+    identities.
+
+### Google Cloud Storage roles
 
 The `gcs` driver reaches its bucket through the XML API with an HMAC key of a service account, one per identity, each
 granted a custom role on the site's bucket alone (an IAM condition or a bucket-level binding), never on the project:
@@ -192,7 +210,8 @@ granted a custom role on the site's bucket alone (an IAM condition or a bucket-l
 | The copier | `storage.objects.get` and `storage.objects.list` where a copy reads from, `storage.objects.create` and `storage.objects.list` on the copies' buckets |
 | The age reader, the catalog, the restore identity | `storage.objects.get`, `storage.objects.list` |
 
-None of them has `storage.objects.delete` on a repository, `storage.objects.setRetention`, `storage.objects.overrideUnlockedRetention`
-or any `storage.buckets.*` permission. A `COMPLIANCE` retention can be extended but neither shortened nor removed by
-anyone. Create the bucket with object retention enabled (only its creation can) and Object Versioning on; a locked
-bucket retention policy of the store's days besides is a floor that holds even an object written without a lock.
+- None of them has `storage.objects.delete` on a repository, `storage.objects.setRetention`,
+  `storage.objects.overrideUnlockedRetention` or any `storage.buckets.*` permission.
+- A `COMPLIANCE` retention can be extended but neither shortened nor removed by anyone.
+- Create the bucket with object retention enabled (only its creation can) and Object Versioning on. A locked bucket
+  retention policy of the store's days besides is a floor that holds even an object written without a lock.
