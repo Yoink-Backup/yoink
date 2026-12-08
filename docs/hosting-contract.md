@@ -32,10 +32,22 @@ containers:
 Not every S3-compatible server honours the conditional create and the checksum; check yours against
 [the S3-compatible backends](reference/store-backends.md#s3-compatible-backends) before you place copies on it.
 
-Create one bucket (or container) per **site** and **retention class** (for example a 30-day and a 730-day class at each
-site), plus an objects bucket per site for the objects that points reference (bucket data sets, object sets). Set each
-bucket's default lock to the class's days. A tier's retention must not be longer than the locks of the stores its plan
-uses; the copier refuses such a plan.
+Create one bucket (or container) per **site** and **store class**, and set each bucket's default lock to the class's
+days. A store class is a name you choose; the chart's defaults are `points`, `objects` and `records`
+(`storageCatalog.objectsClass`, `broker.pointsClass`, `broker.recordsClass`), and the reference names classes by their
+locks (`r30`, `r60`, `r730`):
+
+| Bucket | Class (chart default) | Lock | Why |
+| --- | --- | --- | --- |
+| Points, per site of a plan's copies | `points` | At least the longest retention of the copies it holds, for example 30 days | Holds each point's manifest and catalog |
+| Objects, per site of a plan's copies | `objects` | At least the longest retention of those copies plus the reuse window of 30 days, for example 60 days | Holds the chunks of every point's files. A point references an object stored up to 30 days before it instead of storing it again, so the object must outlive the point by that much |
+| Records, at the capture site and any record copy | `records` | As long as you keep restore evidence, for example 730 days | Holds the restore tests' and restores' records |
+| The log bucket (`archive.bucket`), one at the capture site | none | None | The archive API keeps the step logs there and removes them itself |
+| Recovery bundles (`recoveryBundle.stores`), one per failure domain, optional | none | At least the longest retention of the points, no lifecycle rule that expires current versions | Keeps the runtime images and the program that the points need to restore |
+
+A tier's retention must not be longer than the locks of the stores its plan uses, and an objects store must lock 30
+days longer than the retention of the copies at its site; the copier refuses such a plan and fails only the tiers that
+name it.
 
 !!! warning
     A lock that a key can lift is not enough: S3's governance mode, an unlocked Azure policy, a retention other than
@@ -137,6 +149,30 @@ The archive API (`yoink api`) is an aggregated API server behind an `APIService`
 webhook. Both need a serving certificate whose CA the API server trusts. The chart issues them with cert-manager from a CA
 of its own namespace, which cert-manager's CA injector writes into the APIService and the webhook configurations, so
 install cert-manager first.
+
+## Console sign-in
+
+The web console (`web`) holds no identity of its own: every request acts with the person's Kubernetes token. Put your
+sign-in proxy in front of it (`web.ingress` with your ingress's annotations, or your own route to the Service
+`web.service.name`) and have it pass the person's token for the Kubernetes API as `Authorization: Bearer <token>`.
+For a fleet console (`web.fleet`), every cluster's API server must accept those tokens. Without the proxy the console
+answers every request with 401.
+
+## Monitoring
+
+The components serve Prometheus metrics, and the chart renders Prometheus Operator `PodMonitor`s
+(`metrics.podMonitors`) and the platform's alerts as `PrometheusRule`s (`metrics.prometheusRules`). Both are off by
+default; turn them on only where the Prometheus Operator's CRDs are installed, and otherwise scrape the Pods and load
+the rules of `templates/alerts.yaml` your own way. Without the alerts, a failed or missing restore test, a copy that
+does not arrive and a store whose lock is wrong go unnoticed.
+
+## Install order
+
+The chart orders its objects for Argo CD with `argocd.argoproj.io/sync-wave` annotations: the CRDs (`crds.annotations`)
+and the platform's namespaces first, then the cert-manager issuers and certificates and the admission policies, then
+the components. The CRDs are objects of the release (`crds.install`), kept when it is uninstalled (`crds.keep`). A tool
+without sync waves must apply the CRDs, then cert-manager's objects, before the components; with `crds.install: false`,
+apply the build's `crds.yaml` before the release.
 
 ## Escrow
 

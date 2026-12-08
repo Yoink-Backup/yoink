@@ -4,6 +4,8 @@
 
 ## Overview
 
+How the data sets of a kind of store are backed up, restored and verified, for the DataSets of this namespace: the artifacts of a point, the steps of each action with their runtimes, and the bindings through which the steps reach the subject and the target. A ClusterBackupProcedure serves every namespace. Backups and Restores freeze the procedure as they find it, so a point restores with the declarations it was captured with.
+
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `BackupProcedure`
 - Plural: `backupprocedures`
@@ -24,40 +26,40 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.access[].resources.limits` | object | Required. |
 | `spec.actions.access[].resources.limits.cpu` | string | Required. |
 | `spec.actions.access[].resources.limits.memory` | string | Required. |
-| `spec.actions.access[].resources.requests` | object |  |
-| `spec.actions.access[].resources.requests.cpu` | string |  |
-| `spec.actions.access[].resources.requests.memory` | string |  |
+| `spec.actions.access[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.access[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.access[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.actions.access[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.access[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.access[].runtimeRef.name` | string | Required. |
 | `spec.actions.access[].stdout` | object | The file of /work the standard output becomes. Required. |
 | `spec.actions.access[].stdout.file` | string | Required. |
 | `spec.actions.access[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
-| `spec.actions.capture` | list of object |  |
-| `spec.actions.capture[].bind` | string |  |
-| `spec.actions.capture[].env` | map of string |  |
+| `spec.actions.capture` | list of object | The steps that write a point's artifacts, in order: they read the subject through captureBindings and write the files of /point the seal stores. |
+| `spec.actions.capture[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.capture[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.capture[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.capture[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.capture[].failures[].class` | string | Required. |
 | `spec.actions.capture[].failures[].pattern` | string | Required. |
-| `spec.actions.capture[].outputs` | map of object |  |
+| `spec.actions.capture[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.capture[].outputs.*.file` | string | Required. |
 | `spec.actions.capture[].outputs.*.type` | string | Required. One of `string`. |
 | `spec.actions.capture[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
 | `spec.actions.capture[].resources.limits` | object | Required. |
 | `spec.actions.capture[].resources.limits.cpu` | string | Required. |
 | `spec.actions.capture[].resources.limits.memory` | string | Required. |
-| `spec.actions.capture[].resources.requests` | object |  |
-| `spec.actions.capture[].resources.requests.cpu` | string |  |
-| `spec.actions.capture[].resources.requests.memory` | string |  |
-| `spec.actions.capture[].runtimeRef` | object |  |
+| `spec.actions.capture[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.capture[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.capture[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.capture[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.capture[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.capture[].runtimeRef.name` | string | Required. |
 | `spec.actions.capture[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.capture[].stdin` | object |  |
+| `spec.actions.capture[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.capture[].stdin.artifact` | string | Required. |
-| `spec.actions.capture[].stdout` | object |  |
-| `spec.actions.capture[].stdout.artifact` | string |  |
+| `spec.actions.capture[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.capture[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.capture[].stdout.discard` | boolean | One of `true`. |
 | `spec.actions.capture[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
 | `spec.actions.capture[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
@@ -70,22 +72,22 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.close[].forEach.items` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. |
 | `spec.actions.close[].forEach.key` | string | Where an item holds the key a list step's file keeps its output by, such as its ID. |
 | `spec.actions.close[].forEach.where` | object | Leaves out the items whose value at path is not equals, is notEquals, or does not start with prefix. |
-| `spec.actions.close[].forEach.where.equals` | string |  |
-| `spec.actions.close[].forEach.where.notEquals` | string |  |
+| `spec.actions.close[].forEach.where.equals` | string | The value the item's field at path must have. |
+| `spec.actions.close[].forEach.where.notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.close[].forEach.where.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.actions.close[].forEach.where.prefix` | string |  |
+| `spec.actions.close[].forEach.where.prefix` | string | What the item's field at path must start with. |
 | `spec.actions.close[].forEach.whereAll` | list of object | Further conditions of where's form, each of which an item must meet as well, such as a boolean field's value ("true" or "false") and a name it must not have. |
-| `spec.actions.close[].forEach.whereAll[].equals` | string |  |
-| `spec.actions.close[].forEach.whereAll[].notEquals` | string |  |
+| `spec.actions.close[].forEach.whereAll[].equals` | string | The value the item's field at path must have. |
+| `spec.actions.close[].forEach.whereAll[].notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.close[].forEach.whereAll[].path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.actions.close[].forEach.whereAll[].prefix` | string |  |
+| `spec.actions.close[].forEach.whereAll[].prefix` | string | What the item's field at path must start with. |
 | `spec.actions.close[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
 | `spec.actions.close[].resources.limits` | object | Required. |
 | `spec.actions.close[].resources.limits.cpu` | string | Required. |
 | `spec.actions.close[].resources.limits.memory` | string | Required. |
-| `spec.actions.close[].resources.requests` | object |  |
-| `spec.actions.close[].resources.requests.cpu` | string |  |
-| `spec.actions.close[].resources.requests.memory` | string |  |
+| `spec.actions.close[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.close[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.close[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.actions.close[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.close[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.close[].runtimeRef.name` | string | Required. |
@@ -93,8 +95,8 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.close[].stdout.file` | string | Required. |
 | `spec.actions.close[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
 | `spec.actions.extra` | map of list of object | Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with the offline replay's --action &lt;name&gt;, or a switchover plan's procedure step names it. |
-| `spec.actions.extra.*[].bind` | string |  |
-| `spec.actions.extra.*[].env` | map of string |  |
+| `spec.actions.extra.*[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.extra.*[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.extra.*[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.extra.*[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.extra.*[].failures[].class` | string | Required. |
@@ -107,17 +109,17 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.extra.*[].resources.limits` | object | Required. |
 | `spec.actions.extra.*[].resources.limits.cpu` | string | Required. |
 | `spec.actions.extra.*[].resources.limits.memory` | string | Required. |
-| `spec.actions.extra.*[].resources.requests` | object |  |
-| `spec.actions.extra.*[].resources.requests.cpu` | string |  |
-| `spec.actions.extra.*[].resources.requests.memory` | string |  |
-| `spec.actions.extra.*[].runtimeRef` | object |  |
+| `spec.actions.extra.*[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.extra.*[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.extra.*[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.extra.*[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.extra.*[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.extra.*[].runtimeRef.name` | string | Required. |
 | `spec.actions.extra.*[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.extra.*[].stdin` | object |  |
+| `spec.actions.extra.*[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.extra.*[].stdin.artifact` | string | Required. |
-| `spec.actions.extra.*[].stdout` | object |  |
-| `spec.actions.extra.*[].stdout.artifact` | string |  |
+| `spec.actions.extra.*[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.extra.*[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.extra.*[].stdout.discard` | boolean | One of `true`. |
 | `spec.actions.extra.*[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
 | `spec.actions.extra.*[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
@@ -128,18 +130,18 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.inspect[].resources.limits` | object | Required. |
 | `spec.actions.inspect[].resources.limits.cpu` | string | Required. |
 | `spec.actions.inspect[].resources.limits.memory` | string | Required. |
-| `spec.actions.inspect[].resources.requests` | object |  |
-| `spec.actions.inspect[].resources.requests.cpu` | string |  |
-| `spec.actions.inspect[].resources.requests.memory` | string |  |
+| `spec.actions.inspect[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.inspect[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.inspect[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.actions.inspect[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.inspect[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.inspect[].runtimeRef.name` | string | Required. |
 | `spec.actions.inspect[].stdout` | object | The file of /work the standard output becomes: the file externalPoints.copy.inspect reads. Required. |
 | `spec.actions.inspect[].stdout.file` | string | Required. |
 | `spec.actions.inspect[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
-| `spec.actions.into` | list of object |  |
-| `spec.actions.into[].bind` | string |  |
-| `spec.actions.into[].env` | map of string |  |
+| `spec.actions.into` | list of object | The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target store through intoBindings. |
+| `spec.actions.into[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.into[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.into[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. |
 | `spec.actions.into[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.into[].failures[].class` | string | Required. |
@@ -155,24 +157,24 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.into[].materialize.verifyWithin` | string | How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that successive tests read every copy within this time; the objects it writes are always read and checked. Absent, without a restore-test rule in the tier, or in a restore, every object is read. |
 | `spec.actions.into[].materialize.workers` | integer (int32) | How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each requested, twice the CPU and 128 MiB each at most). |
 | `spec.actions.into[].materialize.writtenInventory` | string | A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory ({"objects": \[{"key", "versionId", "size", "sha256"}\]}): every object of the set, or a restore test's sample. The verify steps that read the destination back compare it against this file. |
-| `spec.actions.into[].outputs` | map of object |  |
+| `spec.actions.into[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.into[].outputs.*.file` | string | Required. |
 | `spec.actions.into[].outputs.*.type` | string | Required. One of `string`. |
 | `spec.actions.into[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
 | `spec.actions.into[].resources.limits` | object | Required. |
 | `spec.actions.into[].resources.limits.cpu` | string | Required. |
 | `spec.actions.into[].resources.limits.memory` | string | Required. |
-| `spec.actions.into[].resources.requests` | object |  |
-| `spec.actions.into[].resources.requests.cpu` | string |  |
-| `spec.actions.into[].resources.requests.memory` | string |  |
-| `spec.actions.into[].runtimeRef` | object |  |
+| `spec.actions.into[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.into[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.into[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.into[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.into[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.into[].runtimeRef.name` | string | Required. |
 | `spec.actions.into[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.into[].stdin` | object |  |
+| `spec.actions.into[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.into[].stdin.artifact` | string | Required. |
-| `spec.actions.into[].stdout` | object |  |
-| `spec.actions.into[].stdout.artifact` | string |  |
+| `spec.actions.into[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.into[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.into[].stdout.discard` | boolean | One of `true`. |
 | `spec.actions.into[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
 | `spec.actions.into[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
@@ -185,31 +187,31 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.list[].forEach.items` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. |
 | `spec.actions.list[].forEach.key` | string | Where an item holds the key a list step's file keeps its output by, such as its ID. |
 | `spec.actions.list[].forEach.where` | object | Leaves out the items whose value at path is not equals, is notEquals, or does not start with prefix. |
-| `spec.actions.list[].forEach.where.equals` | string |  |
-| `spec.actions.list[].forEach.where.notEquals` | string |  |
+| `spec.actions.list[].forEach.where.equals` | string | The value the item's field at path must have. |
+| `spec.actions.list[].forEach.where.notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.list[].forEach.where.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.actions.list[].forEach.where.prefix` | string |  |
+| `spec.actions.list[].forEach.where.prefix` | string | What the item's field at path must start with. |
 | `spec.actions.list[].forEach.whereAll` | list of object | Further conditions of where's form, each of which an item must meet as well, such as a boolean field's value ("true" or "false") and a name it must not have. |
-| `spec.actions.list[].forEach.whereAll[].equals` | string |  |
-| `spec.actions.list[].forEach.whereAll[].notEquals` | string |  |
+| `spec.actions.list[].forEach.whereAll[].equals` | string | The value the item's field at path must have. |
+| `spec.actions.list[].forEach.whereAll[].notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.list[].forEach.whereAll[].path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.actions.list[].forEach.whereAll[].prefix` | string |  |
+| `spec.actions.list[].forEach.whereAll[].prefix` | string | What the item's field at path must start with. |
 | `spec.actions.list[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
 | `spec.actions.list[].resources.limits` | object | Required. |
 | `spec.actions.list[].resources.limits.cpu` | string | Required. |
 | `spec.actions.list[].resources.limits.memory` | string | Required. |
-| `spec.actions.list[].resources.requests` | object |  |
-| `spec.actions.list[].resources.requests.cpu` | string |  |
-| `spec.actions.list[].resources.requests.memory` | string |  |
+| `spec.actions.list[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.list[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.list[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.actions.list[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.list[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.list[].runtimeRef.name` | string | Required. |
 | `spec.actions.list[].stdout` | object | The file of /work the standard output becomes. Required. |
 | `spec.actions.list[].stdout.file` | string | Required. |
 | `spec.actions.list[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
-| `spec.actions.prepare` | list of object |  |
-| `spec.actions.prepare[].bind` | string |  |
-| `spec.actions.prepare[].env` | map of string |  |
+| `spec.actions.prepare` | list of object | Steps of a restore that run beside the fetch, before the target and without the point: each may read the live store's credential through prepareBindings, and its secret outputs reach the target's services (files\[\].prepared). |
+| `spec.actions.prepare[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.prepare[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.prepare[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.prepare[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.prepare[].failures[].class` | string | Required. |
@@ -222,17 +224,17 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.prepare[].resources.limits` | object | Required. |
 | `spec.actions.prepare[].resources.limits.cpu` | string | Required. |
 | `spec.actions.prepare[].resources.limits.memory` | string | Required. |
-| `spec.actions.prepare[].resources.requests` | object |  |
-| `spec.actions.prepare[].resources.requests.cpu` | string |  |
-| `spec.actions.prepare[].resources.requests.memory` | string |  |
-| `spec.actions.prepare[].runtimeRef` | object |  |
+| `spec.actions.prepare[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.prepare[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.prepare[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.prepare[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.prepare[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.prepare[].runtimeRef.name` | string | Required. |
 | `spec.actions.prepare[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
 | `spec.actions.prepare[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
 | `spec.actions.recover` | list of object | A recover's steps (spec.recover): they write a fetched point into the data set's own live subject through recoverBindings, and check it there, after the point passed its drill. Each is a command. |
-| `spec.actions.recover[].bind` | string |  |
-| `spec.actions.recover[].env` | map of string |  |
+| `spec.actions.recover[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.recover[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.recover[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. |
 | `spec.actions.recover[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.recover[].failures[].class` | string | Required. |
@@ -248,24 +250,24 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.recover[].materialize.verifyWithin` | string | How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that successive tests read every copy within this time; the objects it writes are always read and checked. Absent, without a restore-test rule in the tier, or in a restore, every object is read. |
 | `spec.actions.recover[].materialize.workers` | integer (int32) | How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each requested, twice the CPU and 128 MiB each at most). |
 | `spec.actions.recover[].materialize.writtenInventory` | string | A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory ({"objects": \[{"key", "versionId", "size", "sha256"}\]}): every object of the set, or a restore test's sample. The verify steps that read the destination back compare it against this file. |
-| `spec.actions.recover[].outputs` | map of object |  |
+| `spec.actions.recover[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.recover[].outputs.*.file` | string | Required. |
 | `spec.actions.recover[].outputs.*.type` | string | Required. One of `string`. |
 | `spec.actions.recover[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
 | `spec.actions.recover[].resources.limits` | object | Required. |
 | `spec.actions.recover[].resources.limits.cpu` | string | Required. |
 | `spec.actions.recover[].resources.limits.memory` | string | Required. |
-| `spec.actions.recover[].resources.requests` | object |  |
-| `spec.actions.recover[].resources.requests.cpu` | string |  |
-| `spec.actions.recover[].resources.requests.memory` | string |  |
-| `spec.actions.recover[].runtimeRef` | object |  |
+| `spec.actions.recover[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.recover[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.recover[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.recover[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.recover[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.recover[].runtimeRef.name` | string | Required. |
 | `spec.actions.recover[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.recover[].stdin` | object |  |
+| `spec.actions.recover[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.recover[].stdin.artifact` | string | Required. |
-| `spec.actions.recover[].stdout` | object |  |
-| `spec.actions.recover[].stdout.artifact` | string |  |
+| `spec.actions.recover[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.recover[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.recover[].stdout.discard` | boolean | One of `true`. |
 | `spec.actions.recover[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
 | `spec.actions.recover[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
@@ -276,16 +278,16 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.release[].resources.limits` | object | Required. |
 | `spec.actions.release[].resources.limits.cpu` | string | Required. |
 | `spec.actions.release[].resources.limits.memory` | string | Required. |
-| `spec.actions.release[].resources.requests` | object |  |
-| `spec.actions.release[].resources.requests.cpu` | string |  |
-| `spec.actions.release[].resources.requests.memory` | string |  |
+| `spec.actions.release[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.release[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.release[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.actions.release[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.release[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.release[].runtimeRef.name` | string | Required. |
 | `spec.actions.release[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
 | `spec.actions.restore` | list of object | For a procedure of External points, the steps make a copy of the point at its maker's, under the name the platform gives it as $(copy.name), in the platform's namespace for external points with the policy's restore credential. They read $(point.id), $(point.location), $(point.outputs.&lt;name&gt;), $(resource.id), the policy's $(source.&lt;name&gt;) and, after the step that writes externalPoints.copy's file, $(copy.id). |
-| `spec.actions.restore[].bind` | string |  |
-| `spec.actions.restore[].env` | map of string |  |
+| `spec.actions.restore[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.restore[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.restore[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. |
 | `spec.actions.restore[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.restore[].failures[].class` | string | Required. |
@@ -297,15 +299,15 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.restore[].forEach.items` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. |
 | `spec.actions.restore[].forEach.key` | string | Where an item holds the key a list step's file keeps its output by, such as its ID. |
 | `spec.actions.restore[].forEach.where` | object | Leaves out the items whose value at path is not equals, is notEquals, or does not start with prefix. |
-| `spec.actions.restore[].forEach.where.equals` | string |  |
-| `spec.actions.restore[].forEach.where.notEquals` | string |  |
+| `spec.actions.restore[].forEach.where.equals` | string | The value the item's field at path must have. |
+| `spec.actions.restore[].forEach.where.notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.restore[].forEach.where.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.actions.restore[].forEach.where.prefix` | string |  |
+| `spec.actions.restore[].forEach.where.prefix` | string | What the item's field at path must start with. |
 | `spec.actions.restore[].forEach.whereAll` | list of object | Further conditions of where's form, each of which an item must meet as well, such as a boolean field's value ("true" or "false") and a name it must not have. |
-| `spec.actions.restore[].forEach.whereAll[].equals` | string |  |
-| `spec.actions.restore[].forEach.whereAll[].notEquals` | string |  |
+| `spec.actions.restore[].forEach.whereAll[].equals` | string | The value the item's field at path must have. |
+| `spec.actions.restore[].forEach.whereAll[].notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.restore[].forEach.whereAll[].path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.actions.restore[].forEach.whereAll[].prefix` | string |  |
+| `spec.actions.restore[].forEach.whereAll[].prefix` | string | What the item's field at path must start with. |
 | `spec.actions.restore[].materialize` | object |  |
 | `spec.actions.restore[].materialize.artifact` | string | Required. |
 | `spec.actions.restore[].materialize.destination` | string | Required. |
@@ -324,24 +326,24 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.restore[].resources.limits` | object | Required. |
 | `spec.actions.restore[].resources.limits.cpu` | string | Required. |
 | `spec.actions.restore[].resources.limits.memory` | string | Required. |
-| `spec.actions.restore[].resources.requests` | object |  |
-| `spec.actions.restore[].resources.requests.cpu` | string |  |
-| `spec.actions.restore[].resources.requests.memory` | string |  |
+| `spec.actions.restore[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.restore[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.restore[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.actions.restore[].restricts` | boolean | For a procedure of External points with an access action: the step whose output first shows the copy restricted, its access list within the policy's allowed addresses: it writes the file externalPoints.copy.state.restricted reads, such as the read of the access list right after the step that sets it. Once it succeeded, the restore holds for 30 seconds before its next step, and the coordinator reads the copy with the access action meanwhile, while the copy is still stable at its maker's; the restore goes on after the hold whatever that reading shows. The steps count the copy exposed until a step's file shows it restricted, so a hold before that step would count too. |
-| `spec.actions.restore[].runtimeRef` | object |  |
+| `spec.actions.restore[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.restore[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.restore[].runtimeRef.name` | string | Required. |
 | `spec.actions.restore[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.restore[].stdin` | object |  |
+| `spec.actions.restore[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.restore[].stdin.artifact` | string | Required. |
-| `spec.actions.restore[].stdout` | object |  |
-| `spec.actions.restore[].stdout.artifact` | string |  |
+| `spec.actions.restore[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.restore[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.restore[].stdout.discard` | boolean | One of `true`. |
 | `spec.actions.restore[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
 | `spec.actions.restore[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
 | `spec.actions.verify` | list of object | For a procedure of External points, the steps read the copy a restore made, in the platform's namespace for external points without any credential of the points' maker: a step that binds the store gets the store's own credential, copied for the run (externalPoints.verifyBinding). They read $(copy.id), $(copy.name), $(copy.outputs.&lt;name&gt;) and the policy's $(source.&lt;name&gt;). |
-| `spec.actions.verify[].bind` | string |  |
-| `spec.actions.verify[].env` | map of string |  |
+| `spec.actions.verify[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
+| `spec.actions.verify[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.verify[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.verify[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.verify[].failures[].class` | string | Required. |
@@ -354,21 +356,21 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.verify[].resources.limits` | object | Required. |
 | `spec.actions.verify[].resources.limits.cpu` | string | Required. |
 | `spec.actions.verify[].resources.limits.memory` | string | Required. |
-| `spec.actions.verify[].resources.requests` | object |  |
-| `spec.actions.verify[].resources.requests.cpu` | string |  |
-| `spec.actions.verify[].resources.requests.memory` | string |  |
-| `spec.actions.verify[].runtimeRef` | object |  |
+| `spec.actions.verify[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.actions.verify[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.actions.verify[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.verify[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.verify[].runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.verify[].runtimeRef.name` | string | Required. |
 | `spec.actions.verify[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.verify[].stdin` | object |  |
+| `spec.actions.verify[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.verify[].stdin.artifact` | string | Required. |
-| `spec.actions.verify[].stdout` | object |  |
-| `spec.actions.verify[].stdout.artifact` | string |  |
+| `spec.actions.verify[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.verify[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.verify[].stdout.discard` | boolean | One of `true`. |
 | `spec.actions.verify[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
 | `spec.actions.verify[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
-| `spec.artifacts` | map of object |  |
+| `spec.artifacts` | map of object | The files of a point, by name: what the capture steps write and the restore, verify, into and recover steps read. |
 | `spec.artifacts.*.allowEmpty` | boolean | Permit zero bytes for this file artifact. |
 | `spec.artifacts.*.inventory` | string |  |
 | `spec.artifacts.*.path` | string |  |
@@ -378,7 +380,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.beside` | object | How a Restore in mode beside restores this kind next to the live data, where the namespace's apps reach it: the coordinator creates a new store of the subject's kind beside the subject and restores the point into it with the into steps (actions.into, through intoBindings from the target, which is the new store). Only data that is inert without its app, such as a database, a bucket or a state file, is safe there; absent means refused, and a kind whose restore needs its own service to run is restored as a drill or a switch. |
 | `spec.beside.store` | object | BackupProcedureBesideStore is the new store a Restore in mode beside creates and restores into: an object of the subject's own API version and kind in the subject's namespace, named &lt;subject&gt;-restore-&lt;the first 8 characters of the Restore's UID&gt; (the subject's name shortened so the name stays within 63 characters), labelled with the Restore's UID, whose spec holds the subject's fields that copy names and nothing else. The coordinator never deletes it: it stays until a person removes it, also when the restore fails. Required. |
 | `spec.beside.store.copy` | list of string | The fields of the subject's spec the new store takes over, such as the instance or class that places it next to the subject and its size, as dot-separated paths below spec; a field the subject does not set stays unset. |
-| `spec.captureBindings` | map of object |  |
+| `spec.captureBindings` | map of object | What a capture step binds: the subject (subjectRef) or one of the DataSet's inputs (inputs.&lt;name&gt;), through a grant and a binding format. |
 | `spec.captureBindings.*.configRef` | string | Required. |
 | `spec.captureBindings.*.from` | string | Required. |
 | `spec.captureBindings.*.grantRef` | string | Required. |
@@ -386,8 +388,8 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.chain.from` | string | The capture output that holds where the point starts. Required. |
 | `spec.chain.to` | string | The capture output that holds where the point ends, which the next point starts at. Required. |
 | `spec.compression` | object | How the seal compresses the points of this procedure's DataSets, within their tier's range, unless a DataSet chooses; the tier's default when unset. Choose none for data that is compressed by nature, such as media. |
-| `spec.compression.algorithm` | string | Required. One of `none`, `zstd`. |
-| `spec.compression.level` | integer (int32) |  |
+| `spec.compression.algorithm` | string | none, or zstd. Required. One of `none`, `zstd`. |
+| `spec.compression.level` | integer (int32) | zstd's level, 1 to 22; 3 when unset. none takes none. |
 | `spec.externalPoints` | object | How the list action's output maps to external points, for a procedure of External points: where each of a point's fields stands in the tool's own JSON. No script lies between the tool and the platform. |
 | `spec.externalPoints.allowPublicVerify` | boolean | Lets the verify steps start while the copy is still reachable publicly, or while no restore step showed that it is not. Without it, a restore whose copy is not shown reachable only privately fails before verify and releases the copy. |
 | `spec.externalPoints.copies` | object | Where the list action's output holds the copies restores made, so that the platform finds a copy whose restore ended without reporting it: it looks for the name it gave the copy. Without it such a copy cannot be found, and the data set warns until a person confirms that it is gone. |
@@ -397,7 +399,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.externalPoints.copies.access.name` | string | The name the object was made under, which must be the copy's name. Required. |
 | `spec.externalPoints.copies.access.public` | object | Holds while the copy is reachable from outside its private network. Without it the copy counts as public. |
 | `spec.externalPoints.copies.access.public.absent` | boolean | Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a tool shows otherwise than expected then counts, for a public condition, as public. |
-| `spec.externalPoints.copies.access.public.equals` | string |  |
+| `spec.externalPoints.copies.access.public.equals` | string | The value at path for which the condition holds. |
 | `spec.externalPoints.copies.access.public.items` | string | The list whose items are looked at; the document itself when unset. |
 | `spec.externalPoints.copies.access.public.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.externalPoints.copies.access.restricted` | object | Where an access step's file holds the copy's access list: a public copy whose every rule admits only the policy's copyAccess.allowedAddresses is restricted; one with a missing, empty or unreadable list is not. |
@@ -410,7 +412,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.externalPoints.copies.name` | string | The name the item was made under. Required. |
 | `spec.externalPoints.copies.public` | object | Holds while the copy is reachable from outside its private network. Without it every listed copy counts as public. |
 | `spec.externalPoints.copies.public.absent` | boolean | Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a tool shows otherwise than expected then counts, for a public condition, as public. |
-| `spec.externalPoints.copies.public.equals` | string |  |
+| `spec.externalPoints.copies.public.equals` | string | The value at path for which the condition holds. |
 | `spec.externalPoints.copies.public.items` | string | The list whose items are looked at; the document itself when unset. |
 | `spec.externalPoints.copies.public.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.externalPoints.copies.restricted` | object | Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted, one without a list there is not. The coordinator lists the copies every minute while one is not dealt with. |
@@ -433,7 +435,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.externalPoints.copy.state.outputs` | map of string | Values of the copy by name, such as its host and port, which the verify, release and close steps read as $(copy.outputs.&lt;name&gt;), and the restore steps after one that wrote the file, as the file stands right before each of them. |
 | `spec.externalPoints.copy.state.public` | object | Holds while the copy is reachable from outside its private network. The copy counts as public until a restore step's output shows that this does not hold; the time from the start of the step that made the copy until then is recorded as the seconds it was exposed. |
 | `spec.externalPoints.copy.state.public.absent` | boolean | Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a tool shows otherwise than expected then counts, for a public condition, as public. |
-| `spec.externalPoints.copy.state.public.equals` | string |  |
+| `spec.externalPoints.copy.state.public.equals` | string | The value at path for which the condition holds. |
 | `spec.externalPoints.copy.state.public.items` | string | The list whose items are looked at; the document itself when unset. |
 | `spec.externalPoints.copy.state.public.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.externalPoints.copy.state.restricted` | object | Where the copy's access list stands: a copy that public holds for is restricted, reachable but not exposed, while every rule of its access list admits only addresses within the policy's copyAccess.allowedAddresses. An access list that is missing, empty or unreadable, or one rule beyond them, leaves it public. A restricted copy passes to verify; a copy that is kept must still be private. |
@@ -464,20 +466,20 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.externalPoints.verifyBinding` | object | The grant and format that give a verify step with bind: store the store's own credential: the grant resolves against the DataSet's store in the DataSet's namespace, and the platform copies exactly the granted keys into its namespace for external points for the verify Job, which owns the copy. |
 | `spec.externalPoints.verifyBinding.configRef` | string | The ClusterBindingFormat that places the granted keys in the step's environment. Required. |
 | `spec.externalPoints.verifyBinding.grantRef` | string | The ClusterBackupGrant that names the store's Secret and its keys. Required. |
-| `spec.inputTypes` | map of object |  |
+| `spec.inputTypes` | map of object | The kinds of the further objects a DataSet of this procedure names in its inputs, by input name. |
 | `spec.inputTypes.*.apiVersion` | string | Required. |
 | `spec.inputTypes.*.kind` | string | Required. |
 | `spec.into` | object | The kinds of existing store a Restore in mode into may restore this kind's final point into, the move of an app's data into a new store of its own; absent means none. Its steps are actions.into, which write into the target through intoBindings. |
 | `spec.into.targetTypes` | list of object | Required. |
 | `spec.into.targetTypes[].apiVersion` | string | Required. |
 | `spec.into.targetTypes[].kind` | string | Required. |
-| `spec.intoBindings` | map of object |  |
+| `spec.intoBindings` | map of object | What an into step binds: the target store of a Restore in mode into or beside, through a grant and a binding format. |
 | `spec.intoBindings.*.configRef` | string | Required. |
 | `spec.intoBindings.*.from` | string | Required. One of `target`. |
 | `spec.intoBindings.*.grantRef` | string | Required. |
-| `spec.parameters` | map of list of string |  |
+| `spec.parameters` | map of list of string | Lists of arguments, by name, that a step's exec expands as $(parameters.&lt;name&gt;\[\*\]); a switchover's procedure step may set them. |
 | `spec.points` | string | Whose the points of the procedure's data sets are. Sealed: the platform's own, which the capture action makes. External: someone else's, such as the snapshots a store's provider takes on its own schedule, which the list action only lists; such a procedure has no capture, and its DataSets' points are External too. One of `Sealed`, `External`. Default: `"Sealed"`. |
-| `spec.prepareBindings` | map of object |  |
+| `spec.prepareBindings` | map of object | What a prepare step binds: the subject (subjectRef), through a grant and a binding format. |
 | `spec.prepareBindings.*.configRef` | string | Required. |
 | `spec.prepareBindings.*.from` | string | Required. One of `subjectRef`. |
 | `spec.prepareBindings.*.grantRef` | string | Required. |
@@ -498,13 +500,13 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.replaces[].uid` | string | The frozen procedure object's uid. |
 | `spec.restoredCount` | object | The output of a restore or verify step that says how many objects the restore wrote. When a restore of this procedure ends with it at "0", the platform says so instead of a plain success: an in-cluster Restore's outcome reason is RestoredNothing, a replay's outcome is RestoredNothing, and a switchover step that ran it records it, so a restore that took nothing of its point is never mistaken for a full one. |
 | `spec.restoredCount.output` | string | Required. |
-| `spec.runtimeRef` | object | Required. |
+| `spec.runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. Required. |
 | `spec.runtimeRef.kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.runtimeRef.name` | string | Required. |
 | `spec.subjectTypes` | list of object | Required. |
 | `spec.subjectTypes[].apiVersion` | string | Required. |
 | `spec.subjectTypes[].kind` | string | Required. |
-| `spec.targetProfileRef` | string |  |
+| `spec.targetProfileRef` | string | The target profile a restore runs against: a RecoveryTargetProfile of the procedure's namespace for a BackupProcedure, a ClusterRecoveryTargetProfile for a ClusterBackupProcedure. |
 
 ## status
 
@@ -515,16 +517,16 @@ What the coordinator found of its replacements (spec.replaces).
 | `status.conditions` | list of object | ReplacementsVerified: True once a restore test of the oldest and the newest retained point of each replaced generation or image of each data set passed, False naming the failed ones, Unknown while they run. |
 | `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
 | `status.conditions[].message` | string | Required. |
-| `status.conditions[].observedGeneration` | integer (int64) |  |
+| `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
 | `status.conditions[].reason` | string | Required. |
 | `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
 | `status.conditions[].type` | string | Required. |
 | `status.observedGeneration` | integer (int64) | The replacement declaration the checks are of: the object's generation. |
 | `status.replacementChecks` | list of object | One restore test per replaced generation or image, data set and point. |
 | `status.replacementChecks[].dataSet` | string | The data set, &lt;namespace&gt;/&lt;name&gt;. Required. |
-| `status.replacementChecks[].message` | string |  |
+| `status.replacementChecks[].message` | string | Why it failed or was skipped. |
 | `status.replacementChecks[].point` | string | The point, by its ID. Required. |
 | `status.replacementChecks[].replaced` | string | What is replaced: "generation &lt;n&gt;" of a procedure (of its UID), or a runtime's image digest. Required. |
 | `status.replacementChecks[].restore` | string | The Restore that tests it, in the data set's namespace. |
-| `status.replacementChecks[].result` | string | Required. One of `Pending`, `Running`, `Succeeded`, `Failed`, `Skipped`. |
+| `status.replacementChecks[].result` | string | How the restore test went; Skipped when the point could not be tested. Required. One of `Pending`, `Running`, `Succeeded`, `Failed`, `Skipped`. |
 | `status.replacementChecks[].which` | string | oldest or newest of the replaced generation's or image's retained points. Required. One of `oldest`, `newest`. |

@@ -18,6 +18,7 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: A BackupRuntime that every namespace's procedures may name.
         properties:
           apiVersion:
             description: |-
@@ -88,6 +89,8 @@ spec:
                 - mountPath
                 type: object
               image:
+                description: 'The runtime''s image: its digest, platform and the sources
+                  it is pulled from.'
                 properties:
                   digest:
                     description: SHA-256 of the resolved platform-specific OCI manifest.
@@ -106,6 +109,8 @@ spec:
                     items:
                       properties:
                         recoveryBundle:
+                          description: The image comes from the recovery bundle the
+                            coordinator keeps, not from a registry.
                           enum:
                           - true
                           type: boolean
@@ -142,10 +147,12 @@ spec:
                 items:
                   properties:
                     digest:
+                      description: The replaced image's digest.
                       maxLength: 71
                       pattern: ^sha256:[0-9a-f]{64}$
                       type: string
                     reason:
+                      description: Why it is replaced, for people.
                       maxLength: 1024
                       minLength: 1
                       type: string
@@ -186,6 +193,7 @@ spec:
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: The generation the status is of.
                       format: int64
                       minimum: 0
                       type: integer
@@ -229,6 +237,7 @@ spec:
                       maxLength: 317
                       type: string
                     message:
+                      description: Why it failed or was skipped.
                       maxLength: 1024
                       type: string
                     point:
@@ -245,6 +254,8 @@ spec:
                       maxLength: 253
                       type: string
                     result:
+                      description: How the restore test went; Skipped when the point
+                        could not be tested.
                       enum:
                       - Pending
                       - Running

@@ -2,8 +2,10 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// BackupProcedure is a part of the BackupProcedure schema.
+// How the data sets of a kind of store are backed up, restored and verified, for the DataSets of this namespace: the
+// artifacts of a point, the steps of each action with their runtimes, and the bindings through which the steps reach
+// the subject and the target. A ClusterBackupProcedure serves every namespace. Backups and Restores freeze the
+// procedure as they find it, so a point restores with the declarations it was captured with.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupprocedures,singular=backupprocedure
@@ -31,8 +33,8 @@ type BackupProcedureList struct {
 	Items []BackupProcedure `json:"items"`
 }
 
-// ---
-// ClusterBackupProcedure is a part of the ClusterBackupProcedure schema.
+// A BackupProcedure that every namespace's DataSets may name, with ClusterBackupRuntimes and a
+// ClusterRecoveryTargetProfile.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupprocedures,singular=clusterbackupprocedure
@@ -97,6 +99,7 @@ type ClusterBackupProcedureList struct {
 type BackupProcedureSpec struct {
 	// +required
 	Actions ProcedureActions `json:"actions"`
+	// The files of a point, by name: what the capture steps write and the restore, verify, into and recover steps read.
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
@@ -112,6 +115,8 @@ type BackupProcedureSpec struct {
 	// and a kind whose restore needs its own service to run is restored as a drill or a switch.
 	// +optional
 	Beside *BackupProcedureBeside `json:"beside,omitempty"`
+	// What a capture step binds: the subject (subjectRef) or one of the DataSet's inputs (inputs.<name>), through a grant
+	// and a binding format.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	CaptureBindings map[string]BackupProcedureCaptureBindingsValue `json:"captureBindings,omitempty"`
@@ -126,6 +131,7 @@ type BackupProcedureSpec struct {
 	// point's fields stands in the tool's own JSON. No script lies between the tool and the platform.
 	// +optional
 	ExternalPoints *ProcedureExternalPoints `json:"externalPoints,omitempty"`
+	// The kinds of the further objects a DataSet of this procedure names in its inputs, by input name.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	InputTypes map[string]BackupProcedureInputTypesValue `json:"inputTypes,omitempty"`
@@ -134,6 +140,7 @@ type BackupProcedureSpec struct {
 	// target through intoBindings.
 	// +optional
 	Into *BackupProcedureInto `json:"into,omitempty"`
+	// What an into step binds: the target store of a Restore in mode into or beside, through a grant and a binding format.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	IntoBindings map[string]BackupProcedureIntoBindingsValue `json:"intoBindings,omitempty"`
@@ -155,6 +162,8 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	RecoverBindings map[string]BackupProcedureCaptureBindingsValue `json:"recoverBindings,omitempty"`
+	// Lists of arguments, by name, that a step's exec expands as $(parameters.<name>[*]); a switchover's procedure step
+	// may set them.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Parameters map[string]BackupProcedureParametersValue `json:"parameters,omitempty"`
@@ -165,6 +174,7 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:default="Sealed"
 	// +optional
 	Points string `json:"points,omitempty"`
+	// What a prepare step binds: the subject (subjectRef), through a grant and a binding format.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	PrepareBindings map[string]BackupProcedurePrepareBindingsValue `json:"prepareBindings,omitempty"`
@@ -179,6 +189,7 @@ type BackupProcedureSpec struct {
 	// +listType=atomic
 	// +optional
 	Replaces []BackupProcedureReplace `json:"replaces,omitempty"`
+	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +required
 	RuntimeRef ProcedureStepRuntimeRef `json:"runtimeRef"`
 	// +kubebuilder:validation:MinItems=1
@@ -188,6 +199,8 @@ type BackupProcedureSpec struct {
 	// +listMapKey=kind
 	// +required
 	SubjectTypes []BackupProcedureInputTypesValue `json:"subjectTypes,omitempty"`
+	// The target profile a restore runs against: a RecoveryTargetProfile of the procedure's namespace for a
+	// BackupProcedure, a ClusterRecoveryTargetProfile for a ClusterBackupProcedure.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
@@ -463,6 +476,7 @@ type ProcedureExternalPointsCondition struct {
 	// tool shows otherwise than expected then counts, for a public condition, as public.
 	// +optional
 	Absent bool `json:"absent,omitempty"`
+	// The value at path for which the condition holds.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Equals string `json:"equals,omitempty"`
@@ -550,6 +564,8 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +optional
 	Access []ProcedureAccessStep `json:"access,omitempty"`
+	// The steps that write a point's artifacts, in order: they read the subject through captureBindings and write the
+	// files of /point the seal stores.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -585,6 +601,8 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +optional
 	Inspect []ProcedureInspectStep `json:"inspect,omitempty"`
+	// The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target
+	// store through intoBindings.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -606,6 +624,8 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +optional
 	List []ProcedureListStep `json:"list,omitempty"`
+	// Steps of a restore that run beside the fetch, before the target and without the point: each may read the live
+	// store's credential through prepareBindings, and its secret outputs reach the target's services (files[].prepared).
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -793,12 +813,15 @@ type ProcedureStepForEach struct {
 type ProcedureStepForEachWhere struct {
 	// +required
 	Path ExternalPointsPath `json:"path,omitempty"`
+	// The value the item's field at path must have.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Equals string `json:"equals,omitempty"`
+	// A value the item's field at path must not have.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	NotEquals string `json:"notEquals,omitempty"`
+	// What the item's field at path must start with.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Prefix string `json:"prefix,omitempty"`
@@ -858,10 +881,12 @@ type ExtraActionSteps []VerifyStep
 // ProcedureStep is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type ProcedureStep struct {
+	// The binding of the phase's bindings whose granted credential the step receives, in its binding format.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	Bind string `json:"bind,omitempty"`
+	// Further environment variables of the step, by name.
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
@@ -878,6 +903,8 @@ type ProcedureStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
+	// The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount
+	// may name. They are recorded with the step.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
@@ -885,10 +912,13 @@ type ProcedureStep struct {
 	// required, and optional requests within them. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file artifact of the point the step reads as its standard input.
 	// +optional
 	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// Where the step's standard output goes: a file artifact of the point, a file of /work, or discard.
 	// +optional
 	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
 	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
@@ -939,6 +969,7 @@ type ProcedureStepOutputsValue struct {
 type ProcedureStepResources struct {
 	// +required
 	Limits ProcedureStepResourcesLimits `json:"limits"`
+	// What the container requests, within its limits; the limits when unset.
 	// +optional
 	Requests *ProcedureStepResourcesRequests `json:"requests,omitempty"`
 }
@@ -959,10 +990,12 @@ type ProcedureStepResourcesLimits struct {
 // ---
 // ProcedureStepResourcesRequests is a part of the BackupProcedure schema.
 type ProcedureStepResourcesRequests struct {
+	// The CPU the container requests, a quantity.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	Cpu string `json:"cpu,omitempty"`
+	// The memory the container requests, a quantity.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
@@ -994,6 +1027,7 @@ type ProcedureStepStdin struct {
 // ProcedureStepStdout is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`[has(self.artifact), has(self.discard), has(self.file)].filter(x, x).size() == 1`,message=`Choose one output artifact, one file of /work or discard.`
 type ProcedureStepStdout struct {
+	// The file artifact of the point the output becomes.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
@@ -1020,10 +1054,12 @@ type ProcedureStepWritablePath string
 // PrepareStep is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type PrepareStep struct {
+	// The binding of the phase's bindings whose granted credential the step receives, in its binding format.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	Bind string `json:"bind,omitempty"`
+	// Further environment variables of the step, by name.
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
@@ -1051,6 +1087,7 @@ type PrepareStep struct {
 	// required, and optional requests within them. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
 	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
@@ -1108,6 +1145,7 @@ type ProcedureRestoreStep struct {
 	// step's own time.
 	// +optional
 	ForEach *ProcedureStepForEach `json:"forEach,omitempty"`
+	// The binding of the phase's bindings whose granted credential the step receives, in its binding format.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
@@ -1120,6 +1158,7 @@ type ProcedureRestoreStep struct {
 	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))`,message=`A step's file lies under /tmp or /work.`
 	// +optional
 	Files map[string]StringUpTo8192 `json:"files,omitempty"`
+	// Further environment variables of the step, by name.
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
@@ -1142,10 +1181,13 @@ type ProcedureRestoreStep struct {
 	// required, and optional requests within them. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file artifact of the point the step reads as its standard input.
 	// +optional
 	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// Where the step's standard output goes: a file artifact of the point, a file of /work, or discard.
 	// +optional
 	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
 	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
@@ -1175,10 +1217,12 @@ type ProcedureRestoreStep struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs) || has(self.seedFromImage))`,message=`A materialization step takes only its own settings.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type ProcedureIntoStep struct {
+	// The binding of the phase's bindings whose granted credential the step receives, in its binding format.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	Bind string `json:"bind,omitempty"`
+	// Further environment variables of the step, by name.
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
@@ -1197,6 +1241,8 @@ type ProcedureIntoStep struct {
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
 	// +optional
 	Materialize *ProcedureRestoreStepMaterialize `json:"materialize,omitempty"`
+	// The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount
+	// may name. They are recorded with the step.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
@@ -1204,10 +1250,13 @@ type ProcedureIntoStep struct {
 	// required, and optional requests within them. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file artifact of the point the step reads as its standard input.
 	// +optional
 	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// Where the step's standard output goes: a file artifact of the point, a file of /work, or discard.
 	// +optional
 	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
 	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
@@ -1306,6 +1355,7 @@ type ProcedureRestoreStepMaterializeSample struct {
 // VerifyStep is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type VerifyStep struct {
+	// The binding of the phase's bindings whose granted credential the step receives, in its binding format.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
@@ -1317,6 +1367,7 @@ type VerifyStep struct {
 	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))`,message=`A step's file lies under /tmp or /work.`
 	// +optional
 	Files map[string]StringUpTo8192 `json:"files,omitempty"`
+	// Further environment variables of the step, by name.
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
@@ -1337,10 +1388,13 @@ type VerifyStep struct {
 	// required, and optional requests within them. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file artifact of the point the step reads as its standard input.
 	// +optional
 	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// Where the step's standard output goes: a file artifact of the point, a file of /work, or discard.
 	// +optional
 	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
 	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):

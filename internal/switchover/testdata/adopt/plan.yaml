@@ -36,7 +36,6 @@ spec:
     defaults: {point: final}
     map:
       - {from: search/index-volume, to: search/index-volume}
-    unmapped: skip
   phases:
     provision:
       steps:

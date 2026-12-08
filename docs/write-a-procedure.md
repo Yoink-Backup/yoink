@@ -39,6 +39,11 @@ needs `empty.sql`, which fails when the restore target already holds relations.
 
 For your store, replace the digest and registry with your tool's upstream image and the items with your scripts.
 
+The procedure declares two more runtimes beside it in `sharedRuntimes`: `postgres-17-server`, the same image without
+files, which the recovery service below runs with its own entrypoint, and `python-3`, the upstream Python image with
+the procedure's `compare.py` at `/procedure`, which the last verify step runs in. Declare each image your steps or
+services name as a runtime of its own, as above.
+
 ## 2. Give the steps the store's credential
 
 A step never names a Secret. A grant says, per kind of store, which Secret holds the credential and which keys a
@@ -229,13 +234,17 @@ procedureCatalog:
     postgres:
       subjects:
         - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase, bindingRef: postgres-connection}
+      procedureRef: {kind: ClusterBackupProcedure, name: postgres-logical-v2}
       instanceAnnotation: {key: yoink-backup.org/enrollment, values: [enabled, disabled]}
       namespaceAnnotation: {key: yoink-backup.org/postgres, values: [enabled]}
       defaultEnrollment:
         otherwise: enabled
+      tierAssignment:
+        otherwise: standard
 ```
 
-The shipped policy names `postgres-logical-v2` as its `procedureRef`; name your procedure there.
+`procedureRef` names the procedure every selected store gets; name yours there. `tierAssignment` gives a store the
+tier no annotation chooses: `standard` here, one of your `BackupTier`s.
 
 ## 9. Install and try it
 

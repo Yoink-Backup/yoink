@@ -17,6 +17,9 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          How a procedure step receives a binding's granted credential: the environment variables each granted key becomes and
+          where its files, token and volume appear. A procedure's binding names a format (configRef) beside its grant.
         properties:
           apiVersion:
             description: |-
@@ -38,6 +41,7 @@ spec:
           spec:
             properties:
               description:
+                description: What the format gives a step, for people.
                 maxLength: 1024
                 type: string
               env:

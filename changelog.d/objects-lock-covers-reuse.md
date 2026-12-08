@@ -1,0 +1,1 @@
+- A plan whose objects store at a copy's site locks for less than the copy's retention plus the reuse window of 30 days fails the tiers that name it: a point references objects stored up to 30 days before it, which would otherwise expire before the point. The kind lab's objects stores lock 31 days.

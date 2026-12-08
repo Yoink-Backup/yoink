@@ -17,6 +17,10 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          A service a restore's target runs, such as a database server, that every namespace's target profiles may name: its
+          runtime, port, data volume, readiness check, generated credentials and the outputs the profile's bindings take from
+          it. A RecoveryService is the same for one namespace.
         properties:
           apiVersion:
             description: |-
@@ -67,10 +71,13 @@ spec:
                       additionalProperties:
                         maxLength: 512
                         type: string
+                      description: 'A binding output: each key a step receives and
+                        its value.'
                       maxProperties: 16
                       minProperties: 1
                       type: object
                     value:
+                      description: A value output, the scalar $(target.<binding>).
                       maxLength: 512
                       type: string
                   type: object
@@ -86,6 +93,7 @@ spec:
                 minimum: 1
                 type: integer
               readiness:
+                description: How the coordinator knows the service serves.
                 properties:
                   exec:
                     description: The command, run in the service's container, that
@@ -126,12 +134,16 @@ spec:
                     - memory
                     type: object
                   requests:
+                    description: What the container requests, within its limits; the
+                      limits when unset.
                     properties:
                       cpu:
+                        description: The CPU the container requests, a quantity.
                         maxLength: 32
                         minLength: 1
                         type: string
                       memory:
+                        description: The memory the container requests, a quantity.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -158,6 +170,7 @@ spec:
                     - ClusterBackupRuntime
                     type: string
                   name:
+                    description: The runtime's name.
                     maxLength: 253
                     pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                     type: string

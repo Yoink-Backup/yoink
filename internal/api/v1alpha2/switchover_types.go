@@ -5,7 +5,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ---
 // SwitchoverPlan is one cluster switchover: its mode, its source and target clusters, the bindings it needs, the
 // object restore's policy, the data it moves and the steps of each phase (docs/switchover.md). The offline program
 // reads it from files (yoink --offline switchover); applying it to a cluster only validates it.
@@ -58,8 +57,11 @@ type SwitchoverPlanSpec struct {
 	// +listMapKey=name
 	// +optional
 	Bindings []SwitchoverPlanBinding `json:"bindings,omitempty"`
+	// How the run restores the source's Kubernetes objects: the policy documents that classify them and what an unmatched
+	// object does.
 	// +optional
 	Objects *SwitchoverPlanObjects `json:"objects,omitempty"`
+	// The data sets the run moves: each pair of map restores a source data set's point into a target data set.
 	// +optional
 	Data *SwitchoverPlanData `json:"data,omitempty"`
 	// +required
@@ -193,15 +195,14 @@ type SwitchoverPlanData struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
+	// What every pair takes unless a step says otherwise.
 	// +optional
 	Defaults *SwitchoverPlanDataDefaults `json:"defaults,omitempty"`
+	// The pairs of source and target data sets, <namespace>/<data set> each; a data set the map does not name is not
+	// restored.
 	// +kubebuilder:validation:MaxItems=256
 	// +optional
 	Map []SwitchoverPlanDataPair `json:"map,omitempty"`
-	// What happens to a source data set the map does not name.
-	// +kubebuilder:validation:Enum=fail;skip
-	// +optional
-	Unmapped string `json:"unmapped,omitempty"`
 }
 
 // ---
@@ -230,17 +231,22 @@ type SwitchoverPlanDataPair struct {
 // ---
 // SwitchoverPlanPhases is a part of the SwitchoverPlan schema.
 type SwitchoverPlanPhases struct {
+	// Builds and readies the target.
 	// +optional
 	Provision *SwitchoverPlanPhase `json:"provision,omitempty"`
+	// Restores the objects and the data into the target.
 	// +optional
 	Restore *SwitchoverPlanPhase `json:"restore,omitempty"`
+	// Checks the target before anything moves to it.
 	// +optional
 	Precheck *SwitchoverPlanPhase `json:"precheck,omitempty"`
 	// adopt only.
 	// +optional
 	Freeze *SwitchoverPlanPhase `json:"freeze,omitempty"`
+	// Moves the traffic and the names to the target.
 	// +optional
 	Activate *SwitchoverPlanPhase `json:"activate,omitempty"`
+	// Checks the target after it took over.
 	// +optional
 	Verify *SwitchoverPlanPhase `json:"verify,omitempty"`
 	// Never part of run: its own command.
@@ -318,6 +324,7 @@ type SwitchoverPlanStep struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Network string `json:"network,omitempty"`
+	// How long an action step may run; one hour when unset.
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 	// A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
@@ -376,7 +383,6 @@ type SwitchoverPlanStep struct {
 	Phrase string `json:"phrase,omitempty"`
 }
 
-// ---
 // SwitchoverAction is one reusable step of a switchover: a runtime, a command, its parameters, the bindings it
 // needs, its outputs, and optionally a check and an undo (docs/switchover.md).
 //
@@ -427,6 +433,7 @@ type SwitchoverActionSpec struct {
 	// Takes back what run did, from run's record (/work/record.json).
 	// +optional
 	Undo *SwitchoverActionCommand `json:"undo,omitempty"`
+	// What the action reports, each a file of /work/out: a value later steps name, or a binding.
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=map
 	// +listMapKey=name
@@ -484,6 +491,7 @@ type SwitchoverActionParameter struct {
 	// The value when a step sets none; without one the parameter is required.
 	// +optional
 	Default *apiextensionsv1.JSON `json:"default,omitempty"`
+	// What the parameter means, for the plan's review.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Description string `json:"description,omitempty"`
@@ -533,7 +541,6 @@ func init() {
 	knownTypes = append(knownTypes, &SwitchoverPlan{}, &SwitchoverPlanList{}, &SwitchoverAction{}, &SwitchoverActionList{})
 }
 
-// ---
 // Switchover is the record of one switchover run, which the run writes into its target cluster when it ends: its
 // phases and steps as they ran, who confirmed what, and its outcome, without any output marked secret. The console
 // lists it as it lists restores.
@@ -575,6 +582,7 @@ type SwitchoverSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	Plan string `json:"plan,omitempty"`
+	// The SHA-256 of the plan the run ran.
 	// +kubebuilder:validation:MaxLength=71
 	// +optional
 	PlanDigest string `json:"planDigest,omitempty"`
@@ -591,14 +599,17 @@ type SwitchoverSpec struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Outcome string `json:"outcome,omitempty"`
+	// When the run started.
 	// +optional
 	Started *metav1.Time `json:"started,omitempty"`
+	// When the run ended.
 	// +optional
 	Ended *metav1.Time `json:"ended,omitempty"`
 	// The points the run took, by data set.
 	// +kubebuilder:validation:MaxProperties=256
 	// +optional
 	Points map[string]string `json:"points,omitempty"`
+	// The phases as they ran, in order.
 	// +kubebuilder:validation:MaxItems=10
 	// +optional
 	Phases []SwitchoverPhaseRecord `json:"phases,omitempty"`
@@ -613,6 +624,7 @@ type SwitchoverPhaseRecord struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	State string `json:"state,omitempty"`
+	// The phase's steps as they ran.
 	// +kubebuilder:validation:MaxItems=32
 	// +optional
 	Steps []SwitchoverStepRecord `json:"steps,omitempty"`
@@ -627,15 +639,18 @@ type SwitchoverStepRecord struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Type string `json:"type,omitempty"`
+	// The action or the procedure's action the step ran.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Action string `json:"action,omitempty"`
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	State string `json:"state,omitempty"`
+	// Why the step failed.
 	// +kubebuilder:validation:MaxLength=4096
 	// +optional
 	Error string `json:"error,omitempty"`
+	// How often the step ran.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Attempts int `json:"attempts,omitempty"`
@@ -643,6 +658,7 @@ type SwitchoverStepRecord struct {
 	// +kubebuilder:validation:MaxProperties=16
 	// +optional
 	Outputs map[string]StringUpTo8192 `json:"outputs,omitempty"`
+	// Who confirmed the step, and when.
 	// +kubebuilder:validation:MaxItems=4
 	// +optional
 	Confirmations []SwitchoverConfirmation `json:"confirmations,omitempty"`

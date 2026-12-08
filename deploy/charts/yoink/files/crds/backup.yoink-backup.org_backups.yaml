@@ -30,6 +30,10 @@ spec:
     name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          One run that captures a data set's point: the coordinator's scheduler creates one per slot of the tier, a person one
+          with yoink backup or the console. The coordinator freezes the procedure's declarations, runs the capture steps as
+          Jobs in the data's namespace and seals the point; the status shows the steps and the sealed point.
         properties:
           apiVersion:
             description: |-
@@ -78,6 +82,7 @@ spec:
                   the run captures.
                 properties:
                   name:
+                    description: The DataSet's name.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -101,13 +106,16 @@ spec:
                   coordinator's scheduler records.
                 properties:
                   every:
+                    description: The tier's cadence as it names it, such as 6h.
                     maxLength: 16
                     minLength: 2
                     type: string
                   slot:
+                    description: The slot's start.
                     format: date-time
                     type: string
                   tier:
+                    description: The tier.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -123,9 +131,11 @@ spec:
                   authenticated them; admission stamps it and refuses another.
                 properties:
                   reason:
+                    description: Why the person stopped the run, in their words.
                     maxLength: 1024
                     type: string
                   requestedBy:
+                    description: The person who stopped it.
                     maxLength: 256
                     minLength: 1
                     type: string
@@ -168,12 +178,17 @@ spec:
           status:
             properties:
               catalog:
+                description: The SHA-256 of the run's frozen catalog, which the coordinator
+                  keeps in its journal and reads back by it.
                 pattern: ^sha256:[0-9a-f]{64}$
                 type: string
               finishedAt:
+                description: When the run ended.
                 format: date-time
                 type: string
               message:
+                description: The platform's words on how the run ended or what it
+                  waits for.
                 maxLength: 32768
                 type: string
               notReadyAtFailure:
@@ -201,12 +216,15 @@ spec:
                   run that holds it and its plaintext size.
                 properties:
                   bytes:
+                    description: The point's plaintext size.
                     minimum: 0
                     type: integer
                   id:
+                    description: The point's ID, sha256:<its manifest's SHA-256>.
                     pattern: ^sha256:[0-9a-f]{64}$
                     type: string
                   run:
+                    description: The repository run that holds the point.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -219,9 +237,11 @@ spec:
                   later generation may replace (spec.replaces).
                 properties:
                   digest:
+                    description: The SHA-256 of its spec.
                     pattern: ^sha256:[0-9a-f]{64}$
                     type: string
                   generation:
+                    description: The procedure's generation.
                     format: int64
                     minimum: 1
                     type: integer
@@ -231,12 +251,15 @@ spec:
                     - ClusterBackupProcedure
                     type: string
                   name:
+                    description: The procedure's name.
                     maxLength: 253
                     type: string
                   namespace:
+                    description: A BackupProcedure's namespace.
                     maxLength: 63
                     type: string
                   uid:
+                    description: The procedure's UID.
                     maxLength: 64
                     type: string
                 required:
@@ -253,6 +276,8 @@ spec:
                 pattern: ^sha256:[0-9a-f]{64}$
                 type: string
               reason:
+                description: The failure class or the reason the run waits, such as
+                  SubjectNotReady.
                 maxLength: 64
                 pattern: ^[A-Z][A-Za-z]*$
                 type: string
@@ -265,9 +290,11 @@ spec:
                     by its pinned manifest digest and platform.
                   properties:
                     digest:
+                      description: The image's manifest digest.
                       pattern: ^sha256:[0-9a-f]{64}$
                       type: string
                     platform:
+                      description: The image's platform, such as linux/amd64.
                       maxLength: 64
                       type: string
                   required:
@@ -286,6 +313,7 @@ spec:
                     kind, namespace (a BackupRuntime''s), name and image digest.'
                   properties:
                     digest:
+                      description: Its image's digest.
                       pattern: ^sha256:[0-9a-f]{64}$
                       type: string
                     kind:
@@ -294,9 +322,11 @@ spec:
                       - ClusterBackupRuntime
                       type: string
                     name:
+                      description: The runtime's name.
                       maxLength: 253
                       type: string
                     namespace:
+                      description: A BackupRuntime's namespace.
                       maxLength: 63
                       type: string
                   required:
@@ -308,6 +338,7 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               startedAt:
+                description: When the run's first step started.
                 format: date-time
                 type: string
               stepImage:
@@ -315,9 +346,11 @@ spec:
                 maxLength: 512
                 type: string
               steps:
+                description: Every attempt of every step, by phase, index and attempt.
                 items:
                   properties:
                     attempt:
+                      description: The attempt, from 1.
                       minimum: 1
                       type: integer
                     attempts:
@@ -328,30 +361,41 @@ spec:
                       items:
                         properties:
                           container:
+                            description: The container that ended the attempt.
                             maxLength: 63
                             type: string
                           exitCode:
+                            description: Its exit code.
                             format: int32
                             type: integer
                           finishedAt:
+                            description: When it ended.
                             format: date-time
                             type: string
                           message:
+                            description: The container's or the Pod's message.
                             maxLength: 4096
                             type: string
                           node:
+                            description: The node the Pod ran on.
                             maxLength: 253
                             type: string
                           pod:
+                            description: The Pod.
                             maxLength: 253
                             type: string
                           reason:
+                            description: |-
+                              The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted,
+                              DeadlineExceeded).
                             maxLength: 1024
                             type: string
                           signal:
+                            description: The signal that ended the container.
                             format: int32
                             type: integer
                           startedAt:
+                            description: When the Pod started.
                             format: date-time
                             type: string
                         required:
@@ -360,28 +404,36 @@ spec:
                       maxItems: 16
                       type: array
                     digest:
+                      description: 'The step''s digest: the SHA-256 of the request
+                        it ran, which the next step''s request pins.'
                       pattern: ^sha256:[0-9a-f]{64}$
                       type: string
                     finishedAt:
+                      description: When the attempt ended.
                       format: date-time
                       type: string
                     index:
+                      description: The step's place in its phase, from 1.
                       minimum: 1
                       type: integer
                     job:
+                      description: The Job that ran the step.
                       maxLength: 253
                       minLength: 1
                       type: string
                     message:
+                      description: The platform's words on how the step ended.
                       maxLength: 32768
                       type: string
                     outputs:
                       additionalProperties:
                         maxLength: 8192
                         type: string
+                      description: The step's string outputs.
                       maxProperties: 64
                       type: object
                     phase:
+                      description: The phase the step belongs to.
                       enum:
                       - capture
                       - seal
@@ -389,13 +441,16 @@ spec:
                       - verify
                       type: string
                     reason:
+                      description: The failure class of a failed step.
                       maxLength: 64
                       pattern: ^[A-Z][A-Za-z]*$
                       type: string
                     startedAt:
+                      description: When the attempt started.
                       format: date-time
                       type: string
                     state:
+                      description: Prepared, Released to run, or how it ended.
                       enum:
                       - Prepared
                       - Released
@@ -404,14 +459,19 @@ spec:
                       - Stopped
                       type: string
                     stdout:
+                      description: 'The file the step wrote its standard output to:
+                        its path, length and SHA-256.'
                       properties:
                         bytes:
+                          description: Its length.
                           minimum: 0
                           type: integer
                         digest:
+                          description: Its SHA-256.
                           pattern: ^sha256:[0-9a-f]{64}$
                           type: string
                         path:
+                          description: Its path.
                           maxLength: 512
                           type: string
                       required:

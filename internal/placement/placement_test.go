@@ -243,6 +243,38 @@ func TestAPointSiteNeedsAnObjectsStore(t *testing.T) {
 	}
 }
 
+// A point references objects stored up to repository.ReuseDays before its run, so the objects store at each copy's
+// site must lock them for that window and the copy's retention besides: a referenced object never expires before the
+// point that needs it.
+func TestAnObjectsStoreLocksTheReuseWindowAndTheRetention(t *testing.T) {
+	for name, c := range map[string]struct {
+		objectDays int64
+		keep       string
+		refused    bool
+	}{
+		"60 days hold 30 days of retention": {60, "30d", false},
+		"45 days hold 15 days":              {45, "15d", false},
+		"45 days do not hold 16 days":       {45, "16d", true},
+		"20 days hold no retention":         {20, "1d", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objects := append(fixture(), backupStore("site-d-r30", "site-d", 30, "virtualHosted"),
+				backupStore("site-d-r60", "site-d", c.objectDays, "virtualHosted"),
+				site("site-d", "domain-d", map[string]any{"r30": "site-d-r30", "r60": "site-d-r60"}),
+				plan("p", copyOf("primary", "site-a", "r30", "capture"), copyOf("x", "site-d", "r30", "primary")),
+				strategy("s", c.keep, "primary", "x"), tier("t2", "p", "s"))
+			p, err := read(t, objects, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = p.PlanOf("t2")
+			if c.refused != (err != nil) || (c.refused && !strings.Contains(err.Error(), "objects store site-d-r60")) {
+				t.Errorf("PlanOf(t2) error = %v; refused %v", err, c.refused)
+			}
+		})
+	}
+}
+
 func TestReadNeedsTheCaptureSiteAndTheDefaultTier(t *testing.T) {
 	for name, o := range map[string]Options{
 		"unknown capture site": {CaptureSite: "site-z", DefaultTier: "t1", ObjectsClass: "r60"},

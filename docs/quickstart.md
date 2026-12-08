@@ -7,8 +7,16 @@ compliance locks, the chart, one tier, a PostgreSQL database enrolled by annotat
 isolated target. It takes about 20 minutes. Use it to learn how the parts fit before you plan a real installation
 against the [hosting contract](hosting-contract.md).
 
-You need `kind`, `kubectl`, `helm` and a container runtime. Commands that use placeholders in angle brackets need your
-values: `<commit>` is the commit of the snapshot build you install (see [Install and upgrade](operations.md#install-and-upgrade)).
+You need:
+
+- `kind`, `kubectl`, `helm`, a container runtime and `age-keygen` of the [age](https://age-encryption.org) tool;
+- a clone of the repository, whose `procedures/` and `examples/` the commands below name, at the commit you install;
+- the `yoink` program of the same snapshot build on your notebook: the binaries of every platform are the artifact of
+  its workflow run, and the image `ghcr.io/yoink-backup/yoink:main-<short commit>` holds the linux/amd64 one at `/yoink`
+  ([releasing](releasing.md)).
+
+Commands that use placeholders in angle brackets need your values: `<short commit>` names the snapshot build you
+install, whose chart has the version `0.0.0-main.g<short commit>` (see [Install and upgrade](operations.md#install-and-upgrade)).
 
 !!! warning
     The lab keeps its keys in plain Secrets and its "escrow" key on your disk. It is a lab: never put real data into it.
@@ -37,7 +45,7 @@ mode and HTTPS works; pick one whose licence suits you and create, per site:
 | Bucket | Store class | Versioning | Default lock |
 | --- | --- | --- | --- |
 | `points-<site>` | `points` | on | COMPLIANCE, 1 day |
-| `objects-<site>` | `objects` | on | COMPLIANCE, 2 days |
+| `objects-<site>` | `objects` | on | COMPLIANCE, 31 days (the points' day plus the reuse window of 30) |
 | `records-<site>` | `records` | on | COMPLIANCE, 2 days |
 | `logs` (one) | | on | none |
 
@@ -78,15 +86,20 @@ one BackupSite per site with a BackupStore per bucket, the plan, the retention s
 `deploy/charts/yoink/values.yaml` documents every value, and `deploy/charts/yoink/ci/example-values.yaml` is a complete
 example.
 
-Copy [examples/kind/values.yaml](../examples/kind/values.yaml) and fill in its placeholders: the image digests of
-the snapshot you install, your escrow recipient, your storage's host and addresses, and the API server's address
-(`kubectl get endpoints kubernetes`).
+Copy [examples/kind/values.yaml](../examples/kind/values.yaml) and fill in its placeholders: the image digest of
+the snapshot you install (`image.digest`), your escrow recipient, your storage's host (the sites' `endpoint` and
+`coordinator.isolationProbes`) and IP (`networkPolicy.objectStorage`), and the API server's address
+(`networkPolicy.apiServer`, `kubectl get endpoints kubernetes`). Replace `stores.example.com` and its kinds in
+`enrollment.clusterSubjectReads` with those of your PostgreSQL operator.
 
 Install it with the PostgreSQL procedure ([procedures/postgres](../procedures/postgres/README.md)), whose values you
-adapt to your operator's kind first:
+adapt to your operator's kind first. The procedure reads each database through a Secret beside it named
+`<database>-readonly` and writes an `into` target through `<database>-owner`, each with the keys `host`, `port`,
+`dbname`, `username`, `password` and `sslmode`; change the suffixes in its `sharedGrants` if your operator names its
+logins' Secrets otherwise.
 
 ```shell
-helm install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> \
+helm install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
   --namespace yoink-system -f procedures/postgres/values.yaml -f examples/kind/values.yaml
 kubectl -n yoink-system get pods
 kubectl get backuptiers,backupsites,backupstores

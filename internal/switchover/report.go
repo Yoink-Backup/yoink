@@ -102,9 +102,6 @@ func Report(b *Bundle) PlanReport {
 		for _, pair := range p.Data.Map {
 			r.Data = append(r.Data, fmt.Sprintf("%s -> %s (point %s, via %s)", pair.From, pair.To, point, orDefault(p.Data.Via, "cluster")))
 		}
-		if p.Data.Unmapped != "" {
-			r.Data = append(r.Data, "unmapped source data sets: "+p.Data.Unmapped)
-		}
 	}
 	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
 		steps := PhaseSteps(b.Plan, phase)

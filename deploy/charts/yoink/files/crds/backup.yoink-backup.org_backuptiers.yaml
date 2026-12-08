@@ -17,6 +17,10 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          What an app operator chooses for a data set: how often it is backed up, the plan that places its points, the
+          retention strategy that keeps them and the rules of its restore tests. An administrator defines the tiers; the
+          annotation yoink-backup.org/tier or an enrollment policy names one.
         properties:
           apiVersion:
             description: |-
@@ -38,6 +42,8 @@ spec:
           spec:
             properties:
               captureEvery:
+                description: 'How often a point is taken: a number and m, h or d,
+                  such as 6h; the slots are counted from midnight UTC.'
                 pattern: ^[1-9][0-9]{0,5}(m|h|d)$
                 type: string
               compression:
@@ -61,11 +67,14 @@ spec:
                     description: The compression of a DataSet that chooses none.
                     properties:
                       algorithm:
+                        description: none, or zstd.
                         enum:
                         - none
                         - zstd
                         type: string
                       level:
+                        description: zstd's level, 1 to 22; 3 when unset. none takes
+                          none.
                         format: int32
                         maximum: 22
                         minimum: 1
@@ -110,16 +119,23 @@ spec:
                   reads it and removes it again. A store without a tier gets none: its external points are observed only.
                 properties:
                   restoreTests:
+                    description: The rules, as for the tier's own points.
                     items:
                       properties:
                         copies:
+                          description: 'onlineOnly: the test reads a copy at an online
+                            site.'
                           enum:
                           - onlineOnly
                           type: string
                         every:
+                          description: 'How often the rule runs: a number and m, h
+                            or d, such as 7d.'
                           pattern: ^[1-9][0-9]{0,5}(m|h|d)$
                           type: string
                         select:
+                          description: 'Which points each run restores: the latest,
+                            the oldest retained, or both.'
                           items:
                             enum:
                             - latest
@@ -141,17 +157,23 @@ spec:
                 - restoreTests
                 type: object
               planRef:
+                description: The BackupPlan that places the tier's points.
                 maxLength: 253
                 minLength: 1
                 type: string
               requiredDomainsByAge:
+                description: |-
+                  How many failure domains must hold a point up to an age. The program does not read it: the reader judges every
+                  point against the plan's requiredIndependentDomains.
                 items:
                   properties:
                     min:
+                      description: The fewest failure domains that hold the point.
                       maximum: 16
                       minimum: 1
                       type: integer
                     through:
+                      description: The age up to which min holds.
                       pattern: ^[1-9][0-9]{0,5}(h|d|y)$
                       type: string
                   required:
@@ -165,16 +187,24 @@ spec:
                 - through
                 x-kubernetes-list-type: map
               restoreTests:
+                description: 'The scheduled restore tests: each rule restores the
+                  points it selects as a drill every so often.'
                 items:
                   properties:
                     copies:
+                      description: 'onlineOnly: the test reads a copy at an online
+                        site.'
                       enum:
                       - onlineOnly
                       type: string
                     every:
+                      description: 'How often the rule runs: a number and m, h or
+                        d, such as 7d.'
                       pattern: ^[1-9][0-9]{0,5}(m|h|d)$
                       type: string
                     select:
+                      description: 'Which points each run restores: the latest, the
+                        oldest retained, or both.'
                       items:
                         enum:
                         - latest
@@ -193,6 +223,7 @@ spec:
                 minItems: 1
                 type: array
               retentionRef:
+                description: The RetentionStrategy that keeps the tier's points.
                 maxLength: 253
                 minLength: 1
                 type: string

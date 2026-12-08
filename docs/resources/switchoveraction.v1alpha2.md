@@ -4,6 +4,8 @@
 
 ## Overview
 
+SwitchoverAction is one reusable step of a switchover: a runtime, a command, its parameters, the bindings it needs, its outputs, and optionally a check and an undo (docs/switchover.md).
+
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `SwitchoverAction`
 - Plural: `switchoveractions`
@@ -22,14 +24,14 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.check.exec` | list of string | The program and its arguments, with $(parameters.&lt;name&gt;) and $(parameters.&lt;name&gt;\[\*\]) expanded. Required. |
 | `spec.description` | string | What the action does, and how it asks the owner of what it changes. |
 | `spec.idempotent` | boolean | Whether run may be repeated after an interruption. |
-| `spec.outputs` | list of object |  |
+| `spec.outputs` | list of object | What the action reports, each a file of /work/out: a value later steps name, or a binding. |
 | `spec.outputs[].binding` | boolean | A binding for later steps: a directory of key files. |
 | `spec.outputs[].name` | string | Required. |
 | `spec.outputs[].path` | string | The file of /work/out the action writes it to. Required. |
 | `spec.outputs[].secret` | boolean | Never journalled in plain text. |
 | `spec.parameters` | map of object | The action's parameters, by name. |
 | `spec.parameters.*.default` | any | The value when a step sets none; without one the parameter is required. |
-| `spec.parameters.*.description` | string |  |
+| `spec.parameters.*.description` | string | What the parameter means, for the plan's review. |
 | `spec.parameters.*.enum` | list of string | The values the action takes: a string parameter's value, or each item of a list parameter, is one of them. |
 | `spec.parameters.*.type` | string | Required. One of `string`, `list`, `bool`, `number`, `object`. |
 | `spec.run` | object | Required. |

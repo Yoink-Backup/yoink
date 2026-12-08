@@ -30,6 +30,10 @@ spec:
     name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          Switchover is the record of one switchover run, which the run writes into its target cluster when it ends: its
+          phases and steps as they ran, who confirmed what, and its outcome, without any output marked secret. The console
+          lists it as it lists restores.
         properties:
           apiVersion:
             description: |-
@@ -51,6 +55,7 @@ spec:
           spec:
             properties:
               ended:
+                description: When the run ended.
                 format: date-time
                 type: string
               mode:
@@ -62,6 +67,7 @@ spec:
                 maxLength: 32
                 type: string
               phases:
+                description: The phases as they ran, in order.
                 items:
                   properties:
                     name:
@@ -71,15 +77,20 @@ spec:
                       maxLength: 32
                       type: string
                     steps:
+                      description: The phase's steps as they ran.
                       items:
                         properties:
                           action:
+                            description: The action or the procedure's action the
+                              step ran.
                             maxLength: 253
                             type: string
                           attempts:
+                            description: How often the step ran.
                             minimum: 0
                             type: integer
                           confirmations:
+                            description: Who confirmed the step, and when.
                             items:
                               properties:
                                 at:
@@ -100,6 +111,7 @@ spec:
                             maxItems: 4
                             type: array
                           error:
+                            description: Why the step failed.
                             maxLength: 4096
                             type: string
                           name:
@@ -135,6 +147,7 @@ spec:
                 maxLength: 253
                 type: string
               planDigest:
+                description: The SHA-256 of the plan the run ran.
                 maxLength: 71
                 type: string
               points:
@@ -154,6 +167,7 @@ spec:
                 maxLength: 63
                 type: string
               started:
+                description: When the run started.
                 format: date-time
                 type: string
               target:

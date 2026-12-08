@@ -17,6 +17,10 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          A service a restore's target runs in this namespace, such as a database server: its runtime, port, data volume,
+          readiness check, files, further containers, generated credentials and certificates, and the outputs the profile's
+          bindings take from it.
         properties:
           apiVersion:
             description: |-
@@ -82,6 +86,7 @@ spec:
                       maxProperties: 32
                       type: object
                     name:
+                      description: The container's name; service is the server's own.
                       maxLength: 63
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
@@ -105,12 +110,16 @@ spec:
                           - memory
                           type: object
                         requests:
+                          description: What the container requests, within its limits;
+                            the limits when unset.
                           properties:
                             cpu:
+                              description: The CPU the container requests, a quantity.
                               maxLength: 32
                               minLength: 1
                               type: string
                             memory:
+                              description: The memory the container requests, a quantity.
                               maxLength: 32
                               minLength: 1
                               type: string
@@ -140,6 +149,7 @@ spec:
                           - BackupRuntime
                           type: string
                         name:
+                          description: The runtime's name.
                           maxLength: 253
                           pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                           type: string
@@ -197,8 +207,12 @@ spec:
                 items:
                   properties:
                     configMap:
+                      description: The ConfigMap of this namespace the files come
+                        from.
                       properties:
                         keys:
+                          description: The keys that become files, each named after
+                            its key.
                           items:
                             maxLength: 253
                             pattern: ^[-._a-zA-Z0-9]+$
@@ -208,6 +222,7 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         name:
+                          description: The object's name.
                           maxLength: 253
                           pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                           type: string
@@ -233,12 +248,17 @@ spec:
                       - items
                       type: object
                     path:
+                      description: The absolute directory the files appear in.
                       maxLength: 1024
                       pattern: ^(/[A-Za-z0-9._-]+)+$
                       type: string
                     prepared:
+                      description: The secret outputs of the procedure's prepare steps
+                        the files come from.
                       properties:
                         keys:
+                          description: The prepare steps' secret outputs that become
+                            files, each named after its output.
                           items:
                             maxLength: 128
                             pattern: ^[A-Za-z][A-Za-z0-9_-]*$
@@ -251,8 +271,11 @@ spec:
                       - keys
                       type: object
                     secret:
+                      description: The Secret of this namespace the files come from.
                       properties:
                         keys:
+                          description: The keys that become files, each named after
+                            its key.
                           items:
                             maxLength: 253
                             pattern: ^[-._a-zA-Z0-9]+$
@@ -262,6 +285,7 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         name:
+                          description: The object's name.
                           maxLength: 253
                           pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                           type: string
@@ -284,10 +308,13 @@ spec:
                       additionalProperties:
                         maxLength: 512
                         type: string
+                      description: 'A binding output: each key a step receives and
+                        its value.'
                       maxProperties: 16
                       minProperties: 1
                       type: object
                     value:
+                      description: A value output, the scalar $(target.<binding>).
                       maxLength: 512
                       type: string
                   type: object
@@ -303,6 +330,7 @@ spec:
                 minimum: 1
                 type: integer
               readiness:
+                description: How the coordinator knows the service serves.
                 properties:
                   exec:
                     description: The command, run in the service's container, that
@@ -343,12 +371,16 @@ spec:
                     - memory
                     type: object
                   requests:
+                    description: What the container requests, within its limits; the
+                      limits when unset.
                     properties:
                       cpu:
+                        description: The CPU the container requests, a quantity.
                         maxLength: 32
                         minLength: 1
                         type: string
                       memory:
+                        description: The memory the container requests, a quantity.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -376,6 +408,7 @@ spec:
                     - BackupRuntime
                     type: string
                   name:
+                    description: The runtime's name.
                     maxLength: 253
                     pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                     type: string

@@ -47,11 +47,14 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                                                              run a restored point's restore and verify steps (or --action) here, each in
                                                              its runtime's image (podman or docker), into the target
                                                              profile's services or an existing target; report.json records it
-  --offline switchover plan --plan <file>... [--json]
+  --offline switchover plan --plan <file>... [--json] [--bind <binding>=<dir>]... [--point <cluster-state point>.tar]
+                   [--identity <file>] [--catalog <declarations>] [--worker <Linux yoink>] [--engine podman|docker]
                                                              the review document of a cluster switchover: its steps, confirmations,
                                                              bindings and every problem that keeps it from running
   --offline switchover run|rollback|retire|discard --plan <file>... --in <private dir> [--until <phase>] [--bind <binding>=<dir>]...
                    [--confirm <phase>.<step>=<phrase>]... [--resolve <phase>.<step>=done|redo] [--bundle <OCI layout>]...
+                   [--engine podman|docker] [--worker <Linux yoink>] [--catalog <declarations>] [--identity <file>]
+                   [--point <namespace>/<data set>=<point>.tar]... [--lease-namespace <ns>] [--accept-plan-change]
                                                              run the plan's phases (resuming the run in --in), take back what ran, remove the source or discard the target
   --offline switchover abandon --plan <file>... --in <run dir> [--bind <binding>=<dir>]... [--lease-namespace <ns>] [--leave-effects]
                                                              give up a run that cannot go on: give back its leases and close it

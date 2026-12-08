@@ -42,9 +42,11 @@ type ReplacementCheck struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Restore string `json:"restore,omitempty"`
+	// How the restore test went; Skipped when the point could not be tested.
 	// +kubebuilder:validation:Enum="Pending";"Running";"Succeeded";"Failed";"Skipped"
 	// +required
 	Result string `json:"result"`
+	// Why it failed or was skipped.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Message string `json:"message,omitempty"`

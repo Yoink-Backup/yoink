@@ -43,6 +43,21 @@ Open **Switchovers** (`/switchovers`, `?cluster=<cluster>` for one cluster's) to
 
 The browser route needs an internal ingress that signs the person in and supplies their token. A procedure restore form carries the UID and generation of the displayed DataSet. On submission, the console asks Kubernetes to dry-run the Restore as the operator and compares the admitted registration to the form. It sends that complete admission binding with the real create. A stale tab can reopen the current DataSet, and a duplicate request name links to the existing request.
 
+The console only reads unless `yoink web --enable-jobs` (chart `web.enableJobs`) turns on its write actions: then it
+serves `POST /api/v1/jobs` and the MCP tools that start and stop runs, and `--job-origin <https origin>` (chart
+`web.jobOrigin`, the console's external origin, which needs `--enable-jobs`) serves the browser forms at `POST /jobs`,
+which must come from exactly that `Origin`. `POST /api/v1/jobs` takes the person's bearer token, no `Origin` header and
+one JSON object, `{"namespace", "dataSet", "kind", "reason"}`, with `kind` one of `backup`, `test` (a restore test),
+`request-point-drill` and `request-point-beside` (both with `point` and `requestName`; a separate copy needs a
+`reason`), or `stop-run` with `run` (the Backup or Restore) instead of `dataSet`. Every request is made with the
+person's identity, so the cluster's RBAC and admission decide it. It answers `201` with
+`{"namespace", "name"}` (and `requestedPoint` for a point) for a new run, `202` for a stop, and `400`, `401`, `403`,
+`404` (no procedure-bound DataSet or no such run), `409` (a conflict, such as a request name in use), `415`, `422` or `503`
+otherwise. The MCP tools are `start_backup` and `start_restore_test` (`namespace`, `dataSet`, `reason`),
+`request_point_drill` (`namespace`, `dataSet`, `requestName`, optionally `point`, the newest sealed one without it) and
+`request_point_beside` (the same with `point` and `reason` required), and `stop_run` (`namespace`, `run`, `reason`);
+only a cluster's own console serves them, never the fleet's.
+
 The JSON field `inventoryScope` is `registeredDataSets`. A missing tier means the enrollment has yet to report it.
 Stores without a DataSet have no entry. Scheduled test history covers the latest test
 reported on each DataSet; earlier ones are in the data set's [restore records](procedure-runs.md#restore-records).

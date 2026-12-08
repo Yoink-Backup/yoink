@@ -17,6 +17,10 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          SwitchoverPlan is one cluster switchover: its mode, its source and target clusters, the bindings it needs, the
+          object restore's policy, the data it moves and the steps of each phase (docs/switchover.md). The offline program
+          reads it from files (yoink --offline switchover); applying it to a cluster only validates it.
         properties:
           apiVersion:
             description: |-
@@ -93,8 +97,11 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               data:
+                description: 'The data sets the run moves: each pair of map restores
+                  a source data set''s point into a target data set.'
                 properties:
                   defaults:
+                    description: What every pair takes unless a step says otherwise.
                     properties:
                       point:
                         description: latest, final (taken after a write stop or the
@@ -104,6 +111,9 @@ spec:
                         type: string
                     type: object
                   map:
+                    description: |-
+                      The pairs of source and target data sets, <namespace>/<data set> each; a data set the map does not name is not
+                      restored.
                     items:
                       properties:
                         from:
@@ -127,13 +137,6 @@ spec:
                     maxLength: 63
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
-                  unmapped:
-                    description: What happens to a source data set the map does not
-                      name.
-                    enum:
-                    - fail
-                    - skip
-                    type: string
                   via:
                     description: 'cluster: an import in the target serves the target''s
                       restores; workstation: offline restores and replays.'
@@ -151,6 +154,9 @@ spec:
                 - adopt
                 type: string
               objects:
+                description: |-
+                  How the run restores the source's Kubernetes objects: the policy documents that classify them and what an unmatched
+                  object does.
                 properties:
                   policy:
                     description: |-
@@ -172,6 +178,7 @@ spec:
               phases:
                 properties:
                   activate:
+                    description: Moves the traffic and the names to the target.
                     properties:
                       steps:
                         items:
@@ -320,6 +327,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -526,6 +535,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -731,6 +742,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -787,6 +800,7 @@ spec:
                     - message: Each step of a phase has a name of its own.
                       rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
                   precheck:
+                    description: Checks the target before anything moves to it.
                     properties:
                       steps:
                         items:
@@ -935,6 +949,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -991,6 +1007,7 @@ spec:
                     - message: Each step of a phase has a name of its own.
                       rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
                   provision:
+                    description: Builds and readies the target.
                     properties:
                       steps:
                         items:
@@ -1139,6 +1156,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -1195,6 +1214,7 @@ spec:
                     - message: Each step of a phase has a name of its own.
                       rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
                   restore:
+                    description: Restores the objects and the data into the target.
                     properties:
                       steps:
                         items:
@@ -1343,6 +1363,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -1548,6 +1570,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -1753,6 +1777,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:
@@ -1809,6 +1835,7 @@ spec:
                     - message: Each step of a phase has a name of its own.
                       rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
                   verify:
+                    description: Checks the target after it took over.
                     properties:
                       steps:
                         items:
@@ -1957,6 +1984,8 @@ spec:
                               maxItems: 16
                               type: array
                             timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
                               type: string
                             type:
                               enum:

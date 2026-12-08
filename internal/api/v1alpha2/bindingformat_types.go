@@ -2,8 +2,8 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// ClusterBindingFormat is a part of the ClusterBindingFormat schema.
+// How a procedure step receives a binding's granted credential: the environment variables each granted key becomes and
+// where its files, token and volume appear. A procedure's binding names a format (configRef) beside its grant.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbindingformats,singular=clusterbindingformat
@@ -33,6 +33,7 @@ type ClusterBindingFormatList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.tokenPath) || !(self.tokenPath.split('/').exists(s, s == '.' || s == '..') || [self.tokenPath].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/'))))`,message=`The token's directory is a directory of its own, outside the step runner's directories.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.volumePath) || !(self.volumePath.split('/').exists(s, s == '.' || s == '..') || [self.volumePath].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/'))))`,message=`The volume's directory is a directory of its own, outside the step runner's directories.`
 type ClusterBindingFormatSpec struct {
+	// What the format gives a step, for people.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Description string `json:"description,omitempty"`

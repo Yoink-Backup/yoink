@@ -17,6 +17,9 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          What a restore runs against, for this namespace's procedures: the private recovery services of its target and the
+          bindings its restore and verify steps take from their outputs.
         properties:
           apiVersion:
             description: |-
@@ -41,14 +44,18 @@ spec:
                 additionalProperties:
                   properties:
                     configRef:
+                      description: The ClusterBindingFormat the step receives the
+                        binding's keys through.
                       maxLength: 253
                       pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                       type: string
                     from:
+                      description: 'The output the binding takes: <service>.<output>.'
                       maxLength: 201
                       pattern: ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)?$
                       type: string
                     grant:
+                      description: Not read by the program yet.
                       items:
                         maxLength: 100
                         pattern: ^[A-Za-z][A-Za-z0-9_-]*$
@@ -58,6 +65,7 @@ spec:
                       type: array
                       x-kubernetes-list-type: set
                     inputs:
+                      description: Not read by the program yet.
                       items:
                         maxLength: 253
                         pattern: ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*){0,2}$
@@ -66,14 +74,17 @@ spec:
                       type: array
                       x-kubernetes-list-type: set
                     volumes:
+                      description: Not read by the program yet.
                       items:
                         properties:
                           access:
+                            description: readOnly or readWrite.
                             enum:
                             - readOnly
                             - readWrite
                             type: string
                           name:
+                            description: The volume's name.
                             maxLength: 253
                             pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                             type: string
@@ -91,9 +102,13 @@ spec:
                   - message: A binding requires a service source or a retained configuration
                       asset.
                     rule: has(self.from) || has(self.configRef)
+                description: 'The bindings the restore and verify steps use, by name:
+                  each takes a service''s output (from).'
                 maxProperties: 64
                 type: object
               isolation:
+                description: 'private: the target reaches nothing, which an isolation
+                  check proves before anything is restored.'
                 enum:
                 - private
                 type: string
@@ -101,8 +116,10 @@ spec:
                 additionalProperties:
                   properties:
                     dataSetRef:
+                      description: The data set whose point is needed.
                       properties:
                         name:
+                          description: The data set's name.
                           maxLength: 253
                           pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                           type: string
@@ -110,10 +127,14 @@ spec:
                       - name
                       type: object
                     from:
+                      description: 'recoveryPointSet: the point comes from the same
+                        recovery point set.'
                       enum:
                       - recoveryPointSet
                       type: string
                     match:
+                      description: 'recordedCompatiblePoint: the point the restored
+                        point recorded as compatible.'
                       enum:
                       - recordedCompatiblePoint
                       type: string
@@ -122,24 +143,30 @@ spec:
                   - from
                   - match
                   type: object
+                description: Points of other data sets the target needs. Not read
+                  by the program yet.
                 maxProperties: 16
                 type: object
               services:
                 additionalProperties:
                   properties:
                     configRef:
+                      description: Not read by the program yet.
                       maxLength: 253
                       pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                       type: string
                     imageRef:
+                      description: The recovery service the target runs, by name.
                       maxLength: 253
                       pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                       type: string
                     initializeFrom:
+                      description: Not read by the program yet.
                       maxLength: 100
                       pattern: ^[A-Za-z][A-Za-z0-9_-]*$
                       type: string
                     inputs:
+                      description: Not read by the program yet.
                       items:
                         maxLength: 253
                         pattern: ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*){0,2}$
@@ -154,6 +181,7 @@ spec:
                       - RecoveryService
                       type: string
                     outputs:
+                      description: Not read by the program yet.
                       items:
                         maxLength: 100
                         pattern: ^[A-Za-z][A-Za-z0-9_-]*$
@@ -162,14 +190,17 @@ spec:
                       type: array
                       x-kubernetes-list-type: set
                     volumes:
+                      description: Not read by the program yet.
                       items:
                         properties:
                           access:
+                            description: readOnly or readWrite.
                             enum:
                             - readOnly
                             - readWrite
                             type: string
                           name:
+                            description: The volume's name.
                             maxLength: 253
                             pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                             type: string
@@ -185,15 +216,21 @@ spec:
                   required:
                   - imageRef
                   type: object
+                description: The recovery services the target runs, by name.
                 maxProperties: 32
                 type: object
               storage:
+                description: 'The target''s volumes: encrypted, and removed with the
+                  Restore.'
                 properties:
                   encryption:
+                    description: 'required: the target''s volumes are encrypted.'
                     enum:
                     - required
                     type: string
                   lifetime:
+                    description: 'request: the target''s volumes live as long as the
+                      Restore.'
                     enum:
                     - request
                     type: string

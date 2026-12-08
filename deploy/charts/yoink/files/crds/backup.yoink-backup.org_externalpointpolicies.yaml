@@ -110,6 +110,7 @@ spec:
                       points are observed only.
                     properties:
                       name:
+                        description: The Secret's name.
                         maxLength: 253
                         minLength: 1
                         type: string
@@ -117,10 +118,12 @@ spec:
                     - name
                     type: object
                   secretRef:
-                    description: ExternalPointPolicySecretRef names a Secret of the
-                      platform's namespace for external points.
+                    description: |-
+                      The list and verify steps' credential: a Secret of the platform's namespace for external points, whose keys
+                      become their environment variables.
                     properties:
                       name:
+                        description: The Secret's name.
                         maxLength: 253
                         minLength: 1
                         type: string
@@ -163,6 +166,8 @@ spec:
                     - ClusterBackupProcedure
                     type: string
                   name:
+                    description: The ClusterBackupProcedure's name; it declares the
+                      list, restore, verify and release actions.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -185,10 +190,12 @@ spec:
                         name: no suffix is added.'
                       properties:
                         name:
+                          description: The DataSet's name.
                           maxLength: 253
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                           type: string
                         namespace:
+                          description: The DataSet's namespace.
                           maxLength: 63
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                           type: string
@@ -240,6 +247,7 @@ spec:
                     and says where each names the resource its points belong to.
                   properties:
                     apiVersion:
+                      description: The store kind's API version.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -254,10 +262,13 @@ spec:
                       pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                       type: string
                     kind:
+                      description: The store's kind.
                       maxLength: 128
                       minLength: 1
                       type: string
                     labelSelector:
+                      description: Selects only stores with these labels, as a Kubernetes
+                        label selector.
                       maxLength: 1024
                       type: string
                     notOwnerWhen:
@@ -296,6 +307,8 @@ spec:
                       type: string
                     scope:
                       default: Namespaced
+                      description: Whether the kind is Namespaced or Cluster-scoped;
+                        a Cluster store names its DataSet's namespace.
                       enum:
                       - Namespaced
                       - Cluster
@@ -367,6 +380,7 @@ spec:
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: The generation the status is of.
                       format: int64
                       minimum: 0
                       type: integer
@@ -407,6 +421,7 @@ spec:
                 maxLength: 1024
                 type: string
               observedGeneration:
+                description: The policy's generation the status is of.
                 format: int64
                 type: integer
               points:

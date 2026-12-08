@@ -101,11 +101,27 @@ func TestOneSwitchoverRunsOnePlan(t *testing.T) {
 	}
 	typo := filepath.Join(t.TempDir(), "plan.yaml")
 	raw, _ := os.ReadFile(plan)
-	if err := os.WriteFile(typo, bytes.Replace(raw, []byte("unmapped: skip"), []byte("unmaped: skip"), 1), 0o644); err != nil {
+	if err := os.WriteFile(typo, bytes.Replace(raw, []byte("via: cluster"), []byte("vai: cluster"), 1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load([]string{typo}); err == nil || !strings.Contains(err.Error(), "unmaped") {
+	if _, err := Load([]string{typo}); err == nil || !strings.Contains(err.Error(), "vai") {
 		t.Fatalf("a misspelt field: %v", err)
+	}
+}
+
+// A data set the map does not name is never restored: no plan field pretends otherwise, so spec.data.unmapped, which
+// earlier versions took and did nothing with, is refused like any unknown field.
+func TestAPlanThatSaysWhatHappensToUnmappedDataSetsIsRefused(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "fresh", "plan.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := filepath.Join(t.TempDir(), "plan.yaml")
+	if err := os.WriteFile(plan, bytes.Replace(raw, []byte("    map:\n"), []byte("    unmapped: skip\n    map:\n"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load([]string{plan}); err == nil || !strings.Contains(err.Error(), "unmapped") {
+		t.Fatalf("a plan with spec.data.unmapped: %v", err)
 	}
 }
 

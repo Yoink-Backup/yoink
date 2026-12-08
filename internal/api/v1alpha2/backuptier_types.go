@@ -2,8 +2,9 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// BackupTier is a part of the BackupTier schema.
+// What an app operator chooses for a data set: how often it is backed up, the plan that places its points, the
+// retention strategy that keeps them and the rules of its restore tests. An administrator defines the tiers; the
+// annotation yoink-backup.org/tier or an enrollment policy names one.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=backuptiers,singular=backuptier
@@ -29,6 +30,7 @@ type BackupTierList struct {
 // ---
 // BackupTierSpec is a part of the BackupTier schema.
 type BackupTierSpec struct {
+	// How often a point is taken: a number and m, h or d, such as 6h; the slots are counted from midnight UTC.
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
 	// +required
 	CaptureEvery string `json:"captureEvery,omitempty"`
@@ -40,20 +42,25 @@ type BackupTierSpec struct {
 	// reads it and removes it again. A store without a tier gets none: its external points are observed only.
 	// +optional
 	ExternalPoints *BackupTierExternalPoints `json:"externalPoints,omitempty"`
+	// The BackupPlan that places the tier's points.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	PlanRef string `json:"planRef,omitempty"`
+	// How many failure domains must hold a point up to an age. The program does not read it: the reader judges every
+	// point against the plan's requiredIndependentDomains.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=map
 	// +listMapKey=through
 	// +optional
 	RequiredDomainsByAge []BackupTierRequiredDomainsByAgeItem `json:"requiredDomainsByAge,omitempty"`
+	// The scheduled restore tests: each rule restores the points it selects as a drill every so often.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +required
 	RestoreTests []BackupTierRestoreTest `json:"restoreTests,omitempty"`
+	// The RetentionStrategy that keeps the tier's points.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -63,10 +70,12 @@ type BackupTierSpec struct {
 // ---
 // BackupTierRequiredDomainsByAgeItem is a part of the BackupTier schema.
 type BackupTierRequiredDomainsByAgeItem struct {
+	// The fewest failure domains that hold the point.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=16
 	// +required
 	Min int `json:"min,omitempty"`
+	// The age up to which min holds.
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(h|d|y)$`
 	// +required
 	Through string `json:"through,omitempty"`
@@ -75,12 +84,15 @@ type BackupTierRequiredDomainsByAgeItem struct {
 // ---
 // BackupTierRestoreTest is a part of the BackupTier schema.
 type BackupTierRestoreTest struct {
+	// onlineOnly: the test reads a copy at an online site.
 	// +kubebuilder:validation:Enum="onlineOnly"
 	// +required
 	Copies string `json:"copies,omitempty"`
+	// How often the rule runs: a number and m, h or d, such as 7d.
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
 	// +required
 	Every string `json:"every,omitempty"`
+	// Which points each run restores: the latest, the oldest retained, or both.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=2
 	// +listType=set
@@ -99,6 +111,7 @@ func init() {
 
 // BackupTierExternalPoints is what a tier says of its stores' external points.
 type BackupTierExternalPoints struct {
+	// The rules, as for the tier's own points.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +required

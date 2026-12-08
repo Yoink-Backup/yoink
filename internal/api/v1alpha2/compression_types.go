@@ -6,9 +6,11 @@ package v1alpha2
 // chunks a data set's points share, which a compressed capture would hide.
 // +kubebuilder:validation:XValidation:rule=`self.algorithm == 'zstd' ? has(self.level) : !has(self.level)`,message=`zstd takes a level from 1 to 22, none takes no level.`
 type Compression struct {
+	// none, or zstd.
 	// +kubebuilder:validation:Enum="none";"zstd"
 	// +required
 	Algorithm string `json:"algorithm,omitempty"`
+	// zstd's level, 1 to 22; 3 when unset. none takes none.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=22
 	// +optional

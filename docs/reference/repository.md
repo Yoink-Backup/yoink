@@ -45,8 +45,11 @@ point's. Points sealed before chunking hold their files in the tar and restore a
 | Compression | per chunk, before encryption: `zstd` at a level, or `none` | A chunk that compresses to no fewer bytes is stored as it is |
 
 A seal stores only the chunks its data set's newest point lacks. It references a chunk of that point only while the
-stored copy is reusable at the run's start (written at most `ReuseDays` less a day before it, as an object set's
-object), so the objects repository's lock outlasts the run's retention and no key needs a right to extend a lock.
+stored copy is reusable at the run's start (written at most the reuse window of 30 days, less a day, before it), so
+the objects repository's lock outlasts the run's retention and no key needs a right to extend a lock. The window is
+fixed in the program: the 60-day objects lock it assumes less the 30-day point lock (`ObjectDays` and `PointDays` in
+`internal/repository`). A plan whose objects store at a copy's site locks for less than that copy's retention plus the window fails
+the tiers that name it.
 Extending locks instead would save the copy a seal stores again once per reuse window, but it needs a retention right
 (`PutObjectRetention`) that can lock any object for any time, in compliance mode beyond anyone's reach, at every site.
 Chunks are never shared between data sets: another data set's points may be encrypted to another namespace's key, and

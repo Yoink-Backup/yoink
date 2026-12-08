@@ -2,8 +2,9 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// BackupPlan is a part of the BackupPlan schema.
+// Where a tier's points lie: the copy the worker writes at the cluster's capture site, the copies the copier makes of
+// it at other sites, each in a store class of its site, the sites the records are copied to, and how many independent
+// failure domains must hold a point. A BackupTier names its plan.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=backupplans,singular=backupplan
@@ -34,11 +35,13 @@ type BackupPlanList struct {
 // +kubebuilder:validation:XValidation:rule=`self.copies.filter(c, c.from == ['capture']).size() == 1`,message=`Exactly one copy reads from capture, the one the worker writes at the cluster's capture site.`
 // +kubebuilder:validation:XValidation:rule=`self.requiredIndependentDomains <= self.copies.filter(c, self.copies.filter(d, d.siteRef == c.siteRef)[0].name == c.name).size()`,message=`Provide at least one distinct payload site per required failure domain.`
 type BackupPlanSpec struct {
+	// The point's copies: exactly one reads from capture, every other from earlier copies of the plan.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=atomic
 	// +required
 	Copies []BackupPlanCopy `json:"copies,omitempty"`
+	// The sites and store classes the restore records are copied to.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=map
@@ -46,6 +49,7 @@ type BackupPlanSpec struct {
 	// +listMapKey=storeClass
 	// +required
 	RecordCopies []BackupPlanRecordCopy `json:"recordCopies,omitempty"`
+	// How many failure domains (a BackupSite's failureDomain) must hold a complete copy of each point.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=16
 	// +required
@@ -55,21 +59,25 @@ type BackupPlanSpec struct {
 // ---
 // BackupPlanCopy is a part of the BackupPlan schema.
 type BackupPlanCopy struct {
+	// Where the copier reads the copy from, in order of preference: capture, or the names of earlier copies.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=atomic
 	// +kubebuilder:validation:XValidation:rule=`self.all(p, self.indexOf(p) == self.lastIndexOf(p))`,message=`List each preferred source once.`
 	// +required
 	From []DNSLabel `json:"from,omitempty"`
+	// The copy's name, unique in the plan; capture is reserved.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +required
 	Name string `json:"name,omitempty"`
+	// The BackupSite the copy lies at.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	SiteRef string `json:"siteRef,omitempty"`
+	// The store class of the site, which the site maps to a BackupStore.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
@@ -86,10 +94,12 @@ type DNSLabel string
 // ---
 // BackupPlanRecordCopy is a part of the BackupPlan schema.
 type BackupPlanRecordCopy struct {
+	// The BackupSite the records are copied to.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	SiteRef string `json:"siteRef,omitempty"`
+	// The store class of that site that holds them.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required

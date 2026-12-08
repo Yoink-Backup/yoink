@@ -4,6 +4,8 @@
 
 ## Overview
 
+Where a tier's points lie: the copy the worker writes at the cluster's capture site, the copies the copier makes of it at other sites, each in a store class of its site, the sites the records are copied to, and how many independent failure domains must hold a point. A BackupTier names its plan.
+
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `BackupPlan`
 - Plural: `backupplans`
@@ -16,12 +18,12 @@ together, and the [resources](../resources.md) page lists them all.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `spec.copies` | list of object | Required. |
-| `spec.copies[].from` | list of string | Required. |
-| `spec.copies[].name` | string | Required. |
-| `spec.copies[].siteRef` | string | Required. |
-| `spec.copies[].storeClass` | string | Required. |
-| `spec.recordCopies` | list of object | Required. |
-| `spec.recordCopies[].siteRef` | string | Required. |
-| `spec.recordCopies[].storeClass` | string | Required. |
-| `spec.requiredIndependentDomains` | integer | Required. |
+| `spec.copies` | list of object | The point's copies: exactly one reads from capture, every other from earlier copies of the plan. Required. |
+| `spec.copies[].from` | list of string | Where the copier reads the copy from, in order of preference: capture, or the names of earlier copies. Required. |
+| `spec.copies[].name` | string | The copy's name, unique in the plan; capture is reserved. Required. |
+| `spec.copies[].siteRef` | string | The BackupSite the copy lies at. Required. |
+| `spec.copies[].storeClass` | string | The store class of the site, which the site maps to a BackupStore. Required. |
+| `spec.recordCopies` | list of object | The sites and store classes the restore records are copied to. Required. |
+| `spec.recordCopies[].siteRef` | string | The BackupSite the records are copied to. Required. |
+| `spec.recordCopies[].storeClass` | string | The store class of that site that holds them. Required. |
+| `spec.requiredIndependentDomains` | integer | How many failure domains (a BackupSite's failureDomain) must hold a complete copy of each point. Required. |

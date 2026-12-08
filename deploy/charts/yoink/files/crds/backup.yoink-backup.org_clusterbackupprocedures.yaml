@@ -18,6 +18,9 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          A BackupProcedure that every namespace's DataSets may name, with ClusterBackupRuntimes and a
+          ClusterRecoveryTargetProfile.
         properties:
           apiVersion:
             description: |-
@@ -94,12 +97,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -172,9 +180,14 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   capture:
+                    description: |-
+                      The steps that write a point's artifacts, in order: they read the subject through captureBindings and write the
+                      files of /point the seal stores.
                     items:
                       properties:
                         bind:
+                          description: The binding of the phase's bindings whose granted
+                            credential the step receives, in its binding format.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -182,6 +195,8 @@ spec:
                           additionalProperties:
                             maxLength: 8192
                             type: string
+                          description: Further environment variables of the step,
+                            by name.
                           maxProperties: 128
                           type: object
                         exec:
@@ -233,6 +248,9 @@ spec:
                             - file
                             - type
                             type: object
+                          description: |-
+                            The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount
+                            may name. They are recorded with the step.
                           maxProperties: 64
                           type: object
                         resources:
@@ -255,12 +273,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -281,6 +304,8 @@ spec:
                               && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                               <= 0)))'
                         runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's runtimeRef when unset.
                           properties:
                             kind:
                               enum:
@@ -315,6 +340,8 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         stdin:
+                          description: The file artifact of the point the step reads
+                            as its standard input.
                           properties:
                             artifact:
                               maxLength: 128
@@ -324,8 +351,12 @@ spec:
                           - artifact
                           type: object
                         stdout:
+                          description: 'Where the step''s standard output goes: a
+                            file artifact of the point, a file of /work, or discard.'
                           properties:
                             artifact:
+                              description: The file artifact of the point the output
+                                becomes.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -439,9 +470,13 @@ spec:
                                 prefix.
                               properties:
                                 equals:
+                                  description: The value the item's field at path
+                                    must have.
                                   maxLength: 253
                                   type: string
                                 notEquals:
+                                  description: A value the item's field at path must
+                                    not have.
                                   maxLength: 253
                                   type: string
                                 path:
@@ -452,6 +487,8 @@ spec:
                                   pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                   type: string
                                 prefix:
+                                  description: What the item's field at path must
+                                    start with.
                                   maxLength: 253
                                   type: string
                               required:
@@ -470,9 +507,13 @@ spec:
                                   items of a list a step runs for.
                                 properties:
                                   equals:
+                                    description: The value the item's field at path
+                                      must have.
                                     maxLength: 253
                                     type: string
                                   notEquals:
+                                    description: A value the item's field at path
+                                      must not have.
                                     maxLength: 253
                                     type: string
                                   path:
@@ -483,6 +524,8 @@ spec:
                                     pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                     type: string
                                   prefix:
+                                    description: What the item's field at path must
+                                      start with.
                                     maxLength: 253
                                     type: string
                                 required:
@@ -520,12 +563,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -606,6 +654,9 @@ spec:
                       items:
                         properties:
                           bind:
+                            description: The binding of the phase's bindings whose
+                              granted credential the step receives, in its binding
+                              format.
                             maxLength: 128
                             minLength: 1
                             type: string
@@ -613,6 +664,8 @@ spec:
                             additionalProperties:
                               maxLength: 8192
                               type: string
+                            description: Further environment variables of the step,
+                              by name.
                             maxProperties: 128
                             type: object
                           exec:
@@ -702,12 +755,18 @@ spec:
                                 - memory
                                 type: object
                               requests:
+                                description: What the container requests, within its
+                                  limits; the limits when unset.
                                 properties:
                                   cpu:
+                                    description: The CPU the container requests, a
+                                      quantity.
                                     maxLength: 32
                                     minLength: 1
                                     type: string
                                   memory:
+                                    description: The memory the container requests,
+                                      a quantity.
                                     maxLength: 32
                                     minLength: 1
                                     type: string
@@ -729,6 +788,8 @@ spec:
                                 && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                                 <= 0)))'
                           runtimeRef:
+                            description: The runtime whose image the step runs in;
+                              the procedure's runtimeRef when unset.
                             properties:
                               kind:
                                 enum:
@@ -763,6 +824,8 @@ spec:
                             type: array
                             x-kubernetes-list-type: set
                           stdin:
+                            description: The file artifact of the point the step reads
+                              as its standard input.
                             properties:
                               artifact:
                                 maxLength: 128
@@ -772,8 +835,12 @@ spec:
                             - artifact
                             type: object
                           stdout:
+                            description: 'Where the step''s standard output goes:
+                              a file artifact of the point, a file of /work, or discard.'
                             properties:
                               artifact:
+                                description: The file artifact of the point the output
+                                  becomes.
                                 maxLength: 128
                                 minLength: 1
                                 type: string
@@ -888,12 +955,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -967,12 +1039,17 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   into:
+                    description: |-
+                      The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target
+                      store through intoBindings.
                     items:
                       description: |-
                         ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
                         final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
                       properties:
                         bind:
+                          description: The binding of the phase's bindings whose granted
+                            credential the step receives, in its binding format.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -980,6 +1057,8 @@ spec:
                           additionalProperties:
                             maxLength: 8192
                             type: string
+                          description: Further environment variables of the step,
+                            by name.
                           maxProperties: 128
                           type: object
                         exec:
@@ -1117,6 +1196,9 @@ spec:
                             - file
                             - type
                             type: object
+                          description: |-
+                            The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount
+                            may name. They are recorded with the step.
                           maxProperties: 64
                           type: object
                         resources:
@@ -1139,12 +1221,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1165,6 +1252,8 @@ spec:
                               && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                               <= 0)))'
                         runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's runtimeRef when unset.
                           properties:
                             kind:
                               enum:
@@ -1199,6 +1288,8 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         stdin:
+                          description: The file artifact of the point the step reads
+                            as its standard input.
                           properties:
                             artifact:
                               maxLength: 128
@@ -1208,8 +1299,12 @@ spec:
                           - artifact
                           type: object
                         stdout:
+                          description: 'Where the step''s standard output goes: a
+                            file artifact of the point, a file of /work, or discard.'
                           properties:
                             artifact:
+                              description: The file artifact of the point the output
+                                becomes.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -1330,9 +1425,13 @@ spec:
                                 prefix.
                               properties:
                                 equals:
+                                  description: The value the item's field at path
+                                    must have.
                                   maxLength: 253
                                   type: string
                                 notEquals:
+                                  description: A value the item's field at path must
+                                    not have.
                                   maxLength: 253
                                   type: string
                                 path:
@@ -1343,6 +1442,8 @@ spec:
                                   pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                   type: string
                                 prefix:
+                                  description: What the item's field at path must
+                                    start with.
                                   maxLength: 253
                                   type: string
                               required:
@@ -1361,9 +1462,13 @@ spec:
                                   items of a list a step runs for.
                                 properties:
                                   equals:
+                                    description: The value the item's field at path
+                                      must have.
                                     maxLength: 253
                                     type: string
                                   notEquals:
+                                    description: A value the item's field at path
+                                      must not have.
                                     maxLength: 253
                                     type: string
                                   path:
@@ -1374,6 +1479,8 @@ spec:
                                     pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                     type: string
                                   prefix:
+                                    description: What the item's field at path must
+                                      start with.
                                     maxLength: 253
                                     type: string
                                 required:
@@ -1411,12 +1518,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1493,9 +1605,14 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   prepare:
+                    description: |-
+                      Steps of a restore that run beside the fetch, before the target and without the point: each may read the live
+                      store's credential through prepareBindings, and its secret outputs reach the target's services (files[].prepared).
                     items:
                       properties:
                         bind:
+                          description: The binding of the phase's bindings whose granted
+                            credential the step receives, in its binding format.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -1503,6 +1620,8 @@ spec:
                           additionalProperties:
                             maxLength: 8192
                             type: string
+                          description: Further environment variables of the step,
+                            by name.
                           maxProperties: 128
                           type: object
                         exec:
@@ -1596,12 +1715,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1622,6 +1746,8 @@ spec:
                               && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                               <= 0)))'
                         runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's runtimeRef when unset.
                           properties:
                             kind:
                               enum:
@@ -1694,6 +1820,8 @@ spec:
                         final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
                       properties:
                         bind:
+                          description: The binding of the phase's bindings whose granted
+                            credential the step receives, in its binding format.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -1701,6 +1829,8 @@ spec:
                           additionalProperties:
                             maxLength: 8192
                             type: string
+                          description: Further environment variables of the step,
+                            by name.
                           maxProperties: 128
                           type: object
                         exec:
@@ -1838,6 +1968,9 @@ spec:
                             - file
                             - type
                             type: object
+                          description: |-
+                            The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount
+                            may name. They are recorded with the step.
                           maxProperties: 64
                           type: object
                         resources:
@@ -1860,12 +1993,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1886,6 +2024,8 @@ spec:
                               && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                               <= 0)))'
                         runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's runtimeRef when unset.
                           properties:
                             kind:
                               enum:
@@ -1920,6 +2060,8 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         stdin:
+                          description: The file artifact of the point the step reads
+                            as its standard input.
                           properties:
                             artifact:
                               maxLength: 128
@@ -1929,8 +2071,12 @@ spec:
                           - artifact
                           type: object
                         stdout:
+                          description: 'Where the step''s standard output goes: a
+                            file artifact of the point, a file of /work, or discard.'
                           properties:
                             artifact:
+                              description: The file artifact of the point the output
+                                becomes.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2036,12 +2182,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -2111,6 +2262,8 @@ spec:
                     items:
                       properties:
                         bind:
+                          description: The binding of the phase's bindings whose granted
+                            credential the step receives, in its binding format.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -2118,6 +2271,8 @@ spec:
                           additionalProperties:
                             maxLength: 8192
                             type: string
+                          description: Further environment variables of the step,
+                            by name.
                           maxProperties: 128
                           type: object
                         exec:
@@ -2203,9 +2358,13 @@ spec:
                                 prefix.
                               properties:
                                 equals:
+                                  description: The value the item's field at path
+                                    must have.
                                   maxLength: 253
                                   type: string
                                 notEquals:
+                                  description: A value the item's field at path must
+                                    not have.
                                   maxLength: 253
                                   type: string
                                 path:
@@ -2216,6 +2375,8 @@ spec:
                                   pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                   type: string
                                 prefix:
+                                  description: What the item's field at path must
+                                    start with.
                                   maxLength: 253
                                   type: string
                               required:
@@ -2234,9 +2395,13 @@ spec:
                                   items of a list a step runs for.
                                 properties:
                                   equals:
+                                    description: The value the item's field at path
+                                      must have.
                                     maxLength: 253
                                     type: string
                                   notEquals:
+                                    description: A value the item's field at path
+                                      must not have.
                                     maxLength: 253
                                     type: string
                                   path:
@@ -2247,6 +2412,8 @@ spec:
                                     pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                     type: string
                                   prefix:
+                                    description: What the item's field at path must
+                                      start with.
                                     maxLength: 253
                                     type: string
                                 required:
@@ -2390,12 +2557,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -2425,6 +2597,8 @@ spec:
                             steps count the copy exposed until a step's file shows it restricted, so a hold before that step would count too.
                           type: boolean
                         runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's runtimeRef when unset.
                           properties:
                             kind:
                               enum:
@@ -2459,6 +2633,8 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         stdin:
+                          description: The file artifact of the point the step reads
+                            as its standard input.
                           properties:
                             artifact:
                               maxLength: 128
@@ -2468,8 +2644,12 @@ spec:
                           - artifact
                           type: object
                         stdout:
+                          description: 'Where the step''s standard output goes: a
+                            file artifact of the point, a file of /work, or discard.'
                           properties:
                             artifact:
+                              description: The file artifact of the point the output
+                                becomes.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2534,6 +2714,8 @@ spec:
                     items:
                       properties:
                         bind:
+                          description: The binding of the phase's bindings whose granted
+                            credential the step receives, in its binding format.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -2541,6 +2723,8 @@ spec:
                           additionalProperties:
                             maxLength: 8192
                             type: string
+                          description: Further environment variables of the step,
+                            by name.
                           maxProperties: 128
                           type: object
                         exec:
@@ -2630,12 +2814,17 @@ spec:
                               - memory
                               type: object
                             requests:
+                              description: What the container requests, within its
+                                limits; the limits when unset.
                               properties:
                                 cpu:
+                                  description: The CPU the container requests, a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container requests,
+                                    a quantity.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -2656,6 +2845,8 @@ spec:
                               && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                               <= 0)))'
                         runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's runtimeRef when unset.
                           properties:
                             kind:
                               enum:
@@ -2690,6 +2881,8 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         stdin:
+                          description: The file artifact of the point the step reads
+                            as its standard input.
                           properties:
                             artifact:
                               maxLength: 128
@@ -2699,8 +2892,12 @@ spec:
                           - artifact
                           type: object
                         stdout:
+                          description: 'Where the step''s standard output goes: a
+                            file artifact of the point, a file of /work, or discard.'
                           properties:
                             artifact:
+                              description: The file artifact of the point the output
+                                becomes.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2793,6 +2990,8 @@ spec:
                     rule: 'self.type == ''file'' ? has(self.path) && !has(self.inventory)
                       && !has(self.source) && !has(self.workers) : has(self.inventory)
                       && has(self.source) && !has(self.path) && !has(self.allowEmpty)'
+                description: 'The files of a point, by name: what the capture steps
+                  write and the restore, verify, into and recover steps read.'
                 maxProperties: 128
                 minProperties: 1
                 type: object
@@ -2849,6 +3048,9 @@ spec:
                   - from
                   - grantRef
                   type: object
+                description: |-
+                  What a capture step binds: the subject (subjectRef) or one of the DataSet's inputs (inputs.<name>), through a grant
+                  and a binding format.
                 maxProperties: 64
                 type: object
               chain:
@@ -2880,11 +3082,13 @@ spec:
                   chooses; the tier's default when unset. Choose none for data that is compressed by nature, such as media.
                 properties:
                   algorithm:
+                    description: none, or zstd.
                     enum:
                     - none
                     - zstd
                     type: string
                   level:
+                    description: zstd's level, 1 to 22; 3 when unset. none takes none.
                     format: int32
                     maximum: 22
                     minimum: 1
@@ -2945,6 +3149,8 @@ spec:
                                   tool shows otherwise than expected then counts, for a public condition, as public.
                                 type: boolean
                               equals:
+                                description: The value at path for which the condition
+                                  holds.
                                 maxLength: 253
                                 type: string
                               items:
@@ -3030,6 +3236,8 @@ spec:
                               tool shows otherwise than expected then counts, for a public condition, as public.
                             type: boolean
                           equals:
+                            description: The value at path for which the condition
+                              holds.
                             maxLength: 253
                             type: string
                           items:
@@ -3209,6 +3417,8 @@ spec:
                                   tool shows otherwise than expected then counts, for a public condition, as public.
                                 type: boolean
                               equals:
+                                description: The value at path for which the condition
+                                  holds.
                                 maxLength: 253
                                 type: string
                               items:
@@ -3454,6 +3664,8 @@ spec:
                   - apiVersion
                   - kind
                   type: object
+                description: The kinds of the further objects a DataSet of this procedure
+                  names in its inputs, by input name.
                 maxProperties: 64
                 type: object
               into:
@@ -3507,6 +3719,8 @@ spec:
                   - from
                   - grantRef
                   type: object
+                description: 'What an into step binds: the target store of a Restore
+                  in mode into or beside, through a grant and a binding format.'
                 maxProperties: 64
                 type: object
               parameters:
@@ -3516,6 +3730,9 @@ spec:
                     type: string
                   maxItems: 256
                   type: array
+                description: |-
+                  Lists of arguments, by name, that a step's exec expands as $(parameters.<name>[*]); a switchover's procedure step
+                  may set them.
                 maxProperties: 64
                 type: object
               points:
@@ -3548,6 +3765,8 @@ spec:
                   - from
                   - grantRef
                   type: object
+                description: 'What a prepare step binds: the subject (subjectRef),
+                  through a grant and a binding format.'
                 maxProperties: 64
                 type: object
               recover:
@@ -3687,6 +3906,8 @@ spec:
                 - output
                 type: object
               runtimeRef:
+                description: The runtime whose image the step runs in; the procedure's
+                  runtimeRef when unset.
                 properties:
                   kind:
                     enum:
@@ -3724,6 +3945,9 @@ spec:
                 - kind
                 x-kubernetes-list-type: map
               targetProfileRef:
+                description: |-
+                  The target profile a restore runs against: a RecoveryTargetProfile of the procedure's namespace for a
+                  BackupProcedure, a ClusterRecoveryTargetProfile for a ClusterBackupProcedure.
                 maxLength: 253
                 minLength: 1
                 type: string
@@ -3935,6 +4159,7 @@ spec:
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: The generation the status is of.
                       format: int64
                       minimum: 0
                       type: integer
@@ -3978,6 +4203,7 @@ spec:
                       maxLength: 317
                       type: string
                     message:
+                      description: Why it failed or was skipped.
                       maxLength: 1024
                       type: string
                     point:
@@ -3994,6 +4220,8 @@ spec:
                       maxLength: 253
                       type: string
                     result:
+                      description: How the restore test went; Skipped when the point
+                        could not be tested.
                       enum:
                       - Pending
                       - Running

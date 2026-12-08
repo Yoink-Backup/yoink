@@ -68,6 +68,7 @@ spec:
                   repositories, issued for this import, which never writes or deletes.
                 properties:
                   name:
+                    description: The Secret's name.
                     maxLength: 253
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
@@ -83,10 +84,12 @@ spec:
                     the other cluster''s and this cluster''s, each <namespace>/<name>.'
                   properties:
                     from:
+                      description: The other cluster's data set, <namespace>/<name>.
                       maxLength: 317
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     to:
+                      description: This cluster's data set it may restore into, <namespace>/<name>.
                       maxLength: 317
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
@@ -109,6 +112,7 @@ spec:
                   whose values are each namespace's decryption key (an age identity), and no other namespace's.
                 properties:
                   name:
+                    description: The Secret's name.
                     maxLength: 253
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
@@ -180,6 +184,7 @@ spec:
               of the import: Ready while it serves, Expired once it ended.'
             properties:
               conditions:
+                description: Ready while the import serves; Expired once it ended.
                 items:
                   properties:
                     lastTransitionTime:
@@ -189,6 +194,7 @@ spec:
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: The generation the status is of.
                       format: int64
                       minimum: 0
                       type: integer
@@ -216,6 +222,7 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               observedGeneration:
+                description: The import's generation the status is of.
                 format: int64
                 type: integer
             type: object

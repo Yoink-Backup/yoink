@@ -53,6 +53,120 @@ so list a document whose rules must win before the shipped ones. The run hands a
 document to the step as a file of its `/work` (`/work/policies/<n>.json`, n its place in the list), so a point that
 froze an older procedure merges them in the plan's order too.
 
+### A complete plan
+
+This `fresh` plan restores a second cluster from the first one's points while the first keeps running, checks it,
+and moves no traffic. It shows every field a plan has; the actions it names are those of
+[`procedures/switchover`](../procedures/switchover/README.md) or a hosting's own.
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata:
+  name: <source>-to-<target>
+spec:
+  mode: fresh                          # or adopt
+  source:
+    cluster: <source>                  # the cluster name its points were taken under
+    apiBinding: sourceApi
+  target:
+    cluster: <target>
+    apiBinding: targetApi
+  # where the points lie, one entry per site; the run reads them from your workstation
+  repositories:
+    - {site: <site-a>, bucket: <region-a>/<points bucket>, objectBucket: <region-a>/<objects bucket>, endpoint: https://s3.<region-a>.example.com}
+    - {site: <site-b>, bucket: <region-b>/<points bucket>, objectBucket: <region-b>/<objects bucket>, endpoint: https://s3.<region-b>.example.com}
+  bindings:
+    - {name: sourceApi, formatRef: kubernetes-api, required: false}   # the run goes on when the source is gone
+    - {name: targetApi, formatRef: kubernetes-api, from: {phase: provision, step: kubeconfig, output: api}}
+    - {name: repositoryReader, formatRef: s3-key}
+    - {name: restoreMaster, formatRef: restore-master}
+    - {name: cloud, formatRef: cloud-credentials}
+  objects:
+    policy:                            # in merge order; the first matching rule decides
+      - /procedure/policy-base.json
+      - /procedure/policy-kubernetes.json
+      - policy-hosting.yaml            # a file beside the plan
+    unmatched: fail
+  data:
+    via: cluster                       # restore in the target cluster, as its own Restores
+    namespace: yoink
+    defaults: {point: latest}          # latest, final or a point's ID
+    map:
+      - {from: shop/orders, to: shop/orders}
+      - {from: shop/images, to: shop/images}
+  phases:
+    provision:
+      steps:
+        - name: kubeconfig
+          type: action
+          actionRef: cluster-kubeconfig
+          with: {cluster: <target>}
+          bind: {cloud: cloud}
+          network: default
+        - name: stores-ready
+          type: action
+          actionRef: crossplane-await-ready
+          with: {categories: [composite], timeout: 30m}
+          bind: {api: targetApi}
+          network: default
+          timeout: 45m                 # the step's own deadline
+    restore:
+      steps:
+        - name: final-backup
+          type: backup
+          when: sourceReachable        # only while the source answers
+          dataSets: [shop/orders]
+          final: true
+        - name: objects
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: latest
+          action: restore
+          bind: {targetWriter: targetApi}
+        - name: data
+          type: data
+          select: [shop/orders, shop/images]   # pairs of spec.data.map; all by default
+          bind: {reader: repositoryReader, master: restoreMaster}
+    precheck:
+      steps:
+        - name: no-shared-external-names
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: compare
+          set: {expect: [--expect, disjoint]}
+          bind: {targetWriter: targetApi}
+        - name: source-gone
+          type: confirm
+          when: sourceUnreachable      # only when the source does not answer
+          message: The source does not answer. Confirm that it is lost before the target takes over.
+    activate:
+      steps:
+        - name: nothing-to-switch
+          type: confirm
+          message: A drill moves no traffic. Confirm to go on to the checks.
+    verify:
+      steps:
+        - name: shop-answers
+          type: action
+          actionRef: smoke-http
+          where: target                # as a Pod in the target cluster
+          namespace: yoink-switchover
+          with: {url: https://shop.<target>.example.com/healthz, expectStatus: 200}
+          bind: {api: targetApi}
+          onFailure: continue          # record the failure and go on
+    discard:
+      steps:
+        - name: remove-target
+          type: confirm
+          message: Delete the target cluster, then confirm.
+```
+
+`required: false` shows a binding as optional in the review, such as the source's API when the source may be lost;
+the run asks for a binding only when a step uses it, so the steps that need the source carry `when: sourceReachable`. `onFailure: continue` records a failed step and goes on
+(default `stop`). `timeout` bounds an action step (default one hour). A `data` step's `select` names the pairs of
+`spec.data.map` it restores, by source data set.
+
 ## Review a plan
 
 `switchover plan` changes nothing. It checks the plan against its actions, runtimes and binding formats and prints the
@@ -87,6 +201,25 @@ encrypted disk that you name with `--in`:
 yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <private dir> \
   --bind <binding>=<directory of key files>... [--until precheck]
 ```
+
+`run`, `rollback`, `retire` and `discard` take the same options:
+
+| Option | What it does |
+| --- | --- |
+| `--plan <file>` | A file of the plan, its actions, runtimes and binding formats (repeatable) |
+| `--in <dir>` | The run's private directory on an encrypted disk: empty for a new run, the run's to resume |
+| `--until <phase>` | The last phase `run` takes (default `verify`) |
+| `--bind <binding>=<dir>` | A binding's directory of key files (repeatable) |
+| `--confirm <phase>.<step>=<phrase>` | A confirmation given ahead, for a run another tool drives (repeatable) |
+| `--resolve <phase>.<step>=done\|redo` | Whether an interrupted step that cannot tell took effect |
+| `--bundle <OCI layout>` | A recovery bundle's OCI layout, tried for the steps' images before any registry (repeatable, in order) |
+| `--engine podman\|docker` | The container engine; by default podman, else docker, on the `PATH` |
+| `--worker <file>` | The Linux `yoink` the procedure steps run; by default this program, on Linux |
+| `--catalog <file>` | The current declarations (JSON or YAML): the procedures' extra actions and replacements |
+| `--identity <file>` | The escrowed key the points are fetched with; asked for without it |
+| `--point <namespace>/<data set>=<point>.tar` | A point restored before (`--offline restore`), taken instead of fetching it (repeatable) |
+| `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); `""` takes none |
+| `--accept-plan-change` | Take a plan that changed in steps the run has not done (see below) |
 
 - **Action steps** run in their runtime's image as the platform runs a step: a read-only root, every capability
   dropped but the runtime's, the runtime's files read-only at their mount path, the step's work directory at `/work`
@@ -408,9 +541,12 @@ data:
   namespaces: <namespace>,<namespace>
   workloadWriters: system:serviceaccount:<platform namespace>:yoink-coordinator,system:serviceaccount:kube-system:job-controller,system:serviceaccount:kube-system:generic-garbage-collector
   podAccounts: yoink-step,yoink-prepare,yoink-seal,yoink-fetch,yoink-target
+  # <namespace>/<data set>/<kind>/<name> of each store server, as holdStoreServers lists them; may be empty
+  storeServers: <namespace>/<data set>/StatefulSet/<store server>
 ```
 
-The plan holds, restores, then releases:
+The plan holds, restores, then releases. The release is a change of the target's chart values, so it goes through
+whatever applies them. With Argo CD:
 
 ```yaml
   phases:
@@ -457,6 +593,14 @@ run out while the hold lasts, and its automated sync does not try a revision aga
 is gone, `argo-sync` requests a sync of each held Application that is not synced and healthy, or whose last operation
 failed, with the Application's own sync options and retry, as `argocd app sync` does. It then waits until each is synced
 and healthy. See [the Argo CD actions](../procedures/switchover/argo-cd/README.md).
+
+With Flux, the same steps take the [Flux actions](../procedures/switchover/flux/README.md): `git-commit-and-wait`
+waits for the Kustomization that applies the values (`waitResource: kustomize.toolkit.fluxcd.io/kustomizations`, `revisionField: status.lastAppliedRevision`), and
+`flux-await-ready` with the held namespaces' Kustomizations takes the place of `argo-await-synced` and `argo-sync`.
+Flux needs no sync request: its controller applies a Kustomization again at its `retryInterval` (its `interval` when
+unset) after a failed apply, whether or not the revision changed. Another tool that applies the cluster's
+configuration takes an action of your own that waits for it, written like these
+([Actions and policies for your tools](#actions-and-policies-for-your-tools)).
 
 ## Actions and policies for your tools
 

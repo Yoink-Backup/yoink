@@ -17,6 +17,10 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          Where a tier's points lie: the copy the worker writes at the cluster's capture site, the copies the copier makes of
+          it at other sites, each in a store class of its site, the sites the records are copied to, and how many independent
+          failure domains must hold a point. A BackupTier names its plan.
         properties:
           apiVersion:
             description: |-
@@ -38,9 +42,13 @@ spec:
           spec:
             properties:
               copies:
+                description: 'The point''s copies: exactly one reads from capture,
+                  every other from earlier copies of the plan.'
                 items:
                   properties:
                     from:
+                      description: 'Where the copier reads the copy from, in order
+                        of preference: capture, or the names of earlier copies.'
                       items:
                         maxLength: 63
                         minLength: 1
@@ -54,15 +62,20 @@ spec:
                       - message: List each preferred source once.
                         rule: self.all(p, self.indexOf(p) == self.lastIndexOf(p))
                     name:
+                      description: The copy's name, unique in the plan; capture is
+                        reserved.
                       maxLength: 63
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     siteRef:
+                      description: The BackupSite the copy lies at.
                       maxLength: 253
                       minLength: 1
                       type: string
                     storeClass:
+                      description: The store class of the site, which the site maps
+                        to a BackupStore.
                       maxLength: 128
                       minLength: 1
                       type: string
@@ -77,13 +90,17 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               recordCopies:
+                description: The sites and store classes the restore records are copied
+                  to.
                 items:
                   properties:
                     siteRef:
+                      description: The BackupSite the records are copied to.
                       maxLength: 253
                       minLength: 1
                       type: string
                     storeClass:
+                      description: The store class of that site that holds them.
                       maxLength: 128
                       minLength: 1
                       type: string
@@ -99,6 +116,8 @@ spec:
                 - storeClass
                 x-kubernetes-list-type: map
               requiredIndependentDomains:
+                description: How many failure domains (a BackupSite's failureDomain)
+                  must hold a complete copy of each point.
                 maximum: 16
                 minimum: 1
                 type: integer

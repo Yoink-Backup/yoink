@@ -36,6 +36,7 @@ nav = [
   ] },
   { "Reference" = [
     "docs/reference.md",
+    "docs/reference/commands.md",
     "docs/reference/repository.md",
     "docs/reference/store-backends.md",
     "docs/reference/storage-permissions.md",

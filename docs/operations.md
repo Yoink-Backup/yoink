@@ -18,7 +18,7 @@ priority and preemption policy from the class.
 Install the chart from a snapshot build of `main`, pinned by version:
 
 ```shell
-helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> \
+helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
   --namespace yoink-system --create-namespace --values <your-values.yaml>
 ```
 
@@ -27,7 +27,7 @@ The values name your stores, sites, tiers and keys, the network isolation provid
 its binary:
 
 ```shell
-helm template yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> --values <your-values.yaml> > rendered.yaml
+helm template yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> --values <your-values.yaml> > rendered.yaml
 yoink check-deployment --image ghcr.io/yoink-backup/yoink@sha256:<digest> rendered.yaml
 ```
 
@@ -65,6 +65,17 @@ different builds.
     The API is `v1alpha2`. A compatible change adds fields to it; an incompatible one becomes a new version that is
     served beside the old one, with exactly one storage version, until the stored objects are migrated and the old
     version is dropped.
+
+### Upgrade
+
+Upgrade in this order, one snapshot build at a time:
+
+1. Read the changelog entries between the two builds ([releasing](releasing.md)).
+2. Render the new chart with your values and run the new build's `yoink check-deployment` on it, as above.
+3. Apply the new CRDs: `helm upgrade` does with `crds.install`; otherwise apply the build's `crds.yaml` first.
+4. `helm upgrade` the chart. It pins its build's image by digest, so the program and the chart change together.
+5. Replace the notebook program with the same build. A switchover runs with the yoink of the clusters' release
+   ([cluster switchover](switchover.md)).
 
 ## Enroll data
 
@@ -278,6 +289,36 @@ your recovery material so that you know every site that may hold a point
 Each step's error output is kept as a `StepLog` for as long as its run is kept, encrypted in the log bucket. Read it in
 the console or with `kubectl get steplog -n <namespace> <name> -o yaml`. Exclude the step and target containers from your
 log shipper: their output may quote data.
+
+## Uninstall
+
+`helm uninstall yoink --namespace yoink-system` removes the program's workloads and stops every schedule. It leaves:
+
+- the CRDs (`crds.keep`) and with them every DataSet, Backup, Restore and placement object;
+- the journal namespace (`coordinator.journalNamespace`) with the restore records, and the external points' namespace;
+- the Secrets you created (keys, restore master, archive seed) and the escrow key outside the cluster;
+- every bucket and every backup in it: no key can delete a locked object, so the backups stay restorable with
+  `--offline restore` until their locks end, and your provider's lifecycle disposes of them after.
+
+Delete the CRDs only once no object of their kinds is needed: deleting a CRD deletes all its objects.
+
+## Troubleshooting
+
+A failed run names its class in `reason`; the console explains it, and the run's page shows the step and its log.
+
+| What you see | Cause | What to do |
+| --- | --- | --- |
+| A drill fails with `TargetNotIsolated` | The network plugin does not enforce the isolation provider's policies, or a probe reached something | Fix the provider (`networkPolicy.provider`) or the plugin, never the check |
+| A first backup ends `SubjectNotReady` (alert `YoinkBackupSubjectNotReady`) | The store never reported Ready before the slot passed | Make the store Ready; the next slot runs ([the subject's readiness](reference/copier-and-age-reader.md#the-subjects-readiness)) |
+| `status.refusedBackup` names `NamespaceHeld` | The namespace has the label `yoink-backup.org/hold` or is in a switchover's restore hold | Remove the label once the hold is over ([held namespaces](reference/copier-and-age-reader.md#held-namespaces)) |
+| `StorageQuotaExceeded`, state **Backups refused** | A storage quota with `enforcement: Refuse` is exceeded | Raise the quota or let points expire ([set storage quotas](#set-storage-quotas)) |
+| `QuotaExceeded` | The namespace's Kubernetes ResourceQuota refused a step's object | Raise the ResourceQuota or the step's requests |
+| `InputMissing` | A Secret or key a grant names did not exist within the step's deadline | Check that the Secret the grant names exists beside the store with the keys it lists |
+| `InvalidDeclaration`, or a DataSet `InvalidAnnotation` | A procedure, grant, binding format or target profile does not fit, or a tier annotation names no BackupTier | Fix the declaration or the annotation; the message names it |
+| A copy issue in the console, `yoink_point_domains` below `yoink_required_domains` | The copier could not write a copy | Read the copier's log per plan copy and site; a plan it cannot follow fails only its tiers (`yoink copier --check-placement`) |
+| `yoink_object_lock_wrong` above 0 | A bucket locks objects shorter, longer, in another mode or under a legal hold | Fix the bucket's default retention; the reader checks every new object |
+| `--offline restore` fails at the first chunk | The objects repository is not named | Add `--object-bucket <region>/<bucket>` beside the region's `--bucket` |
+| A `CRDSchemaDiffers` Event after a rollout | The CRDs and the program are of different builds | Apply the program's CRDs ([the custom resources](#the-custom-resources)) |
 
 ## Further reading
 

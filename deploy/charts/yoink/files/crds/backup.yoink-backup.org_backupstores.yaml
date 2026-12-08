@@ -17,6 +17,10 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          One bucket of a site's object storage: the driver and endpoint that reach it, the compliance lock that every object
+          gets from its write, and the disposal of what is older. A BackupSite maps a store class to it. The platform refuses
+          a store weaker than a compliance lock with versioning.
         properties:
           apiVersion:
             description: |-
@@ -38,16 +42,25 @@ spec:
           spec:
             properties:
               access:
+                description: |-
+                  The bindings of the identities that write, verify and restore the store; the program reads each identity's keys
+                  from its key directory.
                 properties:
                   restoreBindingRef:
+                    description: The binding of the key that reads the store for a
+                      restore.
                     maxLength: 253
                     minLength: 1
                     type: string
                   verifierBindingRef:
+                    description: The binding of the key that reads the store to verify
+                      it (the age reader's).
                     maxLength: 253
                     minLength: 1
                     type: string
                   writerBindingRef:
+                    description: The binding of the key that writes the store (the
+                      broker's or the copier's).
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -62,6 +75,7 @@ spec:
                   rule: self.writerBindingRef != self.verifierBindingRef && self.writerBindingRef
                     != self.restoreBindingRef
               backend:
+                description: Which driver reaches the bucket and where.
                 properties:
                   addressing:
                     description: 'How the s3 driver addresses the bucket: by path
@@ -97,6 +111,7 @@ spec:
                     pattern: ^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$
                     type: string
                   provisionedBucketRef:
+                    description: The bucket's (or Azure container's) name.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -121,12 +136,18 @@ spec:
                 - message: Only the s3 driver takes a region.
                   rule: 'has(self.region) ? self.driver == ''s3'' : true'
               disposal:
+                description: 'Who disposes of objects once their lock has expired:
+                  the provider''s lifecycle, never the platform.'
                 properties:
                   afterLockExpiry:
+                    description: Objects are disposed of only after their lock has
+                      expired; always true.
                     enum:
                     - true
                     type: boolean
                   authority:
+                    description: 'Who disposes of them: providerLifecycle, a lifecycle
+                      rule of the bucket.'
                     enum:
                     - providerLifecycle
                     type: string
@@ -135,16 +156,23 @@ spec:
                 - authority
                 type: object
               immutability:
+                description: 'The bucket''s lock: versioning and a compliance-mode
+                  default retention, without legal holds.'
                 properties:
                   bucketDefault:
+                    description: The bucket's default retention.
                     properties:
                       days:
+                        description: How many days each object stays locked from its
+                          write.
                         minimum: 1
                         type: integer
                     required:
                     - days
                     type: object
                   legalHold:
+                    description: 'OFF: no object is under a legal hold, which the
+                      age reader checks.'
                     enum:
                     - "OFF"
                     type: string
@@ -159,14 +187,19 @@ spec:
                     - gcsObjectRetention
                     type: string
                   mode:
+                    description: 'COMPLIANCE: no key, an administrator''s included,
+                      may delete a locked object or shorten its lock.'
                     enum:
                     - COMPLIANCE
                     type: string
                   verify:
+                    description: 'EveryObjectVersion: the age reader checks the lock
+                      of every new object version.'
                     enum:
                     - EveryObjectVersion
                     type: string
                   versioning:
+                    description: 'Enabled: the bucket keeps every version of an object.'
                     enum:
                     - Enabled
                     type: string

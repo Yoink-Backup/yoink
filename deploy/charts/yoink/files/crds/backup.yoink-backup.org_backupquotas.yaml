@@ -117,6 +117,7 @@ spec:
                 format: date-time
                 type: string
               observedGeneration:
+                description: The quota's generation the status is of.
                 format: int64
                 type: integer
               scopes:
@@ -141,6 +142,8 @@ spec:
                         in the scope now.
                       type: boolean
                     state:
+                      description: Ok, Warning from 80 % of the limit or projected
+                        over it, Exceeded at the limit.
                       enum:
                       - Ok
                       - Warning

@@ -39,7 +39,6 @@ spec:
     map:
       - {from: shop/orders, to: shop/orders}
       - {from: shop/images, to: shop/images}
-    unmapped: skip
   phases:
     provision:
       steps:
