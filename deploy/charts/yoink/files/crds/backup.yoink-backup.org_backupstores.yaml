@@ -40,6 +40,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The bucket: the driver and endpoint that reach it, the keys that write, verify and restore it, the compliance
+              lock every object gets and the disposal of what is older.
             properties:
               access:
                 description: |-

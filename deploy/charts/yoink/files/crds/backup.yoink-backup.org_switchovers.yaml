@@ -53,17 +53,23 @@ spec:
           metadata:
             type: object
           spec:
+            description: 'The run as it ran: its plan, clusters, outcome and points,
+              and its phases and steps.'
             properties:
               ended:
                 description: When the run ended.
                 format: date-time
                 type: string
               mode:
+                description: The plan's mode, fresh or adopt.
                 enum:
                 - fresh
                 - adopt
                 type: string
               outcome:
+                description: |-
+                  How the run ended or stands: Running, Succeeded, Failed, Interrupted, Stopped (it ended at an earlier phase,
+                  --until), RolledBack, Discarded, Abandoned, or Retired once its retire succeeded.
                 maxLength: 32
                 type: string
               phases:
@@ -71,9 +77,12 @@ spec:
                 items:
                   properties:
                     name:
+                      description: The phase, such as provision or verify.
                       maxLength: 32
                       type: string
                     state:
+                      description: How the phase ended or stands, such as Running,
+                        Succeeded, Failed or Interrupted.
                       maxLength: 32
                       type: string
                     steps:
@@ -94,9 +103,13 @@ spec:
                             items:
                               properties:
                                 at:
+                                  description: When they confirmed.
                                   format: date-time
                                   type: string
                                 by:
+                                  description: The person who confirmed, as the workstation
+                                    names them, with (--confirm) when the phrase was
+                                    given ahead.
                                   maxLength: 256
                                   type: string
                                 point:
@@ -115,6 +128,7 @@ spec:
                             maxLength: 4096
                             type: string
                           name:
+                            description: The step's name in its phase.
                             maxLength: 63
                             type: string
                           outputs:
@@ -125,9 +139,13 @@ spec:
                             maxProperties: 16
                             type: object
                           state:
+                            description: How the step ended or stands, such as Succeeded,
+                              Failed, Skipped, Undone or Interrupted.
                             maxLength: 32
                             type: string
                           type:
+                            description: 'The step''s type: action, procedure, data,
+                              backup or confirm.'
                             maxLength: 32
                             type: string
                         required:
@@ -144,6 +162,7 @@ spec:
                 maxItems: 10
                 type: array
               plan:
+                description: The SwitchoverPlan's name.
                 maxLength: 253
                 type: string
               planDigest:
@@ -161,9 +180,12 @@ spec:
                 maxLength: 256
                 type: string
               runID:
+                description: The run's ID, sw-<its start in UTC as yyyymmddthhmmssz>-<four
+                  hex digits>, which also names the object.
                 maxLength: 64
                 type: string
               source:
+                description: The source cluster, as the plan names it.
                 maxLength: 63
                 type: string
               started:
@@ -171,6 +193,7 @@ spec:
                 format: date-time
                 type: string
               target:
+                description: The target cluster, as the plan names it.
                 maxLength: 63
                 type: string
             required:

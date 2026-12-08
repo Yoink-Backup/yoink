@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The windows that keep a tier's points and how they are counted.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.engine` | string | calendar/v1: the windows are counted in calendar periods. Required. One of `calendar/v1`. |

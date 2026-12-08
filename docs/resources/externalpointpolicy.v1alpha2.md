@@ -33,7 +33,7 @@ ExternalPointPolicySpec is what an ExternalPointPolicy declares.
 | `spec.dataSetName.suffix` | string | What follows the store's name, so the DataSet stands beside the store's Sealed one. Default: `"-external"`. |
 | `spec.pollEvery` | string | How often the points are listed. Default: `"15m"`. |
 | `spec.procedureRef` | object | The procedure of External points whose list action lists them. Its steps run in the platform's own namespace, so it is a cluster procedure. Required. |
-| `spec.procedureRef.kind` | string | Required. One of `ClusterBackupProcedure`. |
+| `spec.procedureRef.kind` | string | ClusterBackupProcedure, the one kind a policy names. Required. One of `ClusterBackupProcedure`. |
 | `spec.procedureRef.name` | string | The ClusterBackupProcedure's name; it declares the list, restore, verify and release actions. Required. |
 | `spec.resources` | list of object | Resources at the points' maker that no Kubernetes object stands for, such as a database another tool manages: each gets an External DataSet of the name it gives, kept like a subject's and deleted when the entry goes. Reading them needs no right on any store kind. A resource whose DataSet a subject's also is gets none, and the policy's condition ResourceConflict names it. |
 | `spec.resources[].dataSet` | object | The External DataSet of the resource, by its own name: no suffix is added. Required. |
@@ -49,7 +49,7 @@ ExternalPointPolicySpec is what an ExternalPointPolicy declares.
 | `spec.subjects[].kind` | string | The store's kind. Required. |
 | `spec.subjects[].labelSelector` | string | Selects only stores with these labels, as a Kubernetes label selector. |
 | `spec.subjects[].notOwnerWhen` | object | Marks a store that names a resource it does not own, such as one that only reads another store's database: it gets no DataSet, and the resource's points belong to the store that owns it. |
-| `spec.subjects[].notOwnerWhen.equals` | string | Required. |
+| `spec.subjects[].notOwnerWhen.equals` | string | The value the field at path must have. Required. |
 | `spec.subjects[].notOwnerWhen.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.subjects[].resourceIDFrom` | string | The field of the store that holds the resource its points belong to at their maker's, as a point's resource names it. A store that does not say yet gets its DataSet once it does. Required. |
 | `spec.subjects[].resourceIDPattern` | string | A regular expression (RE2) with exactly one capture group, for a store that names its resource with more than the points do, such as "&lt;region&gt;/&lt;id&gt;" where a point's resource is the bare ID: the group's match within the value at resourceIDFrom is the resource. A value it does not match names no resource yet. A pattern that does not compile or has other than one group fails the policy. Unset, the whole value is the resource. |
@@ -64,12 +64,12 @@ ExternalPointPolicyStatus is what the coordinator saw of the policy's newest lis
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.conditions` | list of object | RestoreCredentialFresh: whether the restore credential changed within restoreMaxAge. False names a credential that looks long-lived, or one that is missing. ResourceConflict: True while a resource names a DataSet a subject's store also has; the resource then gets none. |
-| `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
-| `status.conditions[].message` | string | Required. |
+| `status.conditions[].lastTransitionTime` | string (date-time) | When the condition's status last changed. Required. |
+| `status.conditions[].message` | string | What the condition says, in words for people. Required. |
 | `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
-| `status.conditions[].reason` | string | Required. |
-| `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
-| `status.conditions[].type` | string | Required. |
+| `status.conditions[].reason` | string | Why the condition has its status, in a form for programs to match. Required. |
+| `status.conditions[].status` | string | Whether the condition holds: True, False or Unknown. Required. One of `True`, `False`, `Unknown`. |
+| `status.conditions[].type` | string | What the condition is about, such as Ready. Required. |
 | `status.lastListed` | string (date-time) | When the points were last listed with success. |
 | `status.lastPoll` | string (date-time) | The newest poll the coordinator started a list Job for: the poll's time, a multiple of pollEvery. |
 | `status.listError` | string | Why the newest listing failed; unset after one that succeeded. |

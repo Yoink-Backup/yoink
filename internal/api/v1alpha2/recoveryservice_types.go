@@ -12,6 +12,8 @@ type ClusterRecoveryService struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The service: its runtime and arguments, port, data volume, readiness check, files, further containers, generated
+	// credentials and certificates, and the outputs the profile's bindings take from it.
 	// +required
 	Spec ClusterRecoveryServiceSpec `json:"spec"`
 }
@@ -37,6 +39,8 @@ type RecoveryService struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The service: its runtime and arguments, port, data volume, readiness check, files, further containers, generated
+	// credentials and certificates, and the outputs the profile's bindings take from it.
 	// +required
 	Spec RecoveryServiceSpec `json:"spec"`
 }
@@ -157,6 +161,7 @@ type ClusterRecoveryServiceContainer struct {
 	// +kubebuilder:validation:MaxProperties=32
 	// +optional
 	Env map[string]StringUpTo512 `json:"env,omitempty"`
+	// The container's name; service is the server's own.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=63
 	// +required
@@ -183,6 +188,7 @@ type ClusterRecoveryServiceFile struct {
 	// $(service.host).
 	// +required
 	Credentials RecoveryServiceFileCredentials `json:"credentials"`
+	// The absolute directory the files appear in.
 	// +kubebuilder:validation:Pattern=`^(/[A-Za-z0-9._-]+)+$`
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
@@ -238,6 +244,7 @@ type Argument string
 
 // The runtime whose pinned image the service runs, with the image's own entrypoint.
 type ClusterRecoveryServiceRuntimeRef struct {
+	// ClusterBackupRuntime, the one kind a ClusterRecoveryService runs.
 	// +kubebuilder:validation:Enum="ClusterBackupRuntime"
 	// +required
 	Kind string `json:"kind,omitempty"`
@@ -459,6 +466,7 @@ type RecoveryServiceFilePreparedKey string
 
 // The runtime whose pinned image the service runs, with the image's own entrypoint.
 type RecoveryServiceRuntimeRef struct {
+	// ClusterBackupRuntime, or BackupRuntime, a runtime of the service's namespace.
 	// +kubebuilder:validation:Enum="ClusterBackupRuntime";"BackupRuntime"
 	// +required
 	Kind string `json:"kind,omitempty"`

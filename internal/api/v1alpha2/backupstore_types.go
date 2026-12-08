@@ -12,6 +12,8 @@ type BackupStore struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The bucket: the driver and endpoint that reach it, the keys that write, verify and restore it, the compliance
+	// lock every object gets and the disposal of what is older.
 	// +required
 	Spec BackupStoreSpec `json:"spec"`
 }

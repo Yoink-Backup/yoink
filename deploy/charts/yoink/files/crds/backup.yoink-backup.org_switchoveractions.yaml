@@ -39,6 +39,8 @@ spec:
           metadata:
             type: object
           spec:
+            description: 'The action: its runtime, parameters, bindings and outputs,
+              the command it runs, and its check and undo.'
             properties:
               bindings:
                 additionalProperties:
@@ -89,6 +91,8 @@ spec:
                         files.'
                       type: boolean
                     name:
+                      description: The output's name, which a plan's binding (from.output)
+                        and a confirmation's show name.
                       maxLength: 63
                       pattern: ^[A-Za-z][A-Za-z0-9]*$
                       type: string
@@ -130,6 +134,8 @@ spec:
                       type: array
                       x-kubernetes-list-type: set
                     type:
+                      description: 'The JSON type a step''s value must have: string,
+                        list (an array), bool, number or object.'
                       enum:
                       - string
                       - list
@@ -149,6 +155,7 @@ spec:
                 maxProperties: 32
                 type: object
               run:
+                description: The command that does what the action does.
                 properties:
                   exec:
                     description: The program and its arguments, with $(parameters.<name>)
@@ -166,10 +173,12 @@ spec:
                 description: The runtime whose upstream image runs the action.
                 properties:
                   kind:
+                    description: ClusterBackupRuntime, the one kind an action names.
                     enum:
                     - ClusterBackupRuntime
                     type: string
                   name:
+                    description: The runtime's name.
                     maxLength: 253
                     minLength: 1
                     type: string

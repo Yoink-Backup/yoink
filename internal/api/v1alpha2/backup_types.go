@@ -17,8 +17,12 @@ type Backup struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The request: the data set, what started the run, who asked for it and why, and a person's stop once one is
+	// asked for.
 	// +required
 	Spec BackupSpec `json:"spec"`
+	// What the coordinator records of the run: its phase, the procedure and runtimes it froze, every step's attempts
+	// and the sealed point.
 	// +optional
 	Status *BackupStatus `json:"status,omitempty"`
 }
@@ -194,6 +198,7 @@ type BackupStatus struct {
 
 // BackupFrozenProcedure is the procedure a run froze: its kind, namespace, name, UID, generation and spec's SHA-256.
 type BackupFrozenProcedure struct {
+	// BackupProcedure or ClusterBackupProcedure.
 	// +kubebuilder:validation:Enum="BackupProcedure";"ClusterBackupProcedure"
 	// +required
 	Kind string `json:"kind"`
@@ -221,6 +226,7 @@ type BackupFrozenProcedure struct {
 
 // BackupFrozenRuntime is one runtime a run froze: its kind, namespace (a BackupRuntime's), name and image digest.
 type BackupFrozenRuntime struct {
+	// BackupRuntime or ClusterBackupRuntime.
 	// +kubebuilder:validation:Enum="BackupRuntime";"ClusterBackupRuntime"
 	// +required
 	Kind string `json:"kind"`

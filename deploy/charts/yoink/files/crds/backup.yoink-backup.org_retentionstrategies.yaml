@@ -39,6 +39,7 @@ spec:
           metadata:
             type: object
           spec:
+            description: The windows that keep a tier's points and how they are counted.
             properties:
               engine:
                 description: 'calendar/v1: the windows are counted in calendar periods.'

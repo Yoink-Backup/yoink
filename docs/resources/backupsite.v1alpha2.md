@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The site: its failure domain, how points are read from it, and the BackupStore each of its store classes maps to.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.access` | string | online: the copier writes copies here and a restore reads them at once. asynchronousRecall: an archival site, whose objects must be recalled before they are read, which no plan's copy may name. Required. One of `online`, `asynchronousRecall`. |

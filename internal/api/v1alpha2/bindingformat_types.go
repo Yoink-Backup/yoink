@@ -11,6 +11,8 @@ type ClusterBindingFormat struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// Where a step receives the granted credential: the environment variable of each granted key and the paths of
+	// its files, token and volume.
 	// +required
 	Spec ClusterBindingFormatSpec `json:"spec"`
 }

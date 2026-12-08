@@ -12,6 +12,8 @@ type ClusterRecoveryTargetProfile struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The target: its recovery services, the bindings the restore and verify steps take from their outputs, its
+	// isolation, its storage and what it requires.
 	// +required
 	Spec ClusterRecoveryTargetProfileSpec `json:"spec"`
 }
@@ -36,6 +38,8 @@ type RecoveryTargetProfile struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The target: its recovery services, the bindings the restore and verify steps take from their outputs, its
+	// isolation, its storage and what it requires.
 	// +required
 	Spec RecoveryTargetProfileSpec `json:"spec"`
 }
@@ -260,6 +264,8 @@ type RecoveryTargetProfileServicesValue struct {
 	// +listType=set
 	// +optional
 	Inputs []ProfileBindingInput `json:"inputs,omitempty"`
+	// The kind of the recovery service imageRef names: ClusterRecoveryService, or RecoveryService, a service of the
+	// profile's namespace.
 	// +kubebuilder:validation:Enum="ClusterRecoveryService";"RecoveryService"
 	// +kubebuilder:default=ClusterRecoveryService
 	// +optional

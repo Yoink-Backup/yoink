@@ -39,6 +39,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The target: its recovery services, the bindings the restore and verify steps take from their outputs, its
+              isolation, its storage and what it requires.
             properties:
               bindings:
                 additionalProperties:
@@ -176,6 +179,9 @@ spec:
                       x-kubernetes-list-type: set
                     kind:
                       default: ClusterRecoveryService
+                      description: |-
+                        The kind of the recovery service imageRef names: ClusterRecoveryService, or RecoveryService, a service of the
+                        profile's namespace.
                       enum:
                       - ClusterRecoveryService
                       - RecoveryService

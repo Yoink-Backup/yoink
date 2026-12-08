@@ -11,6 +11,8 @@ type BackupSite struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The site: its failure domain, how points are read from it, and the BackupStore each of its store classes maps
+	// to.
 	// +required
 	Spec BackupSiteSpec `json:"spec"`
 }

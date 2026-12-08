@@ -162,6 +162,7 @@ spec:
                   so it is a cluster procedure.
                 properties:
                   kind:
+                    description: ClusterBackupProcedure, the one kind a policy names.
                     enum:
                     - ClusterBackupProcedure
                     type: string
@@ -277,6 +278,7 @@ spec:
                         gets no DataSet, and the resource's points belong to the store that owns it.
                       properties:
                         equals:
+                          description: The value the field at path must have.
                           maxLength: 253
                           type: string
                         path:
@@ -374,9 +376,11 @@ spec:
                 items:
                   properties:
                     lastTransitionTime:
+                      description: When the condition's status last changed.
                       format: date-time
                       type: string
                     message:
+                      description: What the condition says, in words for people.
                       maxLength: 32768
                       type: string
                     observedGeneration:
@@ -385,15 +389,19 @@ spec:
                       minimum: 0
                       type: integer
                     reason:
+                      description: Why the condition has its status, in a form for
+                        programs to match.
                       maxLength: 1024
                       type: string
                     status:
+                      description: 'Whether the condition holds: True, False or Unknown.'
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: What the condition is about, such as Ready.
                       maxLength: 316
                       type: string
                   required:

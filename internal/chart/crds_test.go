@@ -154,3 +154,42 @@ func schemaHas(schema map[string]any, path string) bool {
 	}
 	return true
 }
+
+// TestEveryPropertyIsDescribed: every property of every generated CRD, below lists and maps too, has a description
+// (a Go doc comment on its field or type), so the resources' reference leaves none unexplained.
+func TestEveryPropertyIsDescribed(t *testing.T) {
+	for name, crd := range generatedCRDs(t) {
+		versions, _ := dig(crd, "spec", "versions").([]any)
+		for _, v := range versions {
+			schema, _ := dig(v.(map[string]any), "schema", "openAPIV3Schema").(map[string]any)
+			for _, path := range undescribed(schema, "") {
+				t.Errorf("%s: %s has no description", name, path)
+			}
+		}
+	}
+}
+
+// undescribed are the paths below schema whose property has no description, but the kind's own apiVersion, kind
+// and metadata.
+func undescribed(schema map[string]any, path string) []string {
+	var out []string
+	if properties, ok := schema["properties"].(map[string]any); ok {
+		for key, p := range properties {
+			property, _ := p.(map[string]any)
+			if path == "" && (key == "apiVersion" || key == "kind" || key == "metadata") {
+				continue
+			}
+			if d, _ := property["description"].(string); d == "" {
+				out = append(out, path+"."+key)
+			}
+			out = append(out, undescribed(property, path+"."+key)...)
+		}
+	}
+	if items, ok := schema["items"].(map[string]any); ok {
+		out = append(out, undescribed(items, path+"[]")...)
+	}
+	if values, ok := schema["additionalProperties"].(map[string]any); ok {
+		out = append(out, undescribed(values, path+"{}")...)
+	}
+	return out
+}

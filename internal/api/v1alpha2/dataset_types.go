@@ -23,8 +23,12 @@ type DataSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The data set's subject and procedure, the further objects its steps bind and its overrides of the tier's
+	// defaults; for an observed data set, the source its points are found at.
 	// +required
 	Spec DataSetSpec `json:"spec"`
+	// What the platform records of the data set: its enrollment, its next and refused runs, its newest backups and
+	// restores, what the repositories hold of it, and its conditions.
 	// +optional
 	Status *DataSetStatus `json:"status,omitempty"`
 }
@@ -181,14 +185,17 @@ type ObjectBucket struct {
 // ---
 // SubjectReference is a part of the DataSet schema.
 type SubjectReference struct {
+	// The object's API group and version, such as apps/v1.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	APIVersion string `json:"apiVersion,omitempty"`
+	// The object's kind.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// The object's name.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -198,9 +205,11 @@ type SubjectReference struct {
 // ---
 // DataSetProcedureRef is a part of the DataSet schema.
 type DataSetProcedureRef struct {
+	// BackupProcedure, a procedure of the DataSet's namespace, or ClusterBackupProcedure.
 	// +kubebuilder:validation:Enum="BackupProcedure";"ClusterBackupProcedure"
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// The procedure's name.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -298,9 +307,11 @@ type DataSetStatus struct {
 // ---
 // Condition is a part of the DataSet schema.
 type Condition struct {
+	// When the condition's status last changed.
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	LastTransitionTime string `json:"lastTransitionTime,omitempty"`
+	// What the condition says, in words for people.
 	// +kubebuilder:validation:MaxLength=32768
 	// +required
 	Message string `json:"message,omitempty"`
@@ -308,12 +319,15 @@ type Condition struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Why the condition has its status, in a form for programs to match.
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
 	Reason string `json:"reason,omitempty"`
+	// Whether the condition holds: True, False or Unknown.
 	// +kubebuilder:validation:Enum="True";"False";"Unknown"
 	// +required
 	Status string `json:"status,omitempty"`
+	// What the condition is about, such as Ready.
 	// +kubebuilder:validation:MaxLength=316
 	// +required
 	Type string `json:"type,omitempty"`
@@ -334,6 +348,8 @@ type DataSetEnrollment struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Policy string `json:"policy,omitempty"`
+	// The enrollment's decision: Registered when exactly one policy selects the subject and registers it, otherwise
+	// why not, such as Unmatched, Ambiguous, Disabled, NameConflict or SubjectReplaced.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=80
 	// +required
@@ -359,8 +375,10 @@ type DataSetLastBackup struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Finished string `json:"finished,omitempty"`
+	// The backup Job's name.
 	// +required
 	Job string `json:"job,omitempty"`
+	// Whether the backup runs, succeeded or failed.
 	// +kubebuilder:validation:Enum="Running";"Succeeded";"Failed"
 	// +required
 	Phase string `json:"phase,omitempty"`
@@ -399,9 +417,14 @@ type DataSetLocation struct {
 
 // Presence of the newest published run's required parts in this site's current listing.
 type DataSetLocationLatestPoint struct {
+	// The run, by its time in UTC as yyyymmddthhmmssz.
 	// +kubebuilder:validation:Pattern=`^[0-9]{8}t[0-9]{6}z$`
 	// +required
 	Run string `json:"run,omitempty"`
+	// How the run's copy stands in the listing. Visible: the listing holds every part its manifest names, at its
+	// size, and every part of each object it references. MissingParts: the manifest names a part the listing lacks or
+	// holds at another size. Unverified: the manifest could not be read, or how many parts a referenced object has is
+	// unknown or disputed.
 	// +kubebuilder:validation:Enum="Visible";"MissingParts";"Unverified"
 	// +required
 	State string `json:"state,omitempty"`
@@ -410,9 +433,11 @@ type DataSetLocationLatestPoint struct {
 // When the next scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names
 // it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
 type DataSetNextBackup struct {
+	// When the run is due.
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	At string `json:"at,omitempty"`
+	// The cadence as the tier names it.
 	// +kubebuilder:validation:MinLength=2
 	// +kubebuilder:validation:MaxLength=16
 	// +required
@@ -426,6 +451,7 @@ type DataSetNextBackup struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	Select string `json:"select,omitempty"`
+	// The tier whose rule decides it.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -435,10 +461,12 @@ type DataSetNextBackup struct {
 // A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
 // while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
 type DataSetSkippedSlot struct {
+	// The Backup whose unfinished run holds the slot up.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	BlockedBy string `json:"blockedBy,omitempty"`
+	// The slot's time.
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	Slot string `json:"slot,omitempty"`
@@ -447,6 +475,7 @@ type DataSetSkippedSlot struct {
 // DataSetRefusedRun is a scheduled run that was refused: its slot, its tier rule (from 1) for a restore test, why in
 // the platform's failure class and the refusal's own message.
 type DataSetRefusedRun struct {
+	// The slot the refused run was due at.
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	Slot string `json:"slot,omitempty"`
@@ -454,9 +483,11 @@ type DataSetRefusedRun struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Rule int `json:"rule,omitempty"`
+	// Why it was refused, as a class of yoink's failure catalog, such as StorageQuotaExceeded.
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	Class string `json:"class,omitempty"`
+	// The refusal's own message.
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
 	Message string `json:"message,omitempty"`
@@ -610,12 +641,14 @@ type DataSetStorageLocation struct {
 
 // DataSetStorageQuota is one quota that applies to a data set, with its scope's use.
 type DataSetStorageQuota struct {
+	// Whose quota it is: the cluster's, a namespace's (both BackupQuotas) or the data set's own (spec.quota).
 	// +kubebuilder:validation:Enum="Cluster";"Namespace";"DataSet"
 	// +required
 	Level string `json:"level,omitempty"`
 	// The BackupQuota's name; unset for the data set's own quota.
 	// +optional
 	Name string `json:"name,omitempty"`
+	// The quota's limit in stored bytes.
 	// +required
 	LimitBytes int64 `json:"limitBytes"`
 	// The stored bytes of the quota's scope: the cluster's, the namespace's or the data set's.
@@ -624,9 +657,12 @@ type DataSetStorageQuota struct {
 	// The scope's stored bytes expected once as much expires as is written.
 	// +required
 	ProjectedBytes int64 `json:"projectedBytes"`
+	// The quota's enforcement: Warn only reports, Refuse also refuses new captures while the quota is exceeded.
 	// +kubebuilder:validation:Enum="Warn";"Refuse"
 	// +required
 	Enforcement string `json:"enforcement,omitempty"`
+	// Where the scope's stored bytes stand against the limit: Ok, Warning once at most a fifth of it is left, or
+	// Exceeded at the limit.
 	// +kubebuilder:validation:Enum="Ok";"Warning";"Exceeded"
 	// +required
 	State string `json:"state,omitempty"`
@@ -719,6 +755,7 @@ type DataSetRestore struct {
 	// How long an external point's copy admitted addresses beyond the allowed ones, all stretches summed.
 	// +optional
 	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
+	// When it ended.
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	Finished string `json:"finished"`

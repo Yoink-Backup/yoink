@@ -13,6 +13,7 @@ type ClusterBackupGrant struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The credentials the grant gives a step, per subject kind.
 	// +required
 	Spec ClusterBackupGrantSpec `json:"spec"`
 }

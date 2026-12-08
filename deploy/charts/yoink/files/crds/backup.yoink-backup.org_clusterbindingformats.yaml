@@ -39,6 +39,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              Where a step receives the granted credential: the environment variable of each granted key and the paths of
+              its files, token and volume.
             properties:
               description:
                 description: What the format gives a step, for people.

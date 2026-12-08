@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The target: its recovery services, the bindings the restore and verify steps take from their outputs, its isolation, its storage and what it requires.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.bindings` | map of object | The bindings the restore and verify steps use, by name: each takes a service's output (from). Required. |
@@ -37,7 +39,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.services.*.imageRef` | string | The recovery service the target runs, by name. Required. |
 | `spec.services.*.initializeFrom` | string | Not read by the program yet. |
 | `spec.services.*.inputs` | list of string | Not read by the program yet. |
-| `spec.services.*.kind` | string | One of `ClusterRecoveryService`, `RecoveryService`. Default: `"ClusterRecoveryService"`. |
+| `spec.services.*.kind` | string | The kind of the recovery service imageRef names: ClusterRecoveryService, or RecoveryService, a service of the profile's namespace. One of `ClusterRecoveryService`, `RecoveryService`. Default: `"ClusterRecoveryService"`. |
 | `spec.services.*.outputs` | list of string | Not read by the program yet. |
 | `spec.services.*.volumes` | list of object | Not read by the program yet. |
 | `spec.services.*.volumes[].access` | string | readOnly or readWrite. Required. One of `readOnly`, `readWrite`. |

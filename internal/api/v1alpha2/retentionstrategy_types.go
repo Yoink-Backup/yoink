@@ -11,6 +11,7 @@ type RetentionStrategy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The windows that keep a tier's points and how they are counted.
 	// +required
 	Spec RetentionStrategySpec `json:"spec"`
 }

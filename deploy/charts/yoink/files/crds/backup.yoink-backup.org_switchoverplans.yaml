@@ -40,6 +40,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The switchover: its mode, its source and target clusters, the repositories of the source's points, the bindings,
+              the object restore's policy, the data it moves and the steps of each phase.
             properties:
               bindings:
                 description: 'The bindings the steps use, by name: their values come
@@ -55,10 +58,12 @@ spec:
                       description: The step output it comes from, instead of --bind.
                       properties:
                         output:
+                          description: The output, one its action declares as a binding.
                           maxLength: 63
                           minLength: 1
                           type: string
                         phase:
+                          description: The phase of the step.
                           enum:
                           - provision
                           - restore
@@ -71,6 +76,7 @@ spec:
                           - discard
                           type: string
                         step:
+                          description: The action step whose output it is.
                           maxLength: 63
                           minLength: 1
                           type: string
@@ -80,6 +86,8 @@ spec:
                       - step
                       type: object
                     name:
+                      description: The binding's name, which the steps' bind and the
+                        clusters' apiBinding name.
                       maxLength: 63
                       pattern: ^[A-Za-z][A-Za-z0-9]*$
                       type: string
@@ -117,10 +125,14 @@ spec:
                     items:
                       properties:
                         from:
+                          description: The source's data set whose point is restored,
+                            <namespace>/<data set>.
                           maxLength: 317
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                           type: string
                         to:
+                          description: The target's data set it is restored into,
+                            <namespace>/<data set>.
                           maxLength: 317
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                           type: string
@@ -159,6 +171,9 @@ spec:
                   object does.
                 properties:
                   check:
+                    description: |-
+                      The extra action of the data set's procedure that classifies a point under the object settings, and the report
+                      it writes.
                     properties:
                       action:
                         description: The procedure's extra action, replayed on the
@@ -185,6 +200,8 @@ spec:
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                     type: string
                   parameters:
+                    description: The parameters of the data set's procedure that receive
+                      the plan's object settings.
                     properties:
                       mode:
                         description: Receives the plan's mode.
@@ -230,11 +247,15 @@ spec:
                 - dataSet
                 type: object
               phases:
+                description: |-
+                  The steps of each phase. A run takes provision, restore, precheck, freeze, activate and verify in order; retire,
+                  rollback and discard are commands of their own.
                 properties:
                   activate:
                     description: Moves the traffic and the names to the target.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -316,6 +337,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -332,6 +354,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -385,6 +410,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -393,6 +422,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -443,6 +475,7 @@ spec:
                       on; never part of run, its own command.'
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -524,6 +557,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -540,6 +574,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -593,6 +630,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -601,6 +642,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -650,6 +694,7 @@ spec:
                     description: adopt only.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -731,6 +776,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -747,6 +793,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -800,6 +849,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -808,6 +861,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -857,6 +913,7 @@ spec:
                     description: Checks the target before anything moves to it.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -938,6 +995,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -954,6 +1012,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -1007,6 +1068,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -1015,6 +1080,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -1064,6 +1132,7 @@ spec:
                     description: Builds and readies the target.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -1145,6 +1214,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1161,6 +1231,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -1214,6 +1287,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -1222,6 +1299,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -1271,6 +1351,7 @@ spec:
                     description: Restores the objects and the data into the target.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -1352,6 +1433,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1368,6 +1450,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -1421,6 +1506,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -1429,6 +1518,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -1478,6 +1570,7 @@ spec:
                     description: 'Never part of run: its own command.'
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -1559,6 +1652,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1575,6 +1669,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -1628,6 +1725,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -1636,6 +1737,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -1685,6 +1789,7 @@ spec:
                     description: Further steps after the automatic undo of what ran.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -1766,6 +1871,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1782,6 +1888,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -1835,6 +1944,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -1843,6 +1956,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -1892,6 +2008,7 @@ spec:
                     description: Checks the target after it took over.
                     properties:
                       steps:
+                        description: The phase's steps, which run in order.
                         items:
                           properties:
                             action:
@@ -1973,6 +2090,7 @@ spec:
                               maxLength: 4096
                               type: string
                             name:
+                              description: The step's name, its own within the phase.
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1989,6 +2107,9 @@ spec:
                               maxLength: 63
                               type: string
                             onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
                               enum:
                               - stop
                               - continue
@@ -2042,6 +2163,10 @@ spec:
                                 when unset.
                               type: string
                             type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms.
                               enum:
                               - action
                               - procedure
@@ -2050,6 +2175,9 @@ spec:
                               - confirm
                               type: string
                             when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
                               enum:
                               - sourceReachable
                               - sourceUnreachable
@@ -2117,6 +2245,8 @@ spec:
                       pattern: ^[^/]+/[^/@]+$
                       type: string
                     site:
+                      description: The site the repository belongs to, a name the
+                        plan's review and a data step's import show.
                       maxLength: 63
                       minLength: 1
                       type: string
@@ -2128,6 +2258,7 @@ spec:
                 minItems: 1
                 type: array
               source:
+                description: The cluster the switchover moves away from.
                 properties:
                   apiBinding:
                     description: The binding of the source's API server, absent or
@@ -2143,6 +2274,7 @@ spec:
                 - cluster
                 type: object
               target:
+                description: The cluster the switchover moves to.
                 properties:
                   apiBinding:
                     description: The binding of the target's API server.

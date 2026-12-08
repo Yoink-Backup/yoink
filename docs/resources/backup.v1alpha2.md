@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The request: the data set, what started the run, who asked for it and why, and a person's stop once one is asked for.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.changeTest` | object | A change test's (trigger change-test): the content digest of the procedure (contentdigest) whose change the capture and the drill of its point prove, and the platform image every step of the capture runs with, which only the coordinator records when that digest changes. A Sealed point restores with the procedure frozen at its capture, so a change of it is tested by a fresh capture. |
@@ -36,6 +38,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## status
 
+What the coordinator records of the run: its phase, the procedure and runtimes it froze, every step's attempts and the sealed point.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.catalog` | string | The SHA-256 of the run's frozen catalog, which the coordinator keeps in its journal and reads back by it. |
@@ -50,7 +54,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.procedure` | object | The procedure the run's frozen catalog names, which a later generation may replace (spec.replaces). |
 | `status.procedure.digest` | string | The SHA-256 of its spec. Required. |
 | `status.procedure.generation` | integer (int64) | The procedure's generation. Required. |
-| `status.procedure.kind` | string | Required. One of `BackupProcedure`, `ClusterBackupProcedure`. |
+| `status.procedure.kind` | string | BackupProcedure or ClusterBackupProcedure. Required. One of `BackupProcedure`, `ClusterBackupProcedure`. |
 | `status.procedure.name` | string | The procedure's name. Required. |
 | `status.procedure.namespace` | string | A BackupProcedure's namespace. |
 | `status.procedure.uid` | string | The procedure's UID. Required. |
@@ -61,7 +65,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.runtimeImages[].platform` | string | The image's platform, such as linux/amd64. Required. |
 | `status.runtimes` | list of object | The runtimes the run's frozen catalog names, each with its image, which a later runtime of the same kind, namespace and name may replace (spec.replaces). |
 | `status.runtimes[].digest` | string | Its image's digest. Required. |
-| `status.runtimes[].kind` | string | Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
+| `status.runtimes[].kind` | string | BackupRuntime or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `status.runtimes[].name` | string | The runtime's name. Required. |
 | `status.runtimes[].namespace` | string | A BackupRuntime's namespace. |
 | `status.startedAt` | string (date-time) | When the run's first step started. |

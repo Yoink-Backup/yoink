@@ -13,6 +13,8 @@ type BackupEnrollmentPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// Which subjects the policy registers, the procedure that backs them up, how a subject or its namespace opts in
+	// or out, and the tier each gets.
 	// +required
 	Spec BackupEnrollmentPolicySpec `json:"spec"`
 }
@@ -126,6 +128,7 @@ type BackupEnrollmentPolicyInstanceTierAnnotation struct {
 // ---
 // BackupEnrollmentPolicyProcedureRef is a part of the BackupEnrollmentPolicy schema.
 type BackupEnrollmentPolicyProcedureRef struct {
+	// BackupProcedure or ClusterBackupProcedure.
 	// +kubebuilder:validation:Enum="BackupProcedure";"ClusterBackupProcedure"
 	// +required
 	Kind string `json:"kind,omitempty"`
@@ -145,6 +148,7 @@ type BackupEnrollmentPolicyProcedureRef struct {
 // BackupEnrollmentPolicySubject is a part of the BackupEnrollmentPolicy schema.
 // +kubebuilder:validation:XValidation:rule=`has(self.scope) && self.scope == 'Cluster' ? has(self.dataSetNamespace) && !has(self.namespace) : !has(self.dataSetNamespace)`,message=`A cluster-scoped subject needs a DataSet namespace. Namespaced subjects use their own.`
 type BackupEnrollmentPolicySubject struct {
+	// The subject kind's API group and version, such as apps/v1.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -159,6 +163,7 @@ type BackupEnrollmentPolicySubject struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	DataSetNamespace string `json:"dataSetNamespace,omitempty"`
+	// The subject kind; the policy selects its instances.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required

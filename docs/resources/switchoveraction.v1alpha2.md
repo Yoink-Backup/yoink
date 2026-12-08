@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The action: its runtime, parameters, bindings and outputs, the command it runs, and its check and undo.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.bindings` | map of object | The bindings the action needs, by its own names, which a plan step maps to the plan's. |
@@ -26,19 +28,19 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.idempotent` | boolean | Whether run may be repeated after an interruption. |
 | `spec.outputs` | list of object | What the action reports, each a file of /work/out: a value later steps name, or a binding. |
 | `spec.outputs[].binding` | boolean | A binding for later steps: a directory of key files. |
-| `spec.outputs[].name` | string | Required. |
+| `spec.outputs[].name` | string | The output's name, which a plan's binding (from.output) and a confirmation's show name. Required. |
 | `spec.outputs[].path` | string | The file of /work/out the action writes it to. Required. |
 | `spec.outputs[].secret` | boolean | Never journalled in plain text. |
 | `spec.parameters` | map of object | The action's parameters, by name. |
 | `spec.parameters.*.default` | any | The value when a step sets none; without one the parameter is required. |
 | `spec.parameters.*.description` | string | What the parameter means, for the plan's review. |
 | `spec.parameters.*.enum` | list of string | The values the action takes: a string parameter's value, or each item of a list parameter, is one of them. |
-| `spec.parameters.*.type` | string | Required. One of `string`, `list`, `bool`, `number`, `object`. |
-| `spec.run` | object | Required. |
+| `spec.parameters.*.type` | string | The JSON type a step's value must have: string, list (an array), bool, number or object. Required. One of `string`, `list`, `bool`, `number`, `object`. |
+| `spec.run` | object | The command that does what the action does. Required. |
 | `spec.run.exec` | list of string | The program and its arguments, with $(parameters.&lt;name&gt;) and $(parameters.&lt;name&gt;\[\*\]) expanded. Required. |
 | `spec.runtimeRef` | object | The runtime whose upstream image runs the action. Required. |
-| `spec.runtimeRef.kind` | string | Required. One of `ClusterBackupRuntime`. |
-| `spec.runtimeRef.name` | string | Required. |
+| `spec.runtimeRef.kind` | string | ClusterBackupRuntime, the one kind an action names. Required. One of `ClusterBackupRuntime`. |
+| `spec.runtimeRef.name` | string | The runtime's name. Required. |
 | `spec.undo` | object | Takes back what run did, from run's record (/work/record.json). |
 | `spec.undo.exec` | list of string | The program and its arguments, with $(parameters.&lt;name&gt;) and $(parameters.&lt;name&gt;\[\*\]) expanded. Required. |
 | `spec.waits` | object | The parameters that name what the action waits for, so that a plan's review refuses a wait on a condition the resource's kind never sets. |

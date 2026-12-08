@@ -23,8 +23,12 @@ type Restore struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The request: the data set, the point, the mode and target, who asked for it and why, and a person's stop once
+	// one is asked for.
 	// +required
 	Spec RestoreSpec `json:"spec"`
+	// What the coordinator records of the restore: its phase and conditions, its steps, the new store of a beside
+	// and, for an into or a recover, the final point it took first.
 	// +optional
 	Status *RestoreStatus `json:"status,omitempty"`
 }
@@ -259,6 +263,7 @@ type ChangeTest struct {
 
 // RestoreReplacementCheck names the procedure or runtime generation a replacement check tests and what it replaces.
 type RestoreReplacementCheck struct {
+	// The declaration's kind: a procedure or a runtime, namespaced or the cluster's.
 	// +kubebuilder:validation:Enum="BackupProcedure";"ClusterBackupProcedure";"BackupRuntime";"ClusterBackupRuntime"
 	// +required
 	Kind string `json:"kind"`

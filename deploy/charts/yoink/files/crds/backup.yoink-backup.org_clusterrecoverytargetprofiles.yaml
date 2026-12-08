@@ -40,6 +40,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The target: its recovery services, the bindings the restore and verify steps take from their outputs, its
+              isolation, its storage and what it requires.
             properties:
               bindings:
                 additionalProperties:

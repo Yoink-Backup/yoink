@@ -1,0 +1,1 @@
+- The CRDs and the resources reference describe the remaining fields of the procedures, runtimes, data sets, backups, restores, tiers, plans, sites, stores, grants, formats, target profiles, retention strategies and policies, such as a step's `failures`, `outputs`, `resources.limits` and `runtimeRef`, a binding's `from`, `grantRef` and `configRef`, and every condition's fields.

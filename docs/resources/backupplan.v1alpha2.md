@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+Where the tier's points lie: the copies at the capture site and at other sites, the sites the records are copied to, and how many independent failure domains must hold a point.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.copies` | list of object | The point's copies: exactly one reads from capture, every other from earlier copies of the plan. Required. |
