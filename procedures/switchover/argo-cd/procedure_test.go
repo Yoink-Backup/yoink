@@ -100,7 +100,7 @@ func TestTheActionsReadAndRegisterWithArgoCD(t *testing.T) {
 		cluster.SetStatus("applications.argoproj.io", "argocd", "held", `{"sync": {"status": "OutOfSync"}, "health": {"status": "Missing"}, "operationState": {"operation": {"sync": {}}, "phase": "Failed", "message": "refused", "startedAt": "2026-12-01T09:00:00Z"}}`, false)
 		r.Must(t, 1, "argo-sync", "check", with, api)
 		r.Must(t, 1, "argo-sync", "run", with, api)
-		if got := cluster.Kubectl("", "get", "application", "held", "--namespace", "argocd", "-o", "jsonpath={.operation.sync.syncOptions} {.operation.retry.limit} {.operation.sync.prune}"); got != `["ServerSideApply=true"] 3 true` {
+		if got := cluster.Kubectl("", "get", "application", "held", "--namespace", "argocd", "-o", "jsonpath={.operation.sync.syncOptions} {.operation.retry.limit} {.operation.sync.prune} {.operation.info[0].name}"); got != `["ServerSideApply=true"] 3 true yoink-switchover-request` {
 			t.Fatalf("the requested operation: %s", got)
 		}
 		if got := cluster.Kubectl("", "get", "application", "web", "--namespace", "argocd", "-o", "jsonpath={.operation}"); got != "" {

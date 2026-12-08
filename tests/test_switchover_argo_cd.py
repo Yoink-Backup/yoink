@@ -286,18 +286,28 @@ def test_await_synced_leaves_out_the_applications_of_held_namespaces(api: FakeAP
     assert argo.main([*base, "--except-namespace", "shop"]) == 0
 
 
-def controller(api: FakeAPI, outcome: dict[str, Any], seen: list[dict[str, Any]]) -> threading.Thread:
-    """Argo CD's controller for the test: it takes an Application's requested operation, records it and ends it with
-    outcome."""
+def controller(api: FakeAPI, outcome: dict[str, Any], seen: list[dict[str, Any]], delay: float = 0) -> threading.Thread:
+    """Argo CD's controller for the test: delay after an Application's operation is requested it takes it, records it,
+    runs it and ends it with outcome, keeping the operation in status.operationState as Argo CD does."""
 
     def run() -> None:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            for key, obj in list(api.store.objects.items()):
-                if key[1] == "applications" and obj.get("operation"):
+            for key in list(api.store.objects):
+                if key[1] == "applications" and api.store.objects[key].get("operation"):
+                    time.sleep(delay)
+                    obj = api.store.objects[key]
                     seen.append(obj | {"metadata": obj["metadata"]})
-                    done = {k: v for k, v in obj.items() if k != "operation"}
-                    api.store.add(done | {"status": outcome})
+                    operation = obj["operation"]
+                    taken = {k: v for k, v in obj.items() if k != "operation"}
+                    status = taken.get("status") or {}
+                    running = {"operation": operation, "phase": "Running", "startedAt": "2026-12-08T10:00:00Z"}
+                    api.store.add(taken | {"status": status | {"operationState": running}})
+                    time.sleep(0.2)
+                    ended = (
+                        running | {"phase": "Succeeded", "finishedAt": "2026-12-08T10:00:01Z"} | outcome.get("operationState", {})
+                    )
+                    api.store.add(taken | {"status": outcome | {"operationState": ended}})
                     return
             time.sleep(0.02)
 
@@ -375,3 +385,60 @@ def test_an_application_whose_sync_runs_is_no_drift_and_is_waited_for(api: FakeA
     got = summary(tmp_path)
     assert "outOfSync" not in got
     assert got["applications"]["rolling"] == "an operation is running"
+
+
+def test_sync_does_not_count_a_state_from_before_its_request(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A synced and healthy Application whose last operation failed is synced again; until that sync has run, the
+    Application's Synced status and the earlier operation's state are no answer."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(held("shop", "shop", SYNCED | {"operationState": {"phase": "Failed", "message": "earlier"}}))
+    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "1s"]) == 1
+    assert summary(tmp_path)["applications"]["shop"] == "the requested sync has not run yet"
+
+
+def test_sync_waits_past_an_earlier_succeeded_operation(api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An earlier operation's Succeeded and a Synced status that a refresh writes before the requested sync runs do not
+    end the wait: only the requested operation does, once it has finished."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    earlier = {"operation": {"initiatedBy": {"automated": True}}, "phase": "Succeeded", "startedAt": "2026-12-07T10:00:00Z"}
+    api.store.add(
+        held("shop", "shop", {"sync": {"status": "OutOfSync"}, "health": {"status": "Healthy"}, "operationState": earlier})
+    )
+
+    def refresh() -> None:
+        # Argo CD's refresh finds the live state matching before the controller takes the operation
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            obj = api.store.get("argoproj.io", "applications", "argocd", "shop") or {}
+            if obj.get("operation"):
+                api.store.add(obj | {"status": SYNCED | {"operationState": earlier}})
+                return
+            time.sleep(0.01)
+
+    refresher = threading.Thread(target=refresh, daemon=True)
+    refresher.start()
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, SYNCED, seen, delay=0.5)
+    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "10s"]) == 0
+    # the action returned only once the controller had run the requested operation to its end
+    after = api.store.get("argoproj.io", "applications", "argocd", "shop") or {}
+    assert "operation" not in after
+    assert after["status"]["operationState"]["phase"] == "Succeeded"
+    refresher.join()
+    thread.join()
+    assert [s["metadata"]["name"] for s in seen] == ["shop"]
+    assert summary(tmp_path)["applications"] == {"shop": "synced"}
+
+
+def test_sync_fails_on_its_own_failed_operation_not_an_earlier_one(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The requested operation's own failure fails the action, even when it reads like the earlier one."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(held("shop", "shop", FAILED))
+    thread = controller(api, FAILED, [])
+    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "10s"]) == 1
+    thread.join()
+    assert summary(tmp_path)["applications"]["shop"].startswith("the requested sync failed")

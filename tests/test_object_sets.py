@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import tarfile
@@ -489,3 +490,49 @@ def patch_sleep() -> Iterator[None]:
         yield
     finally:
         object_sets.time.sleep = original
+
+
+def test_a_failed_read_closes_its_scratch_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A GET the bucket refuses closes the scratch file download opened for it, on every attempt."""
+    opened: list[int] = []
+    mkstemp = object_sets.tempfile.mkstemp
+
+    def recording(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        fd, name = mkstemp(*args, **kwargs)
+        opened.append(fd)
+        return fd, name
+
+    def refused(*_: object, **__: object) -> None:
+        raise object_sets.StatusError(503, "GET answered 503 SlowDown")
+
+    monkeypatch.setattr(object_sets.tempfile, "mkstemp", recording)
+    store = bucket("http://127.0.0.1:1", "source")
+    monkeypatch.setattr(store, "send", refused)
+    entry = {"key": "k", "versionId": "v1", "size": 1, "member": object_sets.member_of("k", "v1")}
+    with patch_sleep(), pytest.raises(object_sets.StatusError):
+        object_sets.download(store, entry, str(tmp_path))
+    assert len(opened) == object_sets.ATTEMPTS
+    for fd in opened:
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(fd)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_failed_put_closes_its_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A PUT whose answer cannot be read closes its connection."""
+    closed: list[bool] = []
+
+    class Connection:
+        def close(self) -> None:
+            closed.append(True)
+
+    class Response:
+        def read(self, *_: object) -> bytes:
+            raise ConnectionResetError
+
+    store = bucket("http://127.0.0.1:1", "restore")
+    monkeypatch.setattr(store, "send", lambda *_, **__: (Connection(), Response()))
+    entry = {"key": "k", "size": 1, "metadata": {}, "member": object_sets.member_of("k", "v1")}
+    with pytest.raises(ConnectionResetError):
+        object_sets.put(store, entry, io.BytesIO(b"x"), hashlib.sha256(b"x").hexdigest(), part_size=1, single_limit=1)
+    assert closed == [True]

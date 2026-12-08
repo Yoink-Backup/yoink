@@ -25,7 +25,7 @@ All four are `idempotent`.
 | Action | What it does | Bindings | Changes | `check` | `undo` |
 | --- | --- | --- | --- | --- | --- |
 | `argo-await-synced` | Waits until Applications are synced, at the revision when one is given, have the health and run no operation | `api` | nothing | yes | no |
-| `argo-sync` | Requests a sync of the Applications that need one and waits until each is synced and healthy | `api` | the Applications' `operation`, with the binding's identity | yes: `sync --check`, which requests no sync | no |
+| `argo-sync` | Requests a sync of the Applications that need one and waits until that sync has run and each is synced and healthy | `api` | the Applications' `operation`, with the binding's identity | yes: `sync --check`, which requests no sync | no |
 | `argo-diff-gate` | Fails on any protected resource a sync would prune, create anew or recreate | `api` | nothing | yes: the same command | no |
 | `argo-register-cluster` | Registers the cluster of the binding `cluster` as a destination of the Argo CD of the binding `hub`: a declarative cluster Secret | `hub`, `cluster` | the Secret | yes: the Secret is registered | yes |
 

@@ -522,7 +522,8 @@ procedureCatalog:
                    [--destination-namespace <ns>...] [--revision <sha>] [--health <status>] [--check] --timeout <duration>
                   requests a sync, as `argocd app sync` does with each Application's own sync options and retry, of every named,
                   selected or destination namespace's Application that is not synced and healthy or whose last operation failed,
-                  and waits until each is; fails at once when a requested sync failed; --check requests none
+                  and waits until the sync it requested has run and each is; fails at once when a requested sync failed; --check
+                  requests none
               register-cluster run|check|undo --credentials <dir> --cluster <dir> --namespace <ns> --name <name>
                                [--secret <name>] [--project <p>] [--label <key>=<value>...]
                   registers the cluster of the binding --cluster names as a destination of Argo CD: a Secret of type cluster in
@@ -539,6 +540,7 @@ procedureCatalog:
             import base64
             import json
             import sys
+            import uuid
             from pathlib import Path
             from typing import Any
 
@@ -547,8 +549,12 @@ procedureCatalog:
             APPLICATIONS = "argoproj.io/applications"
             CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
             RECREATING_OPTIONS = ("Replace=true", "Force=true")
-            # who Argo CD records as having started a sync the switchover requests, and the phases of a failed operation
+            # who Argo CD records as having started a sync the switchover requests, the name of the operation's info item that tells
+            # one request from any other operation (Argo CD keeps the operation in status.operationState), and the phases of a
+            # finished operation
             INITIATOR = "yoink-switchover"
+            REQUEST_INFO = "yoink-switchover-request"
+            SUCCEEDED = "Succeeded"
             FAILED_PHASES = ("Failed", "Error")
             # how often sync looks at the Applications it waits for
             POLL = 2.0
@@ -642,12 +648,13 @@ procedureCatalog:
             # ---- sync ----
 
 
-            def sync_operation(app: dict[str, Any]) -> dict[str, Any]:
+            def sync_operation(app: dict[str, Any], request: str) -> dict[str, Any]:
                 """The operation a sync of the Application requests, as `argocd app sync` sets it: the Application's own sync
-                options, its automated sync's prune and its retry."""
+                options, its automated sync's prune and its retry, with the request's identity as an info item."""
                 policy = (app.get("spec") or {}).get("syncPolicy") or {}
                 operation: dict[str, Any] = {
                     "initiatedBy": {"username": INITIATOR},
+                    "info": [{"name": REQUEST_INFO, "value": request}],
                     "sync": {
                         "syncOptions": list(policy.get("syncOptions") or []),
                         "prune": bool((policy.get("automated") or {}).get("prune")),
@@ -658,12 +665,27 @@ procedureCatalog:
                 return operation
 
 
+            def requested_sync(app: dict[str, Any], request: str, state: str | None) -> tuple[str, bool]:
+                """How the sync requested as request stands, and whether it failed: the Application's status counts only once that
+                very operation has finished, never an operation state or a sync status from before it ran."""
+                last = (app.get("status") or {}).get("operationState") or {}
+                info = (last.get("operation") or {}).get("info") or []
+                if not any(i.get("name") == REQUEST_INFO and i.get("value") == request for i in info):
+                    return "the requested sync has not run yet", False
+                phase = last.get("phase")
+                if phase in FAILED_PHASES:
+                    return f"the requested sync failed: {last.get('message', phase)}", True
+                if phase != SUCCEEDED:
+                    return f"the requested sync is {phase or 'starting'}", False
+                return state or "synced", False
+
+
             def sync(api: API, args: argparse.Namespace) -> int:
                 """Requests a sync of each selected Application that is not synced and healthy, or whose last operation failed,
-                once, when it runs none, and waits until every one is synced and healthy; an Application whose requested sync
-                failed (after its retries) fails the action at once."""
+                once, when it runs none, and waits until that sync has run and every Application is synced and healthy; an
+                Application whose requested sync failed (after its retries) fails the action at once."""
                 res = api.resource(APPLICATIONS)
-                requested: dict[str, str] = {}  # each requested Application's operation state before the request
+                requested: dict[str, str] = {}  # each requested Application's request identity (REQUEST_INFO)
 
                 def attempt() -> tuple[bool, tuple[dict[str, str], bool]]:
                     states: dict[str, str] = {}
@@ -672,23 +694,24 @@ procedureCatalog:
                         name = a["metadata"]["name"]
                         state = app_state(a, args.revision, args.health)
                         last = (a.get("status") or {}).get("operationState") or {}
-                        ended = json.dumps(last, sort_keys=True)
                         if a.get("missing"):
                             states[name] = state or "no such Application"
                         elif name in requested:
-                            if not a.get("operation") and ended != requested[name] and last.get("phase") in FAILED_PHASES:
-                                states[name], failed = f"the requested sync failed: {last.get('message', last.get('phase'))}", True
-                            else:
-                                states[name] = state or "synced"
+                            states[name], refused = requested_sync(a, requested[name], state)
+                            failed = failed or refused
                         elif state is None and last.get("phase") not in FAILED_PHASES:
                             states[name] = "synced"
                         elif args.check or a.get("operation") or last.get("phase") == "Running":
                             states[name] = state or f"its last operation {last.get('phase')}"
                         else:
+                            request = uuid.uuid4().hex
                             api.request(
-                                "PATCH", res.path(args.namespace, name), {"operation": sync_operation(a)}, "application/merge-patch+json"
+                                "PATCH",
+                                res.path(args.namespace, name),
+                                {"operation": sync_operation(a, request)},
+                                "application/merge-patch+json",
                             )
-                            requested[name], states[name] = ended, "sync requested"
+                            requested[name], states[name] = request, "sync requested"
                     done = bool(states) and all(s == "synced" for s in states.values())
                     return done or failed, (states, failed)
 
