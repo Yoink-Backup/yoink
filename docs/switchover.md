@@ -84,8 +84,11 @@ the list), so a point that froze an older procedure merges them in the plan's or
 ### A complete plan
 
 This `fresh` plan restores a second cluster from the first one's points while the first keeps running, checks it,
-and moves no traffic. It shows every field a plan has; the actions it names are those of
-[`procedures/switchover`](../procedures/switchover/README.md) or a hosting's own.
+and moves no traffic. It shows every field a plan has. It runs with the recipes the chart ships
+([`kubernetes-api`](../procedures/kubernetes-api/README.md),
+[`switchover-kubernetes`](../procedures/switchover/kubernetes/README.md) and
+[`switchover-crossplane`](../procedures/switchover/crossplane/README.md)) and the few declarations of
+[your hosting](#what-the-complete-plan-needs-of-your-hosting) below; a test holds it to both.
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2
@@ -186,8 +189,7 @@ spec:
           actionRef: smoke-http
           where: target                # as a Pod in the target cluster
           namespace: yoink-switchover
-          with: {url: https://shop.<target>.example.com/healthz, expectStatus: 200}
-          bind: {api: targetApi}
+          with: {url: https://shop.<target>.example.com/healthz, status: ["200"]}
           onFailure: continue          # record the failure and go on
     discard:
       steps:
@@ -203,6 +205,79 @@ Beyond what the comments say:
 - `onFailure` is `stop` by default, and an action step's `timeout` one hour.
 
 [SwitchoverPlan](resources/switchoverplan.v1alpha2.md) lists every field.
+
+### What the complete plan needs of your hosting
+
+No recipe can know how your cloud hands out a cluster's credentials or what your keys look like, so the plan names
+four declarations of your own: the action that writes the target's API binding, its runtime, and the formats of the
+three bindings no shipped action reads. Give them to the run beside the plan:
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: s3-key
+spec:
+  description: An object store's access key, as the run's data restore reads it.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: restore-master
+spec:
+  description: The source cluster's restore master key.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: cloud-credentials
+spec:
+  description: Your cloud's credentials, as files your cloud's CLI reads.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: cloud-cli
+spec:
+  image:
+    platform: linux/amd64
+    digest: sha256:<digest of your cloud's CLI image>
+    sources:
+      - registry: <registry>/<your cloud's CLI image>
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: cluster-kubeconfig
+spec:
+  description: Writes the named cluster's API binding (server, token and ca.crt) from the cloud's credentials.
+  runtimeRef: {kind: ClusterBackupRuntime, name: cloud-cli}
+  parameters:
+    cluster: {type: string}
+  bindings:
+    cloud: {formatRef: cloud-credentials}
+  run:
+    exec: [<your cloud's CLI>, <write the credentials of>, $(parameters.cluster), <to>, /work/out/api]
+  outputs:
+    - {name: api, path: /work/out/api, binding: true, secret: true}   # becomes the plan's binding targetApi
+  idempotent: true
+```
+
+`policy-hosting.yaml`, the file beside the plan, holds the rules of your own that must win over the shipped
+[policy documents](../procedures/cluster-state/README.md#policy-documents):
+
+```yaml
+format: cluster-state-policy/v1
+classes:
+  - name: identity
+    match:
+      - {namespace: kube-system, resource: core/secrets, name: "mesh-*"}
+fresh:
+  restore: [carried]
+  transforms:
+    - match: {class: carried}
+      dropAnnotations: [argocd.argoproj.io/tracking-id, kubectl.kubernetes.io/last-applied-configuration]
+```
 
 ## Review a plan
 
