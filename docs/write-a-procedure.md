@@ -31,11 +31,24 @@ procedureCatalog:
           - recoveryBundle: true
       files:
         mountPath: /procedure
+        items:
+          empty.sql: |
+            -- Check for relations outside the system schemas before writing to a restore target.
+            DO $$
+            BEGIN
+              IF EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%'
+                           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')) THEN
+                RAISE EXCEPTION 'the target database contains relations; select an empty database for the restore';
+              END IF;
+            END
+            $$;
 ```
 
 `sources` says where the image comes from: its registry, and the recovery bundle, from which an offline restore
-takes its copy. The files themselves go under `files.items`, each as a key with the file's text; this procedure
-needs `empty.sql`, which fails when the restore target already holds relations.
+takes its copy. The files go under `files.items`, each as a key with the file's text; this procedure needs
+`empty.sql`, which fails when the restore target already holds relations (the recipe's runtime carries its other
+procedure's SQL files too).
 
 For your store, replace the digest and registry with your tool's upstream image and the items with your scripts.
 

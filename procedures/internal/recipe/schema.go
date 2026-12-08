@@ -1,6 +1,7 @@
-package actiontest
+package recipe
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ var (
 )
 
 // crds is the chart's directory of generated CRDs, found from the test's directory up to the module's root.
-func crds(t *testing.T) string {
+func crds(t testing.TB) string {
 	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {
@@ -49,14 +50,18 @@ func crds(t *testing.T) string {
 	}
 }
 
-func compiled(t *testing.T, kind string) *definition {
+func compiled(t testing.TB, kind string) *definition {
 	t.Helper()
 	definitionsMu.Lock()
 	defer definitionsMu.Unlock()
 	if d, ok := definitions[kind]; ok {
 		return d
 	}
-	raw, err := os.ReadFile(filepath.Join(crds(t), "backup.yoink-backup.org_"+strings.ToLower(kind)+"s.yaml"))
+	plural := strings.ToLower(kind) + "s"
+	if strings.HasSuffix(plural, "ys") {
+		plural = strings.TrimSuffix(plural, "ys") + "ies"
+	}
+	raw, err := os.ReadFile(filepath.Join(crds(t), "backup.yoink-backup.org_"+plural+".yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +86,9 @@ func compiled(t *testing.T, kind string) *definition {
 	return d
 }
 
-// admitted fails the test unless the object is valid under its kind's generated CRD: its schema and its rules.
-func admitted(t *testing.T, kind string, data []byte) {
+// Admitted fails the test unless the object (JSON) is valid under its kind's generated CRD: its schema and its rules,
+// as the API server admits it.
+func Admitted(t testing.TB, kind string, data []byte) {
 	t.Helper()
 	var obj map[string]any
 	if err := json.Unmarshal(data, &obj); err != nil {
@@ -91,7 +97,7 @@ func admitted(t *testing.T, kind string, data []byte) {
 	d := compiled(t, kind)
 	errs := validation.ValidateCustomResource(field.NewPath(""), obj, d.schema)
 	if d.rules != nil {
-		more, _ := d.rules.Validate(t.Context(), field.NewPath(""), d.tree, obj, nil, celconfig.RuntimeCELCostBudget)
+		more, _ := d.rules.Validate(context.Background(), field.NewPath(""), d.tree, obj, nil, celconfig.RuntimeCELCostBudget)
 		errs = append(errs, more...)
 	}
 	if len(errs) > 0 {

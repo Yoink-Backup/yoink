@@ -19,8 +19,9 @@ yoink --offline replay <dir>/<cluster>-<namespace>-<data set>-<run>.tar --in <pr
   --catalog <declarations> [--bundle <recovery bundle layout>]...
 ```
 
-The replay reads the `.manifest.json` the restore wrote beside the point and checks the point's catalog and every file
-against it and the point's evidence before any step runs. It works in a new directory of `--in`, which keeps
+The replay reads the `.manifest.json` the restore wrote beside the point (or the manifest `--manifest <file>` names) and
+checks the point's catalog and every file against it and the point's evidence before any step runs. Each step has an
+hour unless `--step-timeout <duration>` gives it another deadline, such as `--step-timeout 3h` for a large dump. It works in a new directory of `--in`, which keeps
 `report.json` and each step's standard error (`logs/<phase>-<n>.log`) and loses the point's plaintext and the target when
 it ends, unless `--keep` keeps both running for you to inspect or use. `report.json` records, as a Restore's status
 does, the procedure that ran (and the generation it replaced), the target, each step with its state, exit code, digest,

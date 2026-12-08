@@ -86,7 +86,7 @@ func Load(t *testing.T, name string) *Set {
 		if h.APIVersion != Group {
 			t.Fatalf("%s: %s %s is not of %s", path, h.Kind, h.Metadata.Name, Group)
 		}
-		admitted(t, h.Kind, data)
+		recipe.Admitted(t, h.Kind, data)
 		switch h.Kind {
 		case "SwitchoverAction":
 			var a v1alpha2.SwitchoverAction
