@@ -277,8 +277,8 @@ func (s *Server) dataSet(ctx context.Context, namespace, name string) (repositor
 }
 
 // fetchable checks that an unfinished Restore of the namespace asks for the point and says where it reads it, keeping
-// a positive verdict on a point of the cluster's own for VerdictsFor: a fetch and a drill ask for a point's objects many
-// times. An import's verdict is never kept, so its expiry and removal count at once.
+// a positive verdict on a point of the cluster's own for VerdictsFor: a fetch and a restore test ask for a point's
+// objects many times. An import's verdict is never kept, so its expiry and removal count at once.
 func (s *Server) fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error) {
 	key := "fetch:" + namespace + "/" + dataSet + "/" + point
 	if s.verdicts.allowed(key, s.Now()) {

@@ -60,7 +60,7 @@ failure message, and the sealed point's repository run.
 
 ### Freezing
 
-The first move of a run freezes the registered declarations (`freeze-capture`) into an immutable Secret in the
+The first move of a run freezes the registered declarations, as the command `freeze-capture` does, into an immutable Secret in the
 journal and records the catalog's digest in `status.catalog`. Every later move reads those bytes back by that digest.
 The catalog holds the procedure, the target profile, the recovery services and their runtimes, frozen with the
 capture.
@@ -70,7 +70,7 @@ capture.
 Each capture step goes through the same moves ([frozen procedure steps](frozen-procedure-steps.md) describes the
 commands' contract):
 
-1. It is prepared from the frozen catalog (`prepare-step`) and stored as an immutable ConfigMap.
+1. It is prepared from the frozen catalog, as the command `prepare-step` does, and stored as an immutable ConfigMap.
 2. It is built as a suspended Job and released through the dispatcher, with an approval kept in the journal.
 3. The Job runs in the DataSet's namespace with the service account `yoink-step`, which may only read its own Pod and
    claim the one ticket that names it.
@@ -119,8 +119,8 @@ finished its capture.
    are exactly what its step reported, length and SHA-256, and it chunks every file the steps wrote into `/point`
    themselves, checked against its step's report where a step made one. For a reported file that is neither, or
    for a mismatch, the seal writes no manifest.
-2. It writes one encrypted `yoink-point-tar` payload of `catalog.json` (the frozen declarations), `evidence.json` and
-   `point/`, and its manifest of kind `procedure`, through the broker's presigned grants.
+2. It writes one encrypted `yoink-point-tar` payload of `catalog.json` (the frozen declarations), the chunk index `chunks.json`
+   and `evidence.json`, and its manifest of kind `procedure`, through the broker's presigned grants.
 3. The run volume is deleted once the point is sealed.
 
 `--offline restore` writes the point as a `.tar`.
@@ -525,7 +525,7 @@ A failed step, Backup and procedure Restore each name a class of the platform's 
 | `ToolFailed` | The tool's failure |
 | `PlatformError` | The platform's own failure |
 
-What only the tool's words tell apart, a procedure action declares:
+What only the tool's words tell apart, a step of a procedure's action declares:
 
 ```yaml
 failures: [{class: AuthenticationFailed, pattern: "password authentication failed"}]

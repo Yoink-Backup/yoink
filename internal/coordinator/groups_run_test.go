@@ -151,8 +151,8 @@ func TestAFailedStepEndsItsGroup(t *testing.T) {
 	}
 }
 
-// A drill's verify steps of one binding run in one Pod after the restore step's, and each is recorded as its container
-// reported.
+// A restore test's verify steps of one binding run in one Pod after the restore step's, and each is recorded as its
+// container reported.
 func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	ns, uid := "shop", string(restore.GetUID())
@@ -192,7 +192,7 @@ func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 	says := func(want string) {
 		t.Helper()
 		if c := meta.FindStatusCondition(status().Conditions, Succeeded); c == nil || c.Status != metav1.ConditionUnknown || c.Message != want {
-			t.Fatalf("the running drill says %+v, want %q", c, want)
+			t.Fatalf("the running restore test says %+v, want %q", c, want)
 		}
 	}
 	digestOf := func(job, step string) string {
@@ -245,7 +245,7 @@ func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 	reconcile()
 	s := status()
 	if s.Phase != api.Succeeded || stepState(s, "verify-1") != api.Succeeded || stepState(s, "verify-2") != api.Succeeded || stepState(s, "verify-3") != api.Succeeded {
-		t.Fatalf("drill did not succeed with each verify step: %+v", s)
+		t.Fatalf("restore test did not succeed with each verify step: %+v", s)
 	}
 }
 

@@ -32,7 +32,7 @@ func TestTheRulesOfASwitchoverPlan(t *testing.T) {
 			"    rollback:\n", "    discard:\n      steps: []\n    rollback:\n", 1), "Only a fresh switchover discards its target"},
 		{strings.Replace(fresh, "          actionRef: forge-pipeline-await\n", "", 1), "An action step names its action"},
 		{strings.Replace(fresh, "          action: compare\n", "", 1), "A procedure step names its data set and the procedure's action"},
-		{strings.Replace(fresh, "          message: A drill moves no traffic. Confirm to go on to the checks.\n", "", 1), "A confirm step says what the person confirms"},
+		{strings.Replace(fresh, "          message: An exercise moves no traffic. Confirm to go on to the checks.\n", "", 1), "A confirm step says what the person confirms"},
 		{strings.Replace(fresh, "        - name: shop-up\n", "        - name: apps-still-synced\n", 1), "Each step of a phase has a name of its own"},
 	} {
 		if got := validate(t, v, s, c.doc); !strings.Contains(got, c.message) {

@@ -61,7 +61,7 @@ var errSubjectType = errors.New("procedure does not accept the subject type")
 // into without its target types.
 var errInvalidProcedure = errors.New("the procedure declares what the platform cannot run")
 
-// procedure returns the inputs the match's procedure accepts and the restore modes it allows besides a drill.
+// procedure returns the inputs the match's procedure accepts and the restore modes it allows besides mode `drill`.
 func (c Controller) procedure(ctx context.Context, m Match) (map[string]subject, restoreModes, error) {
 	gvr := schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "clusterbackupprocedures"}
 	namespace := ""
@@ -80,7 +80,7 @@ func (c Controller) procedure(ctx context.Context, m Match) (map[string]subject,
 }
 
 // acceptedInputs returns the inputs the procedure accepts for a subject of the API version and kind, and the restore
-// modes it allows besides a drill.
+// modes it allows besides mode `drill`.
 func acceptedInputs(obj *unstructured.Unstructured, apiVersion, kind string) (map[string]subject, restoreModes, error) {
 	var spec struct {
 		SubjectTypes []subject          `json:"subjectTypes"`
@@ -123,7 +123,7 @@ func (c Controller) qualify(ctx context.Context, m Match, obj *unstructured.Unst
 	return state, err
 }
 
-// qualifyProcedure is qualify that also reports the restore modes the procedure allows besides a drill.
+// qualifyProcedure is qualify that also reports the restore modes the procedure allows besides mode `drill`.
 func (c Controller) qualifyProcedure(ctx context.Context, m Match, obj *unstructured.Unstructured) (string, restoreModes, error) {
 	if m.Mode == "invalidAnnotation" {
 		return "InvalidAnnotation", restoreModes{}, nil

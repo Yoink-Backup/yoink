@@ -21,7 +21,7 @@ restores and scheduled online restore tests never request a recall.
 
     ```shell
     yoink --offline archive-recall --inventory sites.dsse --inventory-key sites.pem \
-      --data-site archive --point-digest "$selected_point_digest" --objects versions.json \
+      --data-site <site> --point-digest "$selected_point_digest" --objects versions.json \
       --receipt recall.dsse --recall-key recall-authority.pem
     ```
 
@@ -33,7 +33,7 @@ restores and scheduled online restore tests never request a recall.
 
     ```shell
     yoink --offline archive-recall --inventory sites.dsse --inventory-key sites.pem \
-      --data-site archive --point-digest "$selected_point_digest" --objects versions.json \
+      --data-site <site> --point-digest "$selected_point_digest" --objects versions.json \
       --receipt recall.dsse --recall-key recall-authority.pem --request-days 2
     ```
 

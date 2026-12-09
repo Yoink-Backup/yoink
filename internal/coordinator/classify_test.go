@@ -106,7 +106,7 @@ func TestACaptureWithoutItsGrantFailsAsAnInvalidDeclaration(t *testing.T) {
 	}
 }
 
-// A drill whose quota refuses its target's Pod fails as QuotaExceeded, on its condition and its target step.
+// A restore test whose quota refuses its target's Pod fails as QuotaExceeded, on its condition and its target step.
 func TestADrillRefusedByItsQuotaFailsAsQuotaExceeded(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	ns := "shop"

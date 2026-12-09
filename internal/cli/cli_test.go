@@ -120,7 +120,7 @@ func TestRestoreTakesAPointRestoresOptionsOnly(t *testing.T) {
 	reached := func(context.Context, string, string, string) (*Connection, error) { return nil, errors.New("reached") }
 	var errOut bytes.Buffer
 	if code := Main(context.Background(), append(point, "--mode", "drill"), &bytes.Buffer{}, &errOut, reached); code != ExitFailed || !strings.Contains(errOut.String(), "reached") {
-		t.Errorf("a point drill: exit %d %s", code, errOut.String())
+		t.Errorf("a point restore test: exit %d %s", code, errOut.String())
 	}
 }
 

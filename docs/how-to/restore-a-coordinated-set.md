@@ -19,9 +19,9 @@ sets at one compatible cut. `yoink --offline restore-set` publishes the members'
 1. Run `restore-set` with the set, its ID and key, the receipt, every expected member and the output parent:
 
     ```shell
-    yoink --offline restore-set --set paired.dsse.json --set-id release-cut-7 \
+    yoink --offline restore-set --set paired.dsse.json --set-id <set ID> \
       --set-key consistency-authority.pem --evidence coordinator-receipt.json \
-      --member example/shop/orders --member example/shop/files \
+      --member <cluster>/<namespace>/<data set> --member <cluster>/<namespace>/<data set> \
       --inventory sites.dsse.json --inventory-key placement-authority.pem --to /recovery
     ```
 

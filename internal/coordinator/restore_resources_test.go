@@ -36,9 +36,9 @@ func sameBounds(t *testing.T, what string, got, want core.ResourceRequirements) 
 	}
 }
 
-// A drill runs its target service and its steps at the sizes the point's frozen catalog declares: the target at its
-// ClusterRecoveryService's resources as they were frozen, whatever the live declaration says now, and a restore step at
-// its procedure action's; the fetch worker keeps its own fixed size.
+// A restore test runs its target service and its steps at the sizes the point's frozen catalog declares: the target at
+// its ClusterRecoveryService's resources as they were frozen, whatever the live declaration says now, and a restore
+// step at its procedure action's; the fetch worker keeps its own fixed size.
 func TestADrillRunsItsTargetAndStepsAtTheFrozenSizes(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	var c enrollment.CaptureCatalog
@@ -129,7 +129,7 @@ func TestADrillRunsItsTargetAndStepsAtTheFrozenSizes(t *testing.T) {
 	sameBounds(t, "verify step", stepResources(verify, "verify-1"), e.runner().StepResources)
 }
 
-// A point sealed before catalogs froze their recovery services has none in its catalog: its drill reads the live
+// A point sealed before catalogs froze their recovery services has none in its catalog: its restore test reads the live
 // declaration, as before.
 func TestADrillOfAnOlderPointReadsTheLiveRecoveryService(t *testing.T) {
 	e, restore, cat := restoreEnv(t)

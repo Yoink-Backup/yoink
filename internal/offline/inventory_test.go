@@ -167,7 +167,7 @@ func TestSignedRecoveryInventoryChecksTrustBeforeReadingSites(t *testing.T) {
 	beforeVisits, beforeLookups := len(visited), reads
 	out.Reset()
 	if code := offline.Main(t.Context(), withStores(planArgs), env); code != 0 {
-		t.Fatalf("drill plan: %d %s", code, errs.String())
+		t.Fatalf("plan-drill: %d %s", code, errs.String())
 	}
 	var planned struct {
 		Targets []struct {

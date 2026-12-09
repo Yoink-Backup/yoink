@@ -98,7 +98,7 @@ func TestThePlanChecksTheTargetsReleaseWhenItsBindingIsGiven(t *testing.T) {
 }
 
 // switchover plan classifies the newest point of the plan's cluster-state data set when --point gives none, as a
-// new run's early check does (drill 3: a plan without --point said "problems none" of a newest point the run then
+// new run's early check does (exercise 3: a plan without --point said "problems none" of a newest point the run then
 // refused). A point it cannot fetch is a problem that says how to give one; --point none classifies none.
 func TestThePlanClassifiesTheNewestPointByDefault(t *testing.T) {
 	plan := []string{"switchover", "plan", "--plan", "../switchover/testdata/fresh/plan.yaml", "--plan", "../switchover/testdata/actions.yaml"}

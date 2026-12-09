@@ -23,7 +23,7 @@ import (
 func recoverEnv(t *testing.T, writerReplicas int32, change map[string]any) (*env, *unstructured.Unstructured, catalogs) {
 	t.Helper()
 	e, _, drilled := restoreEnv(t)
-	// the drill's catalog: its target profile and its restore and verify steps
+	// the restore test's catalog: its target profile and its restore and verify steps
 	var c enrollment.CaptureCatalog
 	if err := json.Unmarshal(drilled.raw, &c); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,8 @@ func recoverEnv(t *testing.T, writerReplicas int32, change map[string]any) (*env
 	return e, restore, catalogs{raw: raw, point: point}
 }
 
-// drill runs a recover's drill of the chosen point to its end: the fetch, the target, the restore and verify steps.
+// drill runs a recover's restore test of the chosen point to its end: the fetch, the target, the restore and verify
+// steps.
 func (r intoRun) drill() {
 	r.t.Helper()
 	d := drillRun(r)
@@ -86,7 +87,7 @@ func (r intoRun) drill() {
 	d.reconcile()
 	pod, err := r.e.kube.CoreV1().Pods("shop").Get(r.t.Context(), shortName(uid, "target-postgres"), metav1.GetOptions{})
 	if err != nil {
-		r.t.Fatalf("a recover drills its point in a private target first: %v", err)
+		r.t.Fatalf("a recover restores and verifies its point in a private target first: %v", err)
 	}
 	serviceUp(r.t, pod)
 	if _, err := r.e.kube.CoreV1().Pods("shop").UpdateStatus(r.t.Context(), pod, metav1.UpdateOptions{}); err != nil {
@@ -131,7 +132,7 @@ func TestARecoverTakesTheFinalPointDrillsThePointThenOverwritesTheSubject(t *tes
 	}
 	run.drill()
 	if s := run.status(); stepState(s, DrillStep) != api.Succeeded || stepState(s, "verify-1") != api.Succeeded {
-		t.Fatalf("the drill passed: %+v", s.Steps)
+		t.Fatalf("the restore test passed: %+v", s.Steps)
 	}
 	if pods, _ := e.kube.CoreV1().Pods("shop").List(t.Context(), metav1.ListOptions{LabelSelector: api.Key("target")}); len(pods.Items) != 0 {
 		t.Fatal("the private target goes before the recover writes into the subject")
@@ -204,8 +205,8 @@ func TestAWriterThatRunsBetweenTwoRecoverStepsFailsTheNextOne(t *testing.T) {
 	}
 }
 
-// A recover whose stopped workload still runs fails after its drill and before it writes into the subject: stopping
-// the app is the person's change, never the platform's.
+// A recover whose stopped workload still runs fails after its restore test and before it writes into the subject:
+// stopping the app is the person's change, never the platform's.
 func TestARecoverWritesNothingWhileAStoppedWorkloadRuns(t *testing.T) {
 	e, restore, cat := recoverEnv(t, 2, map[string]any{"finalPoint": "Skip"})
 	run := intoRun{t: t, e: e, restore: restore, cat: cat}
@@ -279,7 +280,7 @@ func TestAFailedRecoverStepFailsTheRecoverAndKeepsItsFinalPoint(t *testing.T) {
 	}
 }
 
-// A point whose drill fails its verify step never reaches the subject.
+// A point whose restore test fails its verify step never reaches the subject.
 func TestARecoverWhoseDrillFailsWritesNothingIntoTheSubject(t *testing.T) {
 	e, restore, cat := recoverEnv(t, 0, map[string]any{"finalPoint": "Skip"})
 	run := intoRun{t: t, e: e, restore: restore, cat: cat}
@@ -302,10 +303,10 @@ func TestARecoverWhoseDrillFailsWritesNothingIntoTheSubject(t *testing.T) {
 	failJob(t, e, shortName(uid, "v1"))
 	d.reconcile()
 	if s := run.status(); s.Phase != api.Failed || stepState(s, DrillStep) == api.Succeeded {
-		t.Fatalf("a failed drill fails the recover: %+v", s)
+		t.Fatalf("a failed restore test fails the recover: %+v", s)
 	}
 	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "c1"), metav1.GetOptions{}); err == nil {
-		t.Fatal("a recover wrote a point into the subject whose drill failed")
+		t.Fatal("a recover wrote a point into the subject whose restore test failed")
 	}
 }
 

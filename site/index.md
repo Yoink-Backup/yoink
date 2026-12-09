@@ -6,4 +6,4 @@ hide:
   - toc
 ---
 
-# Backups that prove they restore.
+# Backups, proven by restore tests.

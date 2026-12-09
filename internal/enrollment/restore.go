@@ -33,7 +33,7 @@ type RestoreSource struct {
 	// ChangeTestRecover is whether the DataSet opts into change tests that recover over its store
 	// (api.LabelChangeTestRecover).
 	ChangeTestRecover bool
-	// External marks a DataSet of External points: its restore makes a copy at the points' maker, as a drill or
+	// External marks a DataSet of External points: its restore makes a copy at the points' maker, in a restore test or
 	// beside the store, never into a store.
 	External bool
 }

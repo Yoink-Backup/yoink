@@ -40,10 +40,10 @@ const replacementLabel = "replacement-check"
 // Replacements proves replacements (spec.replaces) on the points they take over. Whenever a procedure or a runtime
 // declares a replacement, new or changed (its generation), the coordinator lists, per data set, the retained points
 // (succeeded Backups) frozen with each replaced procedure generation or runtime image and starts a restore test (a
-// drill into the isolated target, as the tiers' tests) of the oldest and the newest of them, one at a time in the
-// cluster. A data set whose tier runs no restore tests is skipped, as the tier decides. The declaration's status
-// records each check and the condition ReplacementsVerified; the metric yoink_replacement_checks_failed counts the
-// failed ones per declaration.
+// Restore of mode `drill` into the isolated target, as the tiers' tests) of the oldest and the newest of them, one at a
+// time in the cluster. A data set whose tier runs no restore tests is skipped, as the tier decides. The declaration's
+// status records each check and the condition ReplacementsVerified; the metric yoink_replacement_checks_failed counts
+// the failed ones per declaration.
 type Replacements struct {
 	*Runner
 	Failed *metrics.Family
@@ -322,7 +322,8 @@ func (r *Replacements) progress(ctx context.Context, s *api.ReplacementStatusVie
 	return nil
 }
 
-// start creates a check's Restore: a drill of its point, which the restore reviewer admits for the coordinator alone.
+// start creates a check's Restore: a restore test of its point, which the restore reviewer admits for the coordinator
+// alone.
 func (r *Replacements) start(ctx context.Context, d replacer, c *api.ReplacementCheckView) error {
 	namespace, dataSet, _ := strings.Cut(c.DataSet, "/")
 	ds, err := r.Platform.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})

@@ -99,8 +99,8 @@ subject and a DataSet:
    token. Without that entry the coordinator requests none:
 
    ```shell
-   helm upgrade yoink oci://ghcr.io/yoink-backup/charts/yoink --reuse-values \
-     --set 'coordinator.apiServerTokenAccounts={cluster-state-reader}'
+   helm upgrade yoink oci://ghcr.io/yoink-backup/charts/yoink --version <installed version> \
+     --namespace yoink-system --reuse-values --set 'coordinator.apiServerTokenAccounts={cluster-state-reader}'
    ```
 
 The tier's interval is how often the cluster state is captured. The DataSet's tier, like every DataSet's, comes from
@@ -183,7 +183,8 @@ procedureCatalog:
       files:
         items:
           policy-local.json: |
-            {"format": "cluster-state-policy/v1", "classes": [...]}
+            {"format": "cluster-state-policy/v1", "classes": [
+              {"name": "carried", "match": [{"resource": "core/secrets", "namespace": "<namespace>", "name": "<name>"}]}]}
   sharedProcedures:
     cluster-state-v1:
       parameters:

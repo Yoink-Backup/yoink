@@ -48,8 +48,9 @@ Each step runs in its own container of its runtime's upstream image, by digest, 
 | A work directory shared by every step | `/work` |
 | Its binding's files | `/bindings/<name>/` |
 
-Steps that share a Pod in the cluster share their `/tmp`. Each step runs as the cluster's step user (65532), on a
-read-only root file system, without capabilities.
+Steps that share a Pod in the cluster share their `/tmp`. Each step runs on a read-only root file system, as the
+user its runtime names or else the cluster's step user (65532), with no capability but `NET_BIND_SERVICE` where its
+runtime adds that one.
 
 ## What a replay does
 
@@ -119,8 +120,8 @@ With `--action <name>` the replay runs that action alone instead of the restore 
 - For a point whose frozen procedure lacks the action, the replay runs it only from a current declaration
   (`--catalog`) that declares the frozen generation replaced.
 - `--set <parameter>=<JSON list of strings>` replaces a declared parameter's value for this run, such as
-  `--set 'scope=["--namespace","shop"]'`. A parameter the procedure does not declare is refused. `report.json` records
-  the action and each value set.
+  `--set 'mode=["fresh"]'` for the parameter `mode` of the procedure `cluster-state-v1`. A parameter the procedure
+  does not declare is refused. `report.json` records the action and each value set.
 
 ## Current declarations
 

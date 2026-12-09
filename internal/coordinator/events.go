@@ -115,7 +115,7 @@ func (r *Runner) backupEvents(ctx context.Context, backup *unstructured.Unstruct
 }
 
 // restoreEvents reports what changed from the stored status before to the one now written: each step's start and end
-// on the Restore, and its start and outcome on the Restore and its DataSet, as a restore test's for a drill.
+// on the Restore, and its start and outcome on the Restore and its DataSet, as a restore test's for mode `drill`.
 func (r *Runner) restoreEvents(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, before, now restoreStatus) {
 	if r.Events == nil {
 		return

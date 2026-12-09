@@ -41,7 +41,7 @@ type recoverActions struct {
 
 // reconcileRecover overwrites a data set's own subject with a chosen point, as one request: it takes a final point of
 // the subject first (unless the person skipped it), so the overwrite can be undone; restores the chosen point into a
-// private target and verifies it there, as a drill does, so a point that does not restore never reaches the live
+// private target and verifies it there, as a restore test does, so a point that does not restore never reaches the live
 // store; removes that target; checks that the workloads the procedure names as stopped run no Pod; and only then runs
 // the procedure's recover steps, which write into the subject through its recoverBindings and check it there. Stopping
 // and starting the app stay the person's change.

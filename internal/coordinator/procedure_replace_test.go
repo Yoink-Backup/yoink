@@ -48,8 +48,9 @@ func upstreamRuntime() *unstructured.Unstructured {
 	}})
 }
 
-// restoreWithLive runs a drill of the point, with the live objects in the cluster, until its restore step is released or
-// the Restore ends; it returns that step's image (empty when none was released), its plan and the Restore's status.
+// restoreWithLive runs a restore test of the point, with the live objects in the cluster, until its restore step is
+// released or the Restore ends; it returns that step's image (empty when none was released), its plan and the Restore's
+// status.
 func restoreWithLive(t *testing.T, live func(frozen *unstructured.Unstructured) []*unstructured.Unstructured) (string, string, restoreStatus) {
 	t.Helper()
 	e, restore, cat := restoreEnv(t)

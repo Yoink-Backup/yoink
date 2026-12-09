@@ -76,7 +76,7 @@ func (e *Env) planDrill(args []string) error {
 	uid := fs.String("dataset-uid", "", "expected DataSet UID at the cutoff")
 	cluster := fs.String("cluster", "", "expected source cluster")
 	stamp := fs.String("cutoff", "", "scheduled UTC cutoff, RFC3339")
-	target, rest := positional(args)
+	target, rest := positional(fs, args)
 	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 || target == "" || *cluster == "" || *uid == "" || *history == "" || *receipt == "" || len(keys) == 0 || len(selectors) == 0 {
 		return usageError{errors.New("plan-drill needs a scoped DataSet, cutoff, history and receipt, key and selector")}
 	}
@@ -125,7 +125,7 @@ func (e *Env) planDrill(args []string) error {
 	return nil
 }
 
-// A manual recovery can use all sites. A scheduled drill must stay on its selected site.
+// A manual recovery can use all sites. A scheduled restore test must stay on its selected site.
 type pointPin struct {
 	files        requestFiles
 	id           string

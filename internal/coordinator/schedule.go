@@ -560,11 +560,11 @@ type tierTest struct {
 	Select []string `json:"select"`
 }
 
-// scheduleTests creates one drill Restore per test rule and slot. The newest sealed point is the one a "latest" rule
-// tests; "oldest" needs the listing of every retained point, which only the repository's reader has, so it is reported
-// and skipped. A DataSet without a sealed point gets no drill until it has one. A drill the cluster's admission refuses is
-// the DataSet's refusal, returned for its status, never the pass's error: the refusal names what to fix, and every other
-// DataSet's runs go on.
+// scheduleTests creates one restore test's Restore per test rule and slot. The newest sealed point is the one a
+// "latest" rule tests; "oldest" needs the listing of every retained point, which only the repository's reader has, so
+// it is reported and skipped. A DataSet without a sealed point gets no restore test until it has one. A restore test
+// the cluster's admission refuses is the DataSet's refusal, returned for its status, never the pass's error: the
+// refusal names what to fix, and every other DataSet's runs go on.
 func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstructured, tier string, rules []tierTest, latest string) (*api.RefusedRun, error) {
 	var errs []error
 	var refusal *api.RefusedRun

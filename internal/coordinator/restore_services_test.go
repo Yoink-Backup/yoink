@@ -63,7 +63,7 @@ func (d serviceDrill) complete(job, container string, result any) {
 	}
 }
 
-// fetched runs the drill to its fetched point.
+// fetched runs the restore test to its fetched point.
 func (d serviceDrill) fetched() {
 	d.t.Helper()
 	if err := d.reconcile(); err != nil {
@@ -197,7 +197,7 @@ func TestADrillStartsANamespacedRecoveryServiceWithItsArgumentsAndFiles(t *testi
 }
 
 // Only a RecoveryService of the namespace has arguments and files, its files are directories of their own, and its
-// arguments are literal: anything else fails the drill as a declaration of the point.
+// arguments are literal: anything else fails the restore test as a declaration of the point.
 func TestADrillRefusesFilesArgumentsAndRuntimesAServiceMayNotHave(t *testing.T) {
 	for name, change := range map[string]func(service map[string]any, profile *unstructured.Unstructured){
 		"a cluster service with files": func(service map[string]any, profile *unstructured.Unstructured) {

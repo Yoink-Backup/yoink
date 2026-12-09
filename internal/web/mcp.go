@@ -30,7 +30,7 @@ type mcpObject = map[string]any
 var mcpJobTools = []struct {
 	name, kind, description string
 }{
-	{"request_point_drill", requestPointDrill, "Request an isolated drill for an exact recovery point, or the newest sealed one when no point is given. Reuse the request name on a retry."},
+	{"request_point_drill", requestPointDrill, "Request an isolated restore test for an exact recovery point, or the newest sealed one when no point is given. Reuse the request name on a retry."},
 	{"request_point_beside", requestPointBeside, "Request a separate restore for an exact recovery point. Reuse the request name on a retry."},
 	{"start_backup", api.KindBackup, "Start a backup of the data set now using the caller's Kubernetes identity."},
 	{"start_restore_test", api.KindTest, "Start the managed restore test using the caller's Kubernetes identity."},

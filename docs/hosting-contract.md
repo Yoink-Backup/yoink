@@ -81,8 +81,15 @@ storageCatalog:
         - {class: points, days: 30, bucket: yoink-points-site-a}
         - {class: objects, days: 60, bucket: yoink-objects-site-a}
         - {class: records, days: 730, bucket: yoink-records-site-a}
-    - name: site-b                      # alike in region-b, with its own three buckets
+    - name: site-b
+      failureDomain: region-b
+      region: region-b
+      endpoint: https://s3.region-b.example.com
       writerBindingRef: yoink-copier
+      stores:
+        - {class: points, days: 30, bucket: yoink-points-site-b}
+        - {class: objects, days: 60, bucket: yoink-objects-site-b}
+        - {class: records, days: 730, bucket: yoink-records-site-b}
 ```
 
 !!! note

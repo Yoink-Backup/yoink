@@ -374,7 +374,7 @@ type ProcedureExternalPointsCopies struct {
 	Public *ProcedureExternalPointsCondition `json:"public,omitempty"`
 	// Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it
 	// (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted,
-	// one without a list there is not. The coordinator lists the copies every minute while one is not dealt with.
+	// one without a list there is not. The coordinator lists the copies every 30 seconds while one is not dealt with.
 	// +optional
 	Restricted *ProcedureExternalPointsListedRestriction `json:"restricted,omitempty"`
 	// Where the access action's files show one copy: the object it read by the copy's ID, whether that object is

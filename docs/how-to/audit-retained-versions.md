@@ -21,7 +21,7 @@ at the dates your retention evidence requires. The audit works on sites of the `
 
     ```shell
     yoink --offline audit-versions --point-digest "$point" \
-      --inventory sites.dsse --inventory-key sites.pub --data-site site-b \
+      --inventory sites.dsse --inventory-key sites.pub --data-site <site> \
       --receipt audit.dsse --audit-key verifier-policy.pub --objects versions.json
     ```
 

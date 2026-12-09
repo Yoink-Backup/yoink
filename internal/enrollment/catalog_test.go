@@ -61,8 +61,9 @@ func TestFreezeCatalogKeepsBothRuntimeScopesAndDiscardsUnrelatedObjectData(t *te
 	}
 }
 
-// The catalog freezes the recovery services its target profile names, so a drill or restore of the point starts them at
-// the declaration (its resources included) that the capture saw, not at a later edit; a missing one freezes nothing.
+// The catalog freezes the recovery services its target profile names, so a restore test or restore of the point starts
+// them at the declaration (its resources included) that the capture saw, not at a later edit; a missing one freezes
+// nothing.
 func TestFreezeCatalogKeepsTheTargetsRecoveryServices(t *testing.T) {
 	gv := sets.GroupVersion()
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())

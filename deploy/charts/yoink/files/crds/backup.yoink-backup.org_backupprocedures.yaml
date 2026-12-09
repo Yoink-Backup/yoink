@@ -3221,7 +3221,7 @@ spec:
                         description: |-
                           Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it
                           (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted,
-                          one without a list there is not. The coordinator lists the copies every minute while one is not dealt with.
+                          one without a list there is not. The coordinator lists the copies every 30 seconds while one is not dealt with.
                         properties:
                           address:
                             description: Where a rule holds the address or CIDR it

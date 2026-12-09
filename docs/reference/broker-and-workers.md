@@ -65,11 +65,11 @@ spec:
   sourceCluster: <other cluster>
   repositories:
     - {site: <site>, bucket: <region>/<bucket>, objectBucket: <region>/<bucket>, endpoint: https://<s3 endpoint>}
-  credentialsRef: {name: <secret with access_key and secret_key>}
-  keysRef: {name: <secret: one key per other cluster's namespace, its age identity>}
+  credentialsRef: {name: <Secret>}      # its keys: access_key and secret_key
+  keysRef: {name: <Secret>}             # one key per mapped namespace of the other cluster: its age identity
   dataSets:
     - {from: <namespace>/<data set>, to: <namespace>/<data set>}
-  expires: <time, at most a day after the import is created>
+  expires: <RFC 3339 time>              # at most a day after the import is created
 ```
 
 | Field | Names |

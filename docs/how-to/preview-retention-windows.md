@@ -22,8 +22,8 @@ a placement relies on it. The command reads two files and contacts nothing.
 2. Run the preview for the tier and the cutoff:
 
     ```shell
-    yoink --offline plan-retention shop/orders --cluster staging --dataset-uid "$dataset_uid" \
-      --tier daily --catalog policies.json --journal seals.json --cutoff 2026-11-30T23:59:59Z
+    yoink --offline plan-retention <namespace>/<data set> --cluster <cluster> --dataset-uid "$dataset_uid" \
+      --tier <tier> --catalog policies.json --journal seals.json --cutoff 2026-11-30T23:59:59Z
     ```
 
     The command prints one JSON document: the tier, its plan and strategy, the SHA-256 of both input files and, for

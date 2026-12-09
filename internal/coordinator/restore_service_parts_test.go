@@ -241,7 +241,7 @@ func TestAClusterRecoveryServiceTakesNoFilesOfANamespace(t *testing.T) {
 
 // A file of the namespace belongs to a RecoveryService of the namespace; a reference to
 // a credential the service does not declare, and a further container whose runtime the point did not freeze, fail the
-// drill as a declaration of the point.
+// restore test as a declaration of the point.
 func TestADrillRefusesFurtherContainersAndCredentialsAServiceMayNotHave(t *testing.T) {
 	for name, change := range map[string]func(service map[string]any, profile *unstructured.Unstructured){
 		"a cluster service with a file of its namespace": func(service map[string]any, profile *unstructured.Unstructured) {

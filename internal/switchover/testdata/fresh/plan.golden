@@ -1,5 +1,5 @@
 SwitchoverPlan cluster-a-to-cluster-b-drill (fresh): cluster-a -> cluster-b
-digest sha256:32593bbf3bc1e6835cc83c2f4bbea328920f139e6ac57bf780f86a9dcab386e4
+digest sha256:50d25de3aa87cfdce0c35cb67d1406230b15c98af5cc668b04c245a215296755
 
 repositories:
   site-a: region-a/backups-a, objects region-a/backups-a-objects at https://s3.region-a.example.com
@@ -52,7 +52,7 @@ verify:
   3. first-backups                action wait-condition, network default (undo: none)
 
 confirmations:
-  activate.nothing-to-switch: A drill moves no traffic. Confirm to go on to the checks.
+  activate.nothing-to-switch: An exercise moves no traffic. Confirm to go on to the checks.
   before the first step of freeze (the first write to the source)
   before retire and discard
 

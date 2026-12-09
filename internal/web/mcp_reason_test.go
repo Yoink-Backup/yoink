@@ -63,10 +63,10 @@ func TestMCPToolsAskForAReasonWhereAPersonMustGiveOne(t *testing.T) {
 	}
 	out := call(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"request_point_drill","arguments":{"namespace":"shop","dataSet":"orders","requestName":"check","reason":"after the upgrade"}}}`)
 	if strings.Contains(out, "requestedPoint") || !strings.Contains(out, "newest sealed point") {
-		t.Fatalf("a drill of the newest point names no empty point: %s", out)
+		t.Fatalf("a restore test of the newest point names no empty point: %s", out)
 	}
 	if len(got) != 1 || got[0].Point != "" || got[0].RequestName != "check" || got[0].Reason != "after the upgrade" {
-		t.Fatalf("a drill of the newest point with a reason: %+v", got)
+		t.Fatalf("a restore test of the newest point with a reason: %+v", got)
 	}
 }
 

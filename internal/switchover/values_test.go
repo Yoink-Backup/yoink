@@ -152,7 +152,7 @@ func TestTheActionsOwnDeclarationIsChecked(t *testing.T) {
 	}
 }
 
-// The example plan's wait on a DataSet condition nothing sets is refused, as a drill's plan was not.
+// The example plan's wait on a DataSet condition nothing sets is refused, as an exercise's plan was not.
 func TestTheExamplePlansWaitOnADataSetConditionIsRefused(t *testing.T) {
 	b, err := Load([]string{filepath.Join("testdata", "fresh", "plan.yaml"), filepath.Join("testdata", "actions.yaml")})
 	if err != nil {

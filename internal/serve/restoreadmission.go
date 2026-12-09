@@ -25,7 +25,7 @@ func runRestoreAdmission(ctx context.Context, args []string) error {
 	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	cert := fs.String("cert", "", "mounted webhook TLS certificate")
 	key := fs.String("key", "", "mounted webhook TLS private key")
-	scheduler := fs.String("scheduler", "", "the coordinator's user name, which may request drills for the tiers' restore tests")
+	scheduler := fs.String("scheduler", "", "the coordinator's user name, which may request the tiers' restore tests")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

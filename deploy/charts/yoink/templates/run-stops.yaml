@@ -6,13 +6,13 @@ policies are what keep that right to one stop:
 - yoink-run-stopper stamps the stop's requestedBy with the person the API server authenticated, so the console, the
   command line and the MCP server, which act with the person's own token, send none.
 - yoink-run-stops: an update by a person adds a stop in their own name, to a run that has not finished, with the
-  right to start that kind of run: a Backup's, create backups in the namespace; a procedure Restore's, of a drill and of
-  a restore beside alike, create restores in the namespace here and the update right on the DataSet's subject, which the
-  restore reviewer checks on every update of a procedure Restore as on its creation (a lookup no policy can make;
-  yoink-procedure-restore-access refuses the update while the reviewer is withdrawn). It changes no label, annotation,
-  finalizer or owner. The CRDs' transition rule keeps the rest of the spec (internal/api/v1alpha2), and their rule on
-  a new object refuses one made with a stop, which would name a stopper nobody authenticated. The coordinator
-  and the garbage collector are not people. It guards a new right, so it denies from the start.
+  right to start that kind of run: a Backup's, create backups in the namespace; a procedure Restore's, of a restore test
+  and of a restore beside alike, create restores in the namespace here and the update right on the DataSet's subject,
+  which the restore reviewer checks on every update of a procedure Restore as on its creation (a lookup no policy can
+  make; yoink-procedure-restore-access refuses the update while the reviewer is withdrawn). It changes no label,
+  annotation, finalizer or owner. The CRDs' transition rule keeps the rest of the spec (internal/api/v1alpha2), and
+  their rule on a new object refuses one made with a stop, which would name a stopper nobody authenticated. The
+  coordinator and the garbage collector are not people. It guards a new right, so it denies from the start.
 */ -}}
 {{- $platform := list "system:serviceaccount:kube-system:generic-garbage-collector" "system:serviceaccount:kube-system:namespace-controller" }}
 {{- $platform = append $platform (printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace) }}

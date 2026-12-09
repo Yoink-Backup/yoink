@@ -4,7 +4,7 @@
 [project]
 site_name = "Yoink!"
 site_url = "https://yoink-backup.github.io/"
-site_description = "A backup platform for Kubernetes clusters: backups that prove they restore."
+site_description = "A backup platform for Kubernetes clusters: backups, proven by restore tests."
 repo_url = "https://github.com/Yoink-Backup/yoink"
 repo_name = "Yoink-Backup/yoink"
 copyright = "Apache License 2.0. This site sets no cookies and loads nothing from other hosts."

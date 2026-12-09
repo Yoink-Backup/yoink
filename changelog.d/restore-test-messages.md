@@ -1,0 +1,1 @@
+- The program's refusals, usage errors, the `--scheduler` flag's description and the MCP tool `request_point_drill`'s description say "restore test" where they said "drill"; `drill` remains the name of the Restore mode.

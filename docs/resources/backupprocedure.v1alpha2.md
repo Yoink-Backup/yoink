@@ -383,7 +383,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.externalPoints.copies.public.equals` | string | The value at path for which the condition holds. |
 | `spec.externalPoints.copies.public.items` | string | The list whose items are looked at; the document itself when unset. |
 | `spec.externalPoints.copies.public.path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
-| `spec.externalPoints.copies.restricted` | object | Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted, one without a list there is not. The coordinator lists the copies every minute while one is not dealt with. |
+| `spec.externalPoints.copies.restricted` | object | Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted, one without a list there is not. The coordinator lists the copies every 30 seconds while one is not dealt with. |
 | `spec.externalPoints.copies.restricted.address` | string | Where a rule holds the address or CIDR it admits. Required. |
 | `spec.externalPoints.copies.restricted.from` | string | The file: an object of each copy's ID to its access list document. Required. |
 | `spec.externalPoints.copies.restricted.items` | string | The list of rules within a copy's document; the document itself, a list, when unset. |

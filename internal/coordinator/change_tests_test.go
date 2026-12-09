@@ -103,16 +103,16 @@ func expected(t *testing.T, platform *fake.FakeDynamicClient, proc, image string
 	return d
 }
 
-// A labelled DataSet gets one drill of its newest point per content digest of its procedure, under the coordinator's
-// own identity, recording the digest and the change-test image its steps run with; an unlabelled one gets none, and a
-// pass over unchanged content starts nothing again.
+// A labelled DataSet gets one restore test of its newest point per content digest of its procedure, under the
+// coordinator's own identity, recording the digest and the change-test image its steps run with; an unlabelled one gets
+// none, and a pass over unchanged content starts nothing again.
 func TestAChangedProcedureStartsOneDrillPerLabelledDataSet(t *testing.T) {
 	platform, c, _ := changeFixture(t)
 	pass(t, c)
 	pass(t, c)
 	tests := changeTests(t, platform)
 	if len(tests) != 2 {
-		t.Fatalf("want one drill for each labelled DataSet, got %d: %v", len(tests), keys(tests))
+		t.Fatalf("want one restore test for each labelled DataSet, got %d: %v", len(tests), keys(tests))
 	}
 	want := expected(t, platform, "snapshots-a", changeImage)
 	var orders *unstructured.Unstructured
@@ -122,14 +122,14 @@ func TestAChangedProcedureStartsOneDrillPerLabelledDataSet(t *testing.T) {
 		}
 	}
 	if orders == nil {
-		t.Fatal("no drill of orders-snapshots")
+		t.Fatal("no restore test of orders-snapshots")
 	}
 	mode, _, _ := unstructured.NestedString(orders.Object, "spec", "mode")
 	point, _, _ := unstructured.NestedString(orders.Object, "spec", "recoveryPointRef", "id")
 	digest, _, _ := unstructured.NestedString(orders.Object, "spec", "changeTest", "digest")
 	image, _, _ := unstructured.NestedString(orders.Object, "spec", "changeTest", "stepImage")
 	if mode != api.ModeDrill || point != "orders-snapshots-point-1" || digest != want || image != changeImage {
-		t.Fatalf("drill: mode %q point %q digest %q image %q, want drill of the newest point with %s and %s", mode, point, digest, image, want, changeImage)
+		t.Fatalf("restore test: mode %q point %q digest %q image %q, want restore test of the newest point with %s and %s", mode, point, digest, image, want, changeImage)
 	}
 	if orders.GetLabels()[api.Key("scheduled")] != "change-test" || orders.GetAnnotations()[AnnotationChangeTestProcedure] != "ClusterBackupProcedure/snapshots-a" {
 		t.Fatalf("labels %v annotations %v", orders.GetLabels(), orders.GetAnnotations())
@@ -139,7 +139,7 @@ func TestAChangedProcedureStartsOneDrillPerLabelledDataSet(t *testing.T) {
 	}
 }
 
-// Only the DataSets whose procedure's digest changed get a new drill; a runtime that both use changes both.
+// Only the DataSets whose procedure's digest changed get a new restore test; a runtime that both use changes both.
 func TestOnlyTheChangedProceduresDataSetsDrillAgain(t *testing.T) {
 	platform, c, _ := changeFixture(t)
 	pass(t, c)
@@ -153,7 +153,7 @@ func TestOnlyTheChangedProceduresDataSetsDrillAgain(t *testing.T) {
 	pass(t, c)
 	tests := changeTests(t, platform)
 	if len(tests) != 3 {
-		t.Fatalf("want one new drill, of ledger-snapshots only, got %v", keys(tests))
+		t.Fatalf("want one new restore test, of ledger-snapshots only, got %v", keys(tests))
 	}
 	r, _ := platform.Resource(Runtimes).Get(t.Context(), "tools", metav1.GetOptions{})
 	if err := unstructured.SetNestedField(r.Object, "sha256:"+strings.Repeat("b", 64), "spec", "image", "digest"); err != nil {
@@ -164,11 +164,11 @@ func TestOnlyTheChangedProceduresDataSetsDrillAgain(t *testing.T) {
 	}
 	pass(t, c)
 	if tests := changeTests(t, platform); len(tests) != 5 {
-		t.Fatalf("a shared runtime's change drills both DataSets again, got %v", keys(tests))
+		t.Fatalf("a shared runtime's change tests a restore of both DataSets again, got %v", keys(tests))
 	}
 }
 
-// A newer digest supersedes the drills of an older one that still run: they are stopped through the normal stop,
+// A newer digest supersedes the restore tests of an older one that still run: they are stopped through the normal stop,
 // which releases their copies, with the reason naming the new digest; a finished one is left as it is.
 func TestANewerDigestStopsTheSupersededDrills(t *testing.T) {
 	platform, c, reg := changeFixture(t)
@@ -185,12 +185,12 @@ func TestANewerDigestStopsTheSupersededDrills(t *testing.T) {
 	newA := expected(t, platform, "snapshots-a", c.Image)
 	after := changeTests(t, platform)
 	if len(after) != 4 {
-		t.Fatalf("a new step image changes every digest: want two new drills, got %v", keys(after))
+		t.Fatalf("a new step image changes every digest: want two new restore tests, got %v", keys(after))
 	}
 	for name := range before {
 		stop, found, _ := unstructured.NestedMap(after[name].Object, "spec", "stop")
 		if !found {
-			t.Fatalf("%s: the superseded drill was not stopped", name)
+			t.Fatalf("%s: the superseded restore test was not stopped", name)
 		}
 		if ds, _, _ := unstructured.NestedString(after[name].Object, "spec", "dataSetRef", "name"); ds == "orders-snapshots" && stop["reason"] != "superseded by digest "+newA {
 			t.Fatalf("%s: stop %v, want the reason naming %s", name, stop, newA)
@@ -199,7 +199,7 @@ func TestANewerDigestStopsTheSupersededDrills(t *testing.T) {
 			t.Fatalf("%s: stopped by %v, want the coordinator", name, stop["requestedBy"])
 		}
 	}
-	// the stopped drills end as Stopped; the metric counts them superseded, never failed
+	// the stopped restore tests end as Stopped; the metric counts them superseded, never failed
 	for name := range before {
 		r := after[name]
 		r.Object["status"] = map[string]any{"phase": api.RunStopped}
@@ -212,11 +212,11 @@ func TestANewerDigestStopsTheSupersededDrills(t *testing.T) {
 		t.Fatalf("superseded series: %d, want 2", n)
 	}
 	if n := series(reg, "yoink_procedure_tested", `result="failed"`); n != 0 {
-		t.Fatalf("a superseded drill counted as failed: %d", n)
+		t.Fatalf("a superseded restore test counted as failed: %d", n)
 	}
 }
 
-// A drill that failed with a transient class is tried once more, and only once; any other failure is final.
+// A restore test that failed with a transient class is tried once more, and only once; any other failure is final.
 func TestATransientFailureRetriesOnce(t *testing.T) {
 	platform, c, reg := changeFixture(t)
 	pass(t, c)
@@ -239,7 +239,7 @@ func TestATransientFailureRetriesOnce(t *testing.T) {
 	pass(t, c)
 	tests := changeTests(t, platform)
 	if len(tests) != 3 {
-		t.Fatalf("want one retry, of the evicted drill only, got %v", keys(tests))
+		t.Fatalf("want one retry, of the evicted restore test only, got %v", keys(tests))
 	}
 	for name, r := range tests {
 		if strings.HasSuffix(name, "-retry") {
@@ -258,7 +258,7 @@ func TestATransientFailureRetriesOnce(t *testing.T) {
 	}
 }
 
-// Each drill serves its result, start and end, so a day's change tests can be counted.
+// Each restore test serves its result, start and end, so a day's change tests can be counted.
 func TestEachDrillServesItsResultStartAndEnd(t *testing.T) {
 	platform, c, reg := changeFixture(t)
 	pass(t, c)
@@ -383,10 +383,10 @@ func dumpDigest(t *testing.T, platform *fake.FakeDynamicClient, image string) st
 	return expected(t, platform, "dump", image)
 }
 
-// A labelled, registered DataSet of Sealed points is change-tested by capture, then drill: a drill of an older point
-// would restore with the procedure frozen at its capture, so the coordinator first captures a point with the current
-// procedure and then drills exactly that point. Both carry the digest, and a pass over unchanged content starts nothing
-// again.
+// A labelled, registered DataSet of Sealed points is change-tested by a capture, then a restore test: a restore test of
+// an older point would restore with the procedure frozen at its capture, so the coordinator first captures a point with
+// the current procedure and then tests a restore of exactly that point. Both carry the digest, and a pass over
+// unchanged content starts nothing again.
 func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
 	platform, c, reg, _ := sealedFixture(t)
 	pass(t, c)
@@ -398,7 +398,7 @@ func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
 		t.Fatalf("want one change-test capture %s of the labelled, registered DataSet, got %v", name, keys(backups))
 	}
 	if tests := changeTests(t, platform); len(tests) != 0 {
-		t.Fatalf("no drill before the capture sealed its point: %v", keys(tests))
+		t.Fatalf("no restore test before the capture sealed its point: %v", keys(tests))
 	}
 	b := backups[name]
 	ds, _, _ := unstructured.NestedString(b.Object, "spec", "dataSetRef", "name")
@@ -415,7 +415,7 @@ func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
 	if n := series(reg, "yoink_procedure_tested", `result="running"`); n != 1 || series(reg, "yoink_procedure_tested", `stage="capture"`) != 1 {
 		t.Fatalf("the running capture serves one series of stage capture: %d", n)
 	}
-	// a newer scheduled Backup sealed a later point: the drill still takes the change test's own
+	// a newer scheduled Backup sealed a later point: the restore test still takes the change test's own
 	newer := object(g, "Backup", "shop", "orders-db-scheduled", map[string]any{"dataSetRef": map[string]any{"name": "orders-db"}})
 	newer.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-9"}}
 	if _, err := platform.Resource(Backups).Namespace("shop").Create(t.Context(), newer, metav1.CreateOptions{}); err != nil {
@@ -426,7 +426,7 @@ func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
 	pass(t, c)
 	tests := changeTests(t, platform)
 	if len(tests) != 1 || tests[name] == nil {
-		t.Fatalf("want one drill named after its capture, got %v", keys(tests))
+		t.Fatalf("want one restore test named after its capture, got %v", keys(tests))
 	}
 	r := tests[name]
 	mode, _, _ := unstructured.NestedString(r.Object, "spec", "mode")
@@ -435,11 +435,11 @@ func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
 	gotDigest, _, _ = unstructured.NestedString(r.Object, "spec", "changeTest", "digest")
 	image, _, _ = unstructured.NestedString(r.Object, "spec", "changeTest", "stepImage")
 	if mode != api.ModeDrill || point != "point-7" || ds != "orders-db" || gotDigest != digest || image != changeImage {
-		t.Fatalf("drill spec %v, want a drill of the capture's own point-7", r.Object["spec"])
+		t.Fatalf("restore test spec %v, want a restore test of the capture's own point-7", r.Object["spec"])
 	}
 	if r.GetLabels()[api.Key("scheduled")] != "change-test" || r.GetLabels()[LabelChangeTestAttempt] != "1" ||
 		r.GetAnnotations()[AnnotationChangeTestProcedure] != "ClusterBackupProcedure/dump" || !ownedByDataSet(r, "orders-db") {
-		t.Fatalf("drill labels %v annotations %v", r.GetLabels(), r.GetAnnotations())
+		t.Fatalf("restore test labels %v annotations %v", r.GetLabels(), r.GetAnnotations())
 	}
 	if len(captures(t, platform)) != 2 {
 		t.Fatal("a captured digest is not captured again")
@@ -462,7 +462,7 @@ func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
 		t.Fatalf("capture finished: %v %v", v, ok)
 	}
 	if v, ok := c.tested.Value(with("stage", "drill", "result", "running")); !ok || v != 1 {
-		t.Fatalf("the drill serves its own series: %v %v", v, ok)
+		t.Fatalf("the restore test serves its own series: %v %v", v, ok)
 	}
 }
 
@@ -488,8 +488,8 @@ func TestASealedChangeTestWaitsForARunningBackup(t *testing.T) {
 	}
 }
 
-// A capture that failed is a failed change test; a transient one is captured once more as <name>-retry, and the drill
-// of the retry's point is named after the retry.
+// A capture that failed is a failed change test; a transient one is captured once more as <name>-retry, and the restore
+// test of the retry's point is named after the retry.
 func TestAFailedCaptureFailsAndATransientOneRetriesOnce(t *testing.T) {
 	platform, c, reg, _ := sealedFixture(t)
 	pass(t, c)
@@ -507,7 +507,7 @@ func TestAFailedCaptureFailsAndATransientOneRetriesOnce(t *testing.T) {
 		t.Fatalf("retry digest %q", d)
 	}
 	if len(changeTests(t, platform)) != 0 {
-		t.Fatal("a failed capture has no point to drill")
+		t.Fatal("a failed capture has no point for a restore test")
 	}
 	if n := series(reg, "yoink_procedure_tested", `result="failed"`); n != 1 {
 		t.Fatalf("the failed capture is a failed test: %d", n)
@@ -517,12 +517,12 @@ func TestAFailedCaptureFailsAndATransientOneRetriesOnce(t *testing.T) {
 	tests := changeTests(t, platform)
 	r := tests[name+"-retry"]
 	if len(tests) != 1 || r == nil || r.GetLabels()[LabelChangeTestAttempt] != "2" {
-		t.Fatalf("want the drill named after the retry, got %v", keys(tests))
+		t.Fatalf("want the restore test named after the retry, got %v", keys(tests))
 	}
 	if point, _, _ := unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id"); point != "point-8" {
-		t.Fatalf("drill of %q, want the retry's point-8", point)
+		t.Fatalf("restore test of %q, want the retry's point-8", point)
 	}
-	// the retry's drill failing transiently is final: the change test used its one retry
+	// the retry's restore test failing transiently is final: the change test used its one retry
 	setStatus(t, platform, Restores, name+"-retry", map[string]any{"phase": api.Failed, "conditions": []any{map[string]any{
 		"type": Succeeded, "status": "False", "reason": "Evicted", "message": "x", "lastTransitionTime": "2026-12-03T10:09:00Z",
 	}}})
@@ -577,7 +577,7 @@ func TestANewerDigestStopsASupersededCapture(t *testing.T) {
 	if series(reg, "yoink_procedure_tested", `result="superseded"`) != 1 || series(reg, "yoink_procedure_tested", `result="failed"`) != 0 {
 		t.Fatal("the superseded capture counts superseded")
 	}
-	// a running drill of the old digest is stopped too
+	// a running restore test of the old digest is stopped too
 	newName := "orders-db-change-" + strings.TrimPrefix(newDigest, "sha256:")[:10]
 	setStatus(t, platform, Backups, newName, map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-3"}})
 	pass(t, c)
@@ -585,7 +585,7 @@ func TestANewerDigestStopsASupersededCapture(t *testing.T) {
 	c.Image = changeImage
 	pass(t, c)
 	if _, found, _ := unstructured.NestedMap(changeTests(t, platform)[newName].Object, "spec", "stop"); !found {
-		t.Fatal("the superseded drill was not stopped")
+		t.Fatal("the superseded restore test was not stopped")
 	}
 }
 
@@ -720,7 +720,7 @@ func subjectFixture(t *testing.T) (*fake.FakeDynamicClient, *ChangeTester, *metr
 
 // A capture that failed while its subject was not Ready failed for the subject, not for the procedure: it counts as
 // transient, waits while the subject is still not Ready and is captured once more as <name>-retry at the pass after the
-// subject reports Ready; the retry's point is drilled as any retry's is.
+// subject reports Ready; the retry's point is tested by a restore as any retry's is.
 func TestACaptureThatFailedWhileItsSubjectWasNotReadyRetriesOnceItIsReady(t *testing.T) {
 	platform, c, reg, logs, now, name, ready := subjectFixture(t)
 	ready("False")
@@ -747,7 +747,7 @@ func TestACaptureThatFailedWhileItsSubjectWasNotReadyRetriesOnceItIsReady(t *tes
 	setStatus(t, platform, Backups, name+"-retry", map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-9"}})
 	pass(t, c)
 	if drill := changeTests(t, platform)[name+"-retry"]; drill == nil {
-		t.Fatalf("the retry's point must be drilled: %v", keys(changeTests(t, platform)))
+		t.Fatalf("the retry's point must be tested by a restore: %v", keys(changeTests(t, platform)))
 	}
 	if n := series(reg, "yoink_procedure_tested", `result="subjectNotReady"`); n != 0 {
 		t.Fatalf("a wait that ended is still served: %d", n)
@@ -803,7 +803,7 @@ func TestARetryWaitsForItsSubjectNoLongerThanTheTiersInterval(t *testing.T) {
 }
 
 // A fixture that opts into recovers (yoink-backup.org/change-test-recover) and whose procedure declares recover is
-// change-tested by capture, then a recover of the captured point over the fixture's own store, whose drill comes
+// change-tested by capture, then a recover of the captured point over the fixture's own store, whose restore test comes
 // first: so a change of the recover steps is proven too. It takes no final point of the disposable fixture.
 func TestAFixtureThatOptsIntoRecoversIsChangeTestedByARecover(t *testing.T) {
 	platform, c, _, _ := sealedFixture(t)
@@ -840,7 +840,7 @@ func TestAFixtureThatOptsIntoRecoversIsChangeTestedByARecover(t *testing.T) {
 	if mode != api.ModeRecover || point != "point-7" || final != api.FinalPointSkip || !strings.Contains(reason, "change test") {
 		t.Fatalf("the change test recovers the captured point over the fixture: %v", r.Object["spec"])
 	}
-	// without the label, the same procedure is drilled
+	// without the label, the same procedure is tested by a restore
 	ds, _ = platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-db", metav1.GetOptions{})
 	ds.SetLabels(map[string]string{LabelChangeTest: "true"})
 	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
@@ -851,6 +851,6 @@ func TestAFixtureThatOptsIntoRecoversIsChangeTestedByARecover(t *testing.T) {
 	}
 	pass(t, c)
 	if mode, _, _ := unstructured.NestedString(changeTests(t, platform)[name].Object, "spec", "mode"); mode != api.ModeDrill {
-		t.Fatalf("a fixture that does not opt in is drilled: %s", mode)
+		t.Fatalf("a fixture that does not opt in is tested by a restore: %s", mode)
 	}
 }

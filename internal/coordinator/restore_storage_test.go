@@ -42,7 +42,7 @@ func TestATargetServiceVolumeTakesTheServiceStorage(t *testing.T) {
 	}
 }
 
-// A size that is no positive quantity fails the drill as a declaration of the point, before any volume is made.
+// A size that is no positive quantity fails the restore test as a declaration of the point, before any volume is made.
 func TestATargetServiceWithAnInvalidStorageFailsAsADeclaration(t *testing.T) {
 	for _, storage := range []string{"lots", "0", "-1Gi"} {
 		t.Run(storage, func(t *testing.T) {

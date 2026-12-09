@@ -108,7 +108,7 @@ func TestTheSchedulerKeepsAShortHistoryOfFinishedRuns(t *testing.T) {
 		drillNames = append(drillNames, d.GetName())
 	}
 	if fmt.Sprint(drillNames) != "[a-persons-drill orders-test-2 orders-test-3 orders-test-4]" {
-		t.Fatalf("scheduled drills kept %v; a person's drill must stay", drillNames)
+		t.Fatalf("scheduled restore tests kept %v; a person's restore test must stay", drillNames)
 	}
 }
 
@@ -209,9 +209,9 @@ func TestTheHistoryKeepsTheRunOfTheCurrentSlot(t *testing.T) {
 	}
 }
 
-// A Backup counts for the history like any other, a change test's capture too, but while a change test's drill of its
-// sealed point has not finished, the history keeps it: the drill proves that point, and the change test reads its
-// outcome beside it. Once the drill finished, the Backup is pruned as usual.
+// A Backup counts for the history like any other, a change test's capture too, but while a change test's restore test
+// of its sealed point has not finished, the history keeps it: the restore test proves that point, and the change test
+// reads its outcome beside it. Once the restore test finished, the Backup is pruned as usual.
 func TestTheHistoryKeepsABackupWhileAChangeTestDrillsItsPoint(t *testing.T) {
 	now := time.Now()
 	var objs []kruntime.Object
@@ -244,7 +244,7 @@ func TestTheHistoryKeepsABackupWhileAChangeTestDrillsItsPoint(t *testing.T) {
 		return fmt.Sprint(out)
 	}
 	if got := names(); got != "[ok-0 ok-2 ok-3 ok-4]" {
-		t.Fatalf("kept %s: the Backup whose point a change test still drills stays, a finished drill pins nothing", got)
+		t.Fatalf("kept %s: the Backup whose point a change test's running restore test names stays, a finished restore test pins nothing", got)
 	}
 	d, _ := platform.Resource(Restores).Namespace("shop").Get(t.Context(), "ok-0", metav1.GetOptions{})
 	d.Object["status"] = map[string]any{"phase": api.Failed}
@@ -255,12 +255,12 @@ func TestTheHistoryKeepsABackupWhileAChangeTestDrillsItsPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := names(); got != "[ok-2 ok-3 ok-4]" {
-		t.Fatalf("kept %s: once the drill finished, the Backup is pruned like any other", got)
+		t.Fatalf("kept %s: once the restore test finished, the Backup is pruned like any other", got)
 	}
 }
 
 // A finished run's journal records (its frozen catalog and its step approvals) and its steps' plans end with the run:
-// nothing releases or reads them again, and a kept run (History, a person's drills) must not keep them in the
+// nothing releases or reads them again, and a kept run (History, a person's restore tests) must not keep them in the
 // cluster's store. A running run keeps everything.
 func TestAFinishedRunsRecordsAndPlansEndWithIt(t *testing.T) {
 	done := run("orders-done", PhaseSucceeded, time.Now())

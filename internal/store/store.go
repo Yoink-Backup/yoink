@@ -1,8 +1,8 @@
 // Package store is the interface between the backup platform and the write-once object storage that holds its
 // repositories. A Store is one bucket (or container) of one backend, reached with one key, and a driver per backend
 // kind implements it: internal/s3 for S3-compatible object storage with Object Lock, and further drivers for other
-// backends. The broker, the copier, the reader and the drills use only this interface, so the copies of one plan may
-// lie on backends of different kinds, and the copier copies between any two.
+// backends. The broker, the copier, the reader and the restore tests use only this interface, so the copies of one plan
+// may lie on backends of different kinds, and the copier copies between any two.
 //
 // The platform asks five things of a backend, which a driver declares in its Capabilities: a retention lock that no key
 // can shorten (compliance mode), applied from each object's write by the bucket's default; grants, requests for one

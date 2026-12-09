@@ -49,7 +49,7 @@ type Plan struct {
 func Select(points []Point, start, cutoff time.Time, maxGap, budget time.Duration, selectors []string) (Plan, error) {
 	plan := Plan{Targets: []Target{}, Gaps: []Gap{}}
 	if start.IsZero() || !start.Before(cutoff) || maxGap <= 0 || budget <= 0 || len(selectors) == 0 {
-		return plan, errors.New("invalid drill window, capture gap, budget or selectors")
+		return plan, errors.New("invalid restore test window, capture gap, budget or selectors")
 	}
 	for i, s := range selectors {
 		if (s != "oldest" && s != "latest") || slices.Contains(selectors[:i], s) {

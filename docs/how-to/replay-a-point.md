@@ -82,7 +82,7 @@ declared parameter's value for this run with `--set`:
 
 ```shell
 yoink --offline replay <point>.tar --in <private dir> --catalog declarations.json \
-  --action <name> --set 'scope=["--namespace","shop"]'
+  --action <name> --set '<parameter>=["<value>","<value>"]'
 ```
 
 [Actions](../reference/replay.md#one-action) lists what each action runs and when the replay starts a target for it.

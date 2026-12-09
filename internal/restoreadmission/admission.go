@@ -26,8 +26,8 @@ import (
 
 // Handler serves the admission routes for isolated, point-pinned Restores. A person may restore what they may update.
 // The scheduler (the coordinator's ServiceAccount, empty for none) requests the tiers' restore tests under its own
-// authority: drills only, which restore into a private target and never touch the live data. imports resolves the
-// ClusterBackupImports a Restore into from another cluster's backups names; nil refuses every such Restore.
+// authority: restore tests only, which restore into a private target and never touch the live data. imports resolves
+// the ClusterBackupImports a Restore into from another cluster's backups names; nil refuses every such Restore.
 func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSource, error), targets TargetResolver, imports ImportResolver, reviews authorizationclient.SubjectAccessReviewInterface, requireBinding bool, scheduler string) http.Handler {
 	reviewRequest := func(mutate bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -58,12 +58,12 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 					err = errExternalMode
 					response.Result.Message = err.Error()
 				}
-				// the scheduler, and only it, records a tier rule when it requests a drill; an update keeps the spec, so
-				// whoever may restore the data set may change a scheduled drill's metadata
-				// the same for a replacement check (replacements.go of the coordinator): a drill that records the
+				// the scheduler, and only it, records a tier rule when it requests a restore test; an update keeps the
+				// spec, so whoever may restore the data set may change a scheduled restore test's metadata
+				// the same for a replacement check (replacements.go of the coordinator): a restore test that records the
 				// procedure or runtime whose replacement it proves, and never besides a tier rule
-				// and the same for a change test (change_tests.go of the coordinator): a drill that records the digest it
-				// proves and the platform image its steps run with, which nobody else may name
+				// and the same for a change test (change_tests.go of the coordinator): a restore test that records the
+				// digest it proves and the platform image its steps run with, which nobody else may name
 				byScheduler := scheduler != "" && req.UserInfo.Username == scheduler
 				ruled, checked, changed := obj.spec.Schedule != (tierRule{}), obj.spec.ReplacementCheck != (replacementCheck{}), obj.spec.ChangeTest != (changeTest{})
 				records := 0
@@ -238,14 +238,14 @@ type importRef struct {
 	Name, DataSet, Point string
 }
 
-// replacementCheck is the procedure or runtime generation a replacement check's drill proves (api's
+// replacementCheck is the procedure or runtime generation a replacement check's restore test proves (api's
 // RestoreReplacementCheck): only the scheduler writes one.
 type replacementCheck struct {
 	Kind, Namespace, Name, Replaced, Which string
 	Generation                             int64
 }
 
-// changeTest is the content digest a change test's drill proves and the platform image its steps run with (api's
+// changeTest is the content digest a change test's restore test proves and the platform image its steps run with (api's
 // RestoreChangeTest): only the scheduler writes one, since the image runs the platform's program.
 type changeTest struct {
 	Digest, StepImage string
@@ -259,7 +259,7 @@ type runStop struct {
 }
 
 // tierRule is the tier rule a scheduled restore test records (api.RunSchedule): only the scheduler writes one, and its
-// every drill carries one, so who started a restore test is a fact.
+// every restore test carries one, so who started a restore test is a fact.
 type tierRule struct {
 	Slot   string
 	Tier   string
@@ -316,8 +316,8 @@ func refusedBeside(ctx context.Context, spec procedureSpec, req *admissionv1.Adm
 	return nil
 }
 
-// errExternalMode refuses a restore of an external point that is neither a drill nor beside.
-var errExternalMode = errors.New("an external point restores as a copy at its maker, as a drill or beside the store, never into a store")
+// errExternalMode refuses a restore of an external point that is neither a restore test nor beside.
+var errExternalMode = errors.New("an external point restores as a copy at its maker, in a restore test or beside the store, never into a store")
 
 // errNoBesideStore refuses a restore beside whose requester may not create a store of the data set's kind.
 var errNoBesideStore = errors.New("a restore beside creates a new store of the data set's kind in its namespace, which its requester may not create")

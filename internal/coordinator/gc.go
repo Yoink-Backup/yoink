@@ -173,7 +173,7 @@ func kept(phase string) string {
 }
 
 // prune keeps the newest History finished Backups of each outcome per DataSet and deletes the older ones. A Backup
-// whose sealed point a change test's drill has not finished with is kept beyond History (drilledByChangeTests).
+// whose sealed point a change test's restore test has not finished with is kept beyond History (drilledByChangeTests).
 func (s *Scheduler) prune(ctx context.Context, runs []unstructured.Unstructured) error {
 	drilled, err := s.drilledByChangeTests(ctx)
 	if err != nil {
@@ -190,9 +190,9 @@ func (s *Scheduler) prune(ctx context.Context, runs []unstructured.Unstructured)
 	})
 }
 
-// drilledByChangeTests are the points (<namespace>/<DataSet>/<point>) that a change test's drill names and has not
-// finished with: the change test of a DataSet of sealed points drills the point its own capture sealed and reads both
-// side by side, so that Backup stays until the drill ended.
+// drilledByChangeTests are the points (<namespace>/<DataSet>/<point>) that a change test's restore test names and has
+// not finished with: the change test of a DataSet of sealed points tests a restore of the point its own capture sealed
+// and reads both side by side, so that Backup stays until the restore test ended.
 func (s *Scheduler) drilledByChangeTests(ctx context.Context) (map[string]bool, error) {
 	list, err := s.Platform.Resource(Restores).List(ctx, metav1.ListOptions{LabelSelector: api.Key("scheduled") + "=" + changeTestScheduled})
 	if err != nil {
@@ -210,9 +210,9 @@ func (s *Scheduler) drilledByChangeTests(ctx context.Context) (map[string]bool, 
 	return drilled, nil
 }
 
-// pruneTests keeps the newest History finished scheduled drills of each outcome per DataSet. A person's Restores are
-// theirs to keep or delete, and a drill of an external point that left a copy at the points' maker stays until a
-// person deletes it: it says why the copy is still there (the DataSet keeps the warning either way).
+// pruneTests keeps the newest History finished scheduled restore tests of each outcome per DataSet. A person's Restores
+// are theirs to keep or delete, and a restore test of an external point that left a copy at the points' maker stays
+// until a person deletes it: it says why the copy is still there (the DataSet keeps the warning either way).
 func (s *Scheduler) pruneTests(ctx context.Context) error {
 	list, err := s.Platform.Resource(Restores).List(ctx, metav1.ListOptions{LabelSelector: api.Key("scheduled") + "=restore-test"})
 	if err != nil {

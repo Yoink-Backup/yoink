@@ -13,8 +13,8 @@ import (
 // BesideStore is a procedure's spec.beside.store: how a Restore in mode beside creates the new store it restores into,
 // next to the live data, where the namespace's apps may reach it. That is safe only for a kind whose data is inert
 // without its app (a database, a bucket, a state file). A kind whose restore runs the restored service itself (a
-// secrets store, an identity provider, a source code host) restores as a drill, into a target proven unreachable, or by
-// a switch of the store's owner. A procedure that declares nothing refuses beside.
+// secrets store, an identity provider, a source code host) restores in a restore test, into a target proven
+// unreachable, or by a switch of the store's owner. A procedure that declares nothing refuses beside.
 type BesideStore struct {
 	// Copy are the fields of the subject's spec the new store takes over, as dot-separated paths below spec.
 	Copy []string `json:"copy,omitempty"`

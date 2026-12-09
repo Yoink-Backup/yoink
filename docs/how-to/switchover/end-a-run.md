@@ -64,7 +64,7 @@ In `adopt` mode, a rollback cannot undo what the target did to the external stor
 2. Give that step a check that proves the cluster is gone:
 
     ```yaml
-    goneWhen: {actionRef: <action>, with: {...}, bind: {...}}
+    goneWhen: {actionRef: <your action>, with: {<parameter>: <value>}, bind: {<its binding>: <the plan's binding>}}
     ```
 
     The action's run command must exit 0 only on your hosting's positive answer that the cluster does not exist, such

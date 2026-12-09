@@ -185,7 +185,8 @@ func TestACaptureStepRecordsItsAttemptsAndTimes(t *testing.T) {
 	}
 }
 
-// A drill's steps record their Pods: the fetch Job's, the target's service Pods and the restore and verify Jobs'.
+// A restore test's steps record their Pods: the fetch Job's, the target's service Pods and the restore and verify
+// Jobs'.
 func TestADrillsStepsRecordTheirAttempts(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	ns, uid := "shop", string(restore.GetUID())

@@ -14,7 +14,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-// The review documents of the two example plans of docs/switchover.md, a fresh drill and an adopt move, are what
+// The review documents of the two example plans of docs/switchover.md, a fresh exercise and an adopt move, are what
 // `switchover plan` prints for them: every step with what it runs and its undo, every confirmation, the bindings to
 // give and no problem.
 func TestThePlanReportOfTheExamplePlans(t *testing.T) {

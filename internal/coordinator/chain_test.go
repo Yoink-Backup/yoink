@@ -112,7 +112,7 @@ func TestTheFirstDeltaPointStartsWhereItsCaptureSays(t *testing.T) {
 	}
 }
 
-// chainedRestore is a drill of a delta point whose chain the broker answers.
+// chainedRestore is a restore test of a delta point whose chain the broker answers.
 func chainedRestore(t *testing.T, c chains) (restoreStatus, int) {
 	t.Helper()
 	e, restore, cat := restoreEnv(t)
