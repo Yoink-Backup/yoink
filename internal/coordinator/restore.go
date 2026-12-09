@@ -511,7 +511,10 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		Namespace: ns, Name: name, Owner: owner(restore), PlatformImage: r.platformImageOf(restore), Broker: r.Broker,
 		// it serves while every step of the Restore may run
 		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline * time.Duration(1+restoreSteps(c)),
-		Labels: map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
+		// a Restore that writes a store people use checks the whole point before its first step, so it never writes
+		// part of a point found broken; a drill's private target streams in one pass
+		VerifyArtifacts: requestOf(restore).Mode != api.ModeDrill,
+		Labels:          map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
 	}.Build()
 	if err != nil {
 		return false, err

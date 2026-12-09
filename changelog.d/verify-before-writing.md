@@ -1,0 +1,1 @@
+- A Restore that writes a store people use (`into`, `recover`, `beside`) reads and checks every chunk of the point's artifacts once before its first step, so a point found broken fails it before anything is written into its target; a drill keeps the single streaming pass.

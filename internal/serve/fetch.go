@@ -12,11 +12,11 @@ import (
 
 // fetchPoint runs a coordinator's fetch Job: it restores the point an open Restore asks for onto the run volume and
 // reports what it restored as the container's termination message.
-func fetchPoint(ctx context.Context, job *worker.Job, point, dir, out string) error {
-	if point == "" {
+func fetchPoint(ctx context.Context, job *worker.Job, in worker.FetchInput) error {
+	if in.Point == "" {
 		return errors.New("worker fetch needs --recovery-point")
 	}
-	fetched, fetchErr := job.Fetch(ctx, worker.FetchInput{Point: point, Dir: dir, Out: out})
+	fetched, fetchErr := job.Fetch(ctx, in)
 	var report api.StepReport
 	if fetchErr != nil {
 		report = failedReport(fetchErr)

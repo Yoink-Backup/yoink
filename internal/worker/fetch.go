@@ -22,6 +22,9 @@ type FetchInput struct {
 	Point string
 	Dir   string
 	Out   string
+	// VerifyArtifacts reads every chunk of the point's artifacts once and checks it, discarding the bytes, before the
+	// fetch ends: for a Restore that writes a store people use, which must not start writing a point found broken later.
+	VerifyArtifacts bool
 }
 
 // Fetched is what a fetch restored: the point, its repository run and its number of files, each checked against the
@@ -70,6 +73,11 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 	chunks := &chunkReader{job: j, point: in.Point}
 	for _, f := range x.Files {
 		if streamed["/point/"+f.Path] {
+			if in.VerifyArtifacts {
+				if err := verifyArtifact(ctx, x, f, chunks.read); err != nil {
+					return Fetched{}, fmt.Errorf("%s: %w", f.Path, err)
+				}
+			}
 			continue
 		}
 		if err := writePointFile(ctx, dir, x, f, chunks.read); err != nil {
@@ -139,6 +147,19 @@ func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) error {
 		return failure.Classed(failure.VerifyMismatch, errors.New("the point holds a file its evidence does not list"))
 	}
 	return nil
+}
+
+// verifyArtifact reads every chunk of an artifact and checks it against the point's index, and the whole file against
+// its SHA-256, keeping none of it.
+func verifyArtifact(ctx context.Context, x *repository.ChunkIndex, f repository.ChunkedFile, read repository.ChunkReader) error {
+	d, err := repository.FileDownload(x, f.Path)
+	if err == nil {
+		_, err = d.WriteRange(ctx, io.Discard, x, read, 0, f.Size)
+	}
+	if err != nil && failure.ClassOf(err) == "" {
+		err = failure.Classed(failure.VerifyMismatch, err)
+	}
+	return err
 }
 
 // writePointFile writes one file of a point into dir, each chunk checked and the file against its SHA-256.

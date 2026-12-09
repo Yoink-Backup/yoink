@@ -394,6 +394,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	sealDir := fs.String("seal", api.SealDir, "a seal's directory with catalog.json and evidence.json from the coordinator")
 	recoveryPoint := fs.String("recovery-point", "", "a fetch's point, by its manifest's sha256:<hex>")
 	fetchOut := fs.String("fetch-out", api.FetchDir, "a fetch's directory for the point's catalog.json and evidence.json")
+	verifyArtifacts := fs.Bool("verify-artifacts", false, "a fetch's check of every chunk of the point's artifacts before it ends, for a Restore that writes a store people use")
 	streams := fs.String("streams", api.StreamDir, "a stream server's directory, where the steps ask for their streams")
 	records := fs.String("records", "", "a capture's stream server's and its seal's directory of what the streams stored")
 	compression := fs.String("compression", "", "a capture's stream server's compression of the chunks, as JSON (repository.Compression)")
@@ -423,7 +424,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	case "serve":
 		return serverEnded(job.ServeRestore(ctx, *recoveryPoint, *streams))
 	}
-	return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
+	return fetchPoint(ctx, job, worker.FetchInput{Point: *recoveryPoint, Dir: *point, Out: *fetchOut, VerifyArtifacts: *verifyArtifacts})
 }
 
 // install copies the running program to a path, so that a step's runtime image, the one its target's project publishes,

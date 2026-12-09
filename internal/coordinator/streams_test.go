@@ -219,3 +219,53 @@ func TestADrillsFetchServesItsArtifactsToItsSteps(t *testing.T) {
 		t.Fatalf("the fetch's server outlives the Restore: %v", err)
 	}
 }
+
+// An into writes a store people use: its fetch reads every chunk of the point's artifacts once and checks it before it
+// serves any, so a point found broken fails the Restore before its first step starts and the target stays untouched. A
+// drill's private target keeps the single pass.
+func TestAnIntoVerifiesThePointBeforeItsFirstStepAndADrillDoesNot(t *testing.T) {
+	e, restore, cat := intoEnv(t)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	run.reconcile()
+	run.finalBackup(api.RunSucceeded)
+	run.reconcile()
+	fetch := shortName(uid, fetchStep)
+	job, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), fetch, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if init := job.Spec.Template.Spec.InitContainers[0]; init.Name != "fetch" || !slices.Contains(init.Args, "--verify-artifacts") {
+		t.Fatalf("the into's fetch does not verify the point first: %v", init.Args)
+	}
+	raw, _ := json.Marshal(api.StepReport{Error: "file objects.tar: a stored chunk is not as indexed", Class: string(failure.VerifyMismatch)})
+	if _, err := e.kube.CoreV1().Pods("shop").Create(t.Context(), &core.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: fetch + "-pod", Labels: podLabels(job)},
+		Status: core.PodStatus{InitContainerStatuses: []core.ContainerStatus{{Name: "fetch", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{
+			ExitCode: 1, Message: string(raw)}}}}},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue}}
+	if _, err := e.kube.BatchV1().Jobs("shop").UpdateStatus(t.Context(), job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	run.reconcile()
+	s := run.status()
+	if c := meta.FindStatusCondition(s.Conditions, Succeeded); s.Phase != api.Failed || c == nil || c.Reason != string(failure.VerifyMismatch) {
+		t.Fatalf("%+v", s)
+	}
+	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "i1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("an into step ran on a point found broken: %v", err)
+	}
+
+	d := newDrill(t)
+	if err := d.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	drill, err := d.e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(string(d.restore.GetUID()), fetchStep), metav1.GetOptions{})
+	if err != nil || slices.Contains(drill.Spec.Template.Spec.InitContainers[0].Args, "--verify-artifacts") {
+		t.Fatalf("a drill's fetch reads its artifacts twice: %v", err)
+	}
+}
