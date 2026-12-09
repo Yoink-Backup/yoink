@@ -136,7 +136,7 @@ point and names neither a target nor an import, and the DataSet's procedure decl
 1. It records the description with the point's time in `status.overwrites`, before anything runs.
 2. It takes a final point of the subject with a Backup of its own, unless the Restore skips it (`status.finalBackup`,
    `status.finalPoint`).
-3. Step `drill`: it restores the chosen point into a private target, verifies the point there as a restore test
+3. Step `drill`: it restores the chosen point into a throwaway target, verifies the point there as a restore test
    does, and removes that target.
 4. Before each recover step, it checks the stopped workloads. When one of them asks for or runs a Pod, the Restore
    fails as `SubjectNotReady`.

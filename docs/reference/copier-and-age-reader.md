@@ -1,4 +1,4 @@
-# The copier and the age reader
+# The copier and the reader
 
 ## Overview
 
@@ -114,7 +114,7 @@ repository, is backed up like every store: as a DataSet whose procedure captures
 | `archive-bucket` | Its tar, each entry one version with its source version ID in the PAX record `YOINK.source-version`, counted against its manifest (`--verify-only` counts without writing) |
 | `snapshot-repository` | Its files, like a bucket point |
 
-## The age reader
+## The reader
 
 `yoink reader` (`internal/reader`) serves its metrics from the stored backups and writes nothing. It finds the stores
 through the placement. The chart's rules alert on these metrics ([operations](../operations.md#watch-runs)).
@@ -271,7 +271,7 @@ Each component learns its stores' backends in its own way:
 | Component | Backend of its stores |
 | --- | --- |
 | The broker | Its in-region repositories: `--driver` (default `s3`), `--endpoint <base URL>`, `--region` (for `s3` the region it signs for) and `--site` (the capture site, whose directory of `--key-dir` holds its key; default: `--region`), with `--path-style` for an `s3` store addressed by path and `--account-key` for an `azureBlob` store with an account key |
-| The copier, the age reader | Each store's driver, endpoint, region and addressing from its `BackupStore` |
+| The copier, the reader | Each store's driver, endpoint, region and addressing from its `BackupStore` |
 | The archive API | A site's repositories by `--driver <site>=<driver>` and `--account-key <site>` at the endpoint of the site's region; its log bucket, which may lie on any driver, at `--log-site` (default: `--region`) |
 
 Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one directory per site, named after the
@@ -287,7 +287,7 @@ site, each with the key files of the site's driver: `access_key` and `secret_key
 
 | Identity | Directories |
 | --- | --- |
-| The copier, the age reader | One per site of the plans |
+| The copier, the reader | One per site of the plans |
 | The broker's writer | Only its `--site`'s, the capture site |
 | The archive API's catalog (`--catalog-key-dir`) | One per site of its `--points`, whose region `--site <site>=<region>` names |
 | The archive API's log bucket (`--log-key-dir`) | The directory of its `--log-site` |

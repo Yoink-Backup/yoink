@@ -147,7 +147,7 @@ needs room for `/work` and the small files steps write into `/point` themselves,
 !!! note
     A restore test's steps start before their artifact was read whole: every byte they read was checked against the
     point's index, and a point found broken in the middle of a stream fails the test after its steps may have written
-    part of the point into the test's private target, which the clean-up removes.
+    part of the point into the test's throwaway target, which the clean-up removes.
 
 ### Buckets
 

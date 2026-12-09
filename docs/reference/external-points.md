@@ -142,7 +142,7 @@ A Job stays for an hour after it ended, with its steps' logs.
 | Each DataSet's `status.external` | `resource` (`id`, `location`), `points`, `newest`, `oldest`, `storedBytes`, `schedule` (`every`, `retention`, `disabled`), `removedEarly`, `lastListed`, `listError` |
 | The policy's status | `lastListed`, `points`, `unattributedPoints`, `listError` |
 
-The age reader serves the two measures of the table's first row for each listed DataSet, so the alert that judges
+The reader serves the two measures of the table's first row for each listed DataSet, so the alert that judges
 every data set's age judges the listed DataSets too. The chart's rules alert on `yoink_external_list_up`,
 `yoink_external_points_removed_early_total` and `yoink_external_schedule_disabled`
 ([operations](../operations.md)).

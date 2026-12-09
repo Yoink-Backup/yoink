@@ -189,7 +189,7 @@ data actions:
 | --- | --- |
 | The broker | `blobs/read`, `blobs/add/action`, `blobs/write`, and `generateUserDelegationKey/action` on the account |
 | The copier | `blobs/read` on the containers it reads from, `blobs/add/action` and `blobs/write` on the copies' containers |
-| The age reader, the catalog, the restore identity | `blobs/read` (versions included) |
+| The reader, the catalog, the restore identity | `blobs/read` (versions included) |
 
 - None of them has `blobs/delete` on a repository, `immutableStorage/runAsSuperUser` or any action on the container or
   its immutability policy.
@@ -210,7 +210,7 @@ granted a custom role on the site's bucket alone (an IAM condition or a bucket-l
 | --- | --- |
 | The broker | `storage.objects.create`, `storage.objects.get`, `storage.objects.list` |
 | The copier | `storage.objects.get` and `storage.objects.list` where a copy reads from, `storage.objects.create` and `storage.objects.list` on the copies' buckets |
-| The age reader, the catalog, the restore identity | `storage.objects.get`, `storage.objects.list` |
+| The reader, the catalog, the restore identity | `storage.objects.get`, `storage.objects.list` |
 
 - None of them has `storage.objects.delete` on a repository, `storage.objects.setRetention`,
   `storage.objects.overrideUnlockedRetention` or any `storage.buckets.*` permission.

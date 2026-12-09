@@ -130,7 +130,7 @@ the repositories hold. So a point stays listed after its Backup is gone and afte
 
 | Copy state | Meaning |
 | --- | --- |
-| Complete, parts missing, not checked | The age reader's state of the copy |
+| Complete, parts missing, not checked | The reader's state of the copy |
 | Missing | The plan of the point's tier names a site without a copy |
 | Unplanned | A copy lies at a site no plan names |
 

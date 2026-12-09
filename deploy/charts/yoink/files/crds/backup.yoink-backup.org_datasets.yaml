@@ -322,9 +322,8 @@ spec:
                         pattern: ^([^%]|%[YmdH%])+$
                         type: string
                       siteRef:
-                        description: The BackupSite whose key the age reader lists
-                          the bucket with, and the location the data set's series
-                          carry.
+                        description: The BackupSite whose key the reader lists the
+                          bucket with, and the location the data set's series carry.
                         maxLength: 253
                         minLength: 1
                         type: string
@@ -703,7 +702,7 @@ spec:
                 - phase
                 type: object
               locations:
-                description: What the age reader found of the data set in each location;
+                description: What the reader found of the data set in each location;
                   no object key.
                 items:
                   properties:
@@ -993,7 +992,7 @@ spec:
               storage:
                 description: |-
                   What the repositories hold of the data set and the quota that binds it, as the coordinator reads them from the
-                  age reader's measurements.
+                  reader's measurements.
                 properties:
                   captureRefused:
                     description: 'Why the platform refuses the data set''s new captures
