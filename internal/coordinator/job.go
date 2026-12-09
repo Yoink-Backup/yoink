@@ -597,6 +597,9 @@ type FetchJob struct {
 	DataSet, Point        string
 	RunVolumeClaim        string
 	Deadline              time.Duration
+	// VerifyArtifacts has the fetch read and check every chunk of the point's artifacts before its steps start, for a
+	// Restore that writes a store people use.
+	VerifyArtifacts bool
 }
 
 // Build returns the fetch Job.
@@ -604,10 +607,14 @@ func (f FetchJob) Build() (*batch.Job, error) {
 	if f.Broker == "" || !digestPattern.MatchString(f.Point) {
 		return nil, errors.New("a fetch Job needs the broker and a point")
 	}
+	args := []string{"worker", "fetch", "--data-set", f.DataSet, "--broker", f.Broker,
+		"--recovery-point", f.Point, "--point", "/point", "--fetch-out", api.FetchDir}
+	if f.VerifyArtifacts {
+		args = append(args, "--verify-artifacts")
+	}
 	return platformJob{
 		Namespace: f.Namespace, Name: f.Name, Labels: f.Labels, Owner: f.Owner, Image: f.PlatformImage, Account: FetchAccount, Process: "fetch",
-		Args: []string{"worker", "fetch", "--data-set", f.DataSet, "--broker", f.Broker,
-			"--recovery-point", f.Point, "--point", "/point", "--fetch-out", api.FetchDir},
+		Args:    args,
 		Mounts:  []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: api.FetchDir, SubPath: "fetch"}},
 		Volumes: []core.Volume{runVolume(f.RunVolumeClaim, false)},
 		// the point's artifacts stream to the steps from the repository, never from the run volume

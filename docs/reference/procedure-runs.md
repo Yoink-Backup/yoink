@@ -140,10 +140,12 @@ needs room for `/work` and the small files steps write into `/point` themselves,
 | A restore stream breaks | A stream that breaks, ends early, holds more or brings other bytes than the point's record kills the step's program before it sees the end of its input, and the step fails (`VerifyMismatch`) |
 | A step reads part | A step that ends before it read all of its artifact fails as `ToolFailed`, unless its `stdin` declares `partial: true`, as `pg_restore --list` needs |
 
-!!! warning
-    A restore step's program starts before its artifact was read whole. Every byte it reads was checked against the
-    point's index, but a point found broken in the middle of a stream fails the step after its program may have
-    written part of it into its target: a drill's private target, or the store an `into` or `recover` writes.
+| A Restore writes a store people use | An `into`, a `recover` and a `beside` (which writes a new store beside the live one, for people to use) never start writing a point found broken: their fetch reads every chunk of every artifact once and checks it against the point's index and each file against its SHA-256, keeping none of it (`worker fetch --verify-artifacts`), and only then serves the steps. A broken chunk fails the Restore as `VerifyMismatch` before its first step, and its target stays untouched. Such a Restore reads its artifacts from the repository once more than a drill |
+
+!!! note
+    A drill's steps start before their artifact was read whole: every byte they read was checked against the point's
+    index, and a point found broken in the middle of a stream fails the drill after its steps may have written part of
+    it into the drill's private target, which the drill removes.
 
 ### Buckets
 

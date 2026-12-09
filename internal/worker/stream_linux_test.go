@@ -500,3 +500,79 @@ func (b *blackHole) RoundTrip(req *http.Request) (*http.Response, error) {
 	h.Set("X-Amz-Version-Id", fmt.Sprintf("v%d", b.n.Add(1)))
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: h, Request: req}, nil
 }
+
+// A fetch for a Restore that writes a store people use reads every chunk of the point's artifacts once before it ends,
+// discarding the bytes, so a chunk found broken near an artifact's end fails it before any step reads the point. A
+// drill's fetch leaves the artifacts to the steps' streams.
+func TestAFetchThatVerifiesFailsOnABrokenChunkBeforeAnyStep(t *testing.T) {
+	p := streamPlatform(t)
+	v := newVolume(t, "point", "streams", "records")
+	seal := p.job(t, "web-app-seal")
+	stop := serving(t, func(ctx context.Context) error {
+		return seal.ServeCapture(ctx, worker.StreamInput{Backup: "orders-20261127t1200z", Streams: v.path("streams"), Records: v.path("records")})
+	})
+	artifact, err := capture(t, v.path("streams"), seeded(6, 12<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stop()
+	sealed, err := seal.Seal(t.Context(), worker.SealInput{Backup: "orders-20261127t1200z", Point: v.path("point"), Records: v.path("records"),
+		Catalog: []byte(streamCatalog), Evidence: []procedure.Input{artifact}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.server.Fetchable = restorable{"web-app/orders/" + sealed.Point: true}
+	fetch := p.job(t, "web-app-fetch")
+	in := func() worker.FetchInput {
+		return worker.FetchInput{Point: sealed.Point, Dir: t.TempDir(), Out: t.TempDir()}
+	}
+	verified := in()
+	verified.VerifyArtifacts = true
+	if _, err := fetch.Fetch(t.Context(), verified); err != nil {
+		t.Fatalf("an intact point: %v", err)
+	}
+	// the chunk the artifact ends with changes in the objects repository
+	x := indexOf(t, p, sealed)
+	last := x.Chunks[x.Files[0].Chunks[len(x.Files[0].Chunks)-1]]
+	for _, k := range p.srv.Keys(siteAObjects) {
+		if strings.Contains(k, last.ID) {
+			o := p.srv.Object(siteAObjects, k)
+			o.Body[len(o.Body)-1] ^= 1
+		}
+	}
+	if _, err := fetch.Fetch(t.Context(), in()); err != nil {
+		t.Fatalf("a drill's fetch reads no artifact: %v", err)
+	}
+	if _, err := fetch.Fetch(t.Context(), verified); failure.ClassOf(err) != failure.VerifyMismatch {
+		t.Fatalf("a broken chunk at the artifact's end: %v (%q)", err, failure.ClassOf(err))
+	}
+}
+
+// indexOf is a sealed point's chunk index, read from the repository with the escrowed key.
+func indexOf(t *testing.T, p *platform, sealed worker.Sealed) *repository.ChunkIndex {
+	t.Helper()
+	ds := repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "orders"}
+	key := func(name string) string {
+		k, err := ds.ObjectKey(sealed.Run, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	m, err := repository.ReadManifest(p.srv.Object(siteABackups, key(repository.ManifestName)).Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(_ context.Context, name string) ([]byte, error) {
+		return p.srv.Object(siteABackups, key(name)).Body, nil
+	}
+	var archive bytes.Buffer
+	if err := repository.Fetch(t.Context(), get, m, &archive, p.escrow); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := repository.ReadPointArchive(&archive, m.Checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return contents.Index
+}
