@@ -153,18 +153,10 @@ runs each ExternalPointPolicy's list Job there ([reference](reference/external-p
 
 ## Network isolation
 
-A **restore target** is the throwaway copy a restore test restores into: the Pods of the procedure's
-recovery services, such as an empty PostgreSQL server. It is not your app's store, and not the target cluster of a
-[switchover](switchover.md).
-
-| Question | Answer |
-| --- | --- |
-| Why isolate it? | A restore test starts real software on restored data, and that data holds whatever the app stored, its credentials included. A restored database that reached the network could send mail, call a payment API or write to the live systems as if it were production |
-| What is cut off? | Everything: no DNS, no API server, no other workload, no egress. Only the restore's own step Pods reach the target, on its services' ports |
-| For how long? | For the target's whole life, which is one restore test: it is created for the test and removed when the test ends |
-| Which restores? | Restore tests only (mode `drill`): the scheduled ones, a person's, and the one a `recover` runs first. A restore `beside`, `into` or `recover` writes to a store your app is meant to reach, so nothing isolates that store |
-| And a switchover? | Its data steps restore into the target cluster's own stores, in `fresh` and in `adopt` mode alike, so they are not isolated either. What keeps a fresh target's apps from writing early is a different mechanism, the [hold](switchover.md#hold-a-fresh-targets-writers) |
-| Can I turn it off? | No. You can keep the chart from installing a policy (`networkPolicy.provider: none`), but every target still proves from inside that it reaches nothing, and a restore test whose target reaches anything fails as `TargetNotIsolated` |
+A restore test restores into a throwaway target: the Pods of the procedure's recovery services, such as an empty
+PostgreSQL server. The target runs restored data, credentials included, so it must reach nothing for as long as it
+exists. Restores into a store your app uses (`beside`, `into`, `recover`, a switchover's data steps) are not isolated.
+The [security model](security-model.md#restore-targets) has the detail.
 
 You need a network plugin that enforces one of these, set with `networkPolicy.provider`:
 
@@ -172,17 +164,12 @@ You need a network plugin that enforces one of these, set with `networkPolicy.pr
 | --- | --- | --- |
 | `admin` (default) | `AdminNetworkPolicy` (`policy.networking.k8s.io/v1alpha1`) | Cluster-wide deny rules that namespace policies cannot override. Needs the CRDs and a plugin that enforces them |
 | `cilium` | `CiliumClusterwideNetworkPolicy` | For clusters running Cilium |
-| `kubernetes` | `NetworkPolicy` in each namespace | Works with any plugin that enforces NetworkPolicy |
-| `none` | None | The chart installs no policy. The check below alone decides, and fails every restore test whose target reaches anything, so something of yours must isolate the targets |
+| `kubernetes` | `NetworkPolicy` in each namespace | Holds only while no other policy of the namespace selects the target Pods: allow rules add up. Use it where the namespaces' policies are yours |
+| `none` | None | The chart installs no policy; something of yours must isolate the targets |
 
-!!! warning
-    With `kubernetes`, a target's isolation holds only as long as no other policy in its namespace allows it more:
-    NetworkPolicy allow rules add up, and a namespace policy that selects the target Pods widens what they reach. Use
-    `admin` or `cilium` where the namespaces' own policies are not yours.
-
-Whatever the provider, the program does not trust it: every target proves its isolation from inside before any data is
-restored, and fails closed ([security model](security-model.md#restore-targets)). Tell the chart what to prove and
-what to block:
+The isolation cannot be turned off: whatever the provider, every target proves from inside that it reaches nothing
+before any data is restored, and a restore test whose target reaches anything fails as `TargetNotIsolated`. Tell the
+chart what to prove and what to block:
 
 ```yaml
 coordinator:
