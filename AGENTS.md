@@ -33,7 +33,8 @@ No shell scripts: a CI job's script line starts one program.
 - The documentation is precise in its wording: every sentence is literally true. A page describes, lists or shows, and
   only a program or a person runs, installs, restores or builds anything; a thing has one name (a restore test is never
   also a drill); a count matches what follows it; a pronoun has one possible referent. A reader who stumbles over a
-  sentence that cannot be meant as written loses the content.
+  sentence that cannot be meant as written loses the content. A page is one of tutorial, how-to guide, reference or
+  explanation and has that type's shape (.github/CONTRIBUTING.md "Documentation").
 - Always open a pull request for repository changes and steward it through merge. Monitor checks and reviews, resolve failures,
   and verify the merged state unless the operator asks you to stop earlier.
 - Never bypass review or rewrite a published version.
