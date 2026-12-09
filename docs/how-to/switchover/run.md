@@ -9,13 +9,14 @@ from your workstation, outside both clusters, with your own identity and credent
   formats.
 - An empty private directory on an encrypted disk for the run.
 - Podman or docker on the workstation. On a workstation that is not Linux, also the Linux `yoink` binary, which the
-  procedure steps run (`--worker`).
+  procedure steps run: name it with `--worker`, or give a `--bundle` that carries one.
 - A directory of key files for each binding the plan does not take from a step's output. For a cluster's API binding,
   either a token that lasts the whole run or a kubeconfig whose user is an exec credential plugin
   ([Forms of a Kubernetes API binding](../../reference/switchover-plans.md#forms-of-a-kubernetes-api-binding)).
 - Read access to the plan's repositories, as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the escrowed key
   the points are fetched with.
-- The same Yoink! release on the workstation as in each cluster the run acts on.
+- A `yoink` on the workstation whose release fits the Yoink! of each cluster the run acts on
+  ([What a run checks on the clusters](../../switchover.md#what-a-run-checks-on-the-clusters)).
 
 ## Run the plan
 
@@ -72,7 +73,6 @@ what happens to each step.
 | A data step fails, and a failed Restore's store is no longer empty | A Restore never runs twice, and a `Restore` with `mode: into` needs an empty store | Have the store's owner empty the store, then resume |
 | A data step refuses because the target store is not empty in a `fresh` target | The target's own apps wrote before the data step | [Hold the target's writers](hold-writers.md) |
 | The run refuses a changed plan, with `--accept-plan-change` too | The plan changed in what already took effect | Run with the plan the run ran, start a new run, or [abandon](end-a-run.md#abandon-a-run) this one |
-| A command says that this program is another Yoink! build than the run's earlier commands ran | You changed the binary during the run | Go on, or use the earlier build; the journal's `builds` record both |
 
 ## Related
 
