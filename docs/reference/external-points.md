@@ -6,10 +6,11 @@ External points are recovery points someone else makes, such as the snapshots a 
 on the provider's own schedule. Yoink! lists them, so that a schedule that stops, a snapshot that goes missing and the
 points' age show as a backup's do, and Yoink! can restore and test the points as copies at their maker. They are never
 a backup of record (see the [security model](../security-model.md#external-points)). This page is for whoever writes a
-procedure of External points or an `ExternalPointPolicy`, or reads a policy's or its DataSets' status; the
-[hosting contract](../hosting-contract.md#external-points) lists what your platform provides for external points.
+procedure of External points or an `ExternalPointPolicy`, or reads a policy's or its DataSets' status. The
+[hosting contract](../hosting-contract.md#external-points) lists what the hosting provides for external points, and
+[observe external points](../how-to/observe-external-points.md) shows how to set them up.
 
-## List the points
+## The list action
 
 A procedure of External points declares how to list them. Its list steps are commands of the provider's own tool in
 the provider's own image, and `externalPoints` says where each of a point's fields stands in the tool's JSON, so the
@@ -54,7 +55,7 @@ spec:
     [`forEach`](#run-a-step-once-per-item), `$(each.…)`. It is given no store, no data and no Secret of a data
     namespace.
 
-## Choose the stores
+## The policy
 
 An `ExternalPointPolicy` says which stores to observe with the procedure:
 
@@ -145,7 +146,7 @@ A Job stays for an hour after it ended, with its steps' logs.
 The reader serves the two measures of the table's first row for each listed DataSet, so the alert that judges
 every data set's age judges the listed DataSets too. The chart's rules alert on `yoink_external_list_up`,
 `yoink_external_points_removed_early_total` and `yoink_external_schedule_disabled`
-([operations](../operations.md)).
+([alerts](alerts.md)).
 
 | Measure | Says |
 | --- | --- |
@@ -270,14 +271,14 @@ it one way only:
   container reports the copy made so far, so the copy is released.
 
 !!! warning
-    A release step may run again after it succeeded. Write its command so that it does not fail for a copy that is
-    already gone, or use the tool's own "ignore missing" option.
+    A release step may run again after it succeeded, so its command must not fail for a copy that is already gone, as
+    with the tool's own "ignore missing" option.
 
 ### Run secrets
 
-`externalPoints.runSecrets` names values that exist only for one Restore. Use one where the copy needs a credential
-the live store must not hand out: a restore step sets a one-off password on the copy's admin user, and the verify
-step connects to the copy with it, so verifying needs no credential of the live store.
+`externalPoints.runSecrets` names values that exist only for one Restore. A run secret serves where the copy needs a
+credential the live store must not hand out: a restore step sets a one-off password on the copy's admin user, and the
+verify step connects to the copy with it, so verifying needs no credential of the live store.
 
 | Of a run secret | |
 | --- | --- |
@@ -300,8 +301,8 @@ How the value stays out of sight:
 
 !!! note
     A value that a tool writes in another form, such as encoded or split, is not redacted. A tool that takes a
-    password only as an argument cannot be given a run secret: call its API with a client that reads it from the
-    environment instead.
+    password only as an argument cannot be given a run secret; a client of the tool's API that reads the password
+    from the environment can.
 
 ### Private, restricted and public copies
 
@@ -320,7 +321,7 @@ The copy counts as reachable publicly from the start of its restore steps until 
 `equals` when set; with `absent: true` it holds when an item has none there.
 
 !!! warning
-    Write the public condition as what a private endpoint has, with `absent: true`, rather than what a public one
+    The safe public condition says what a private endpoint has, with `absent: true`, rather than what a public one
     has. A provider CLI may omit an empty object from its JSON, such as a public endpoint's `load_balancer: {}`: a
     public condition on that field then never holds and every copy counts as private. With `absent: true`, a field a
     tool leaves out, or an endpoint in a shape the procedure does not describe, makes the copy count as public.
@@ -358,7 +359,7 @@ spec:
 the end of the step whose state shows it restricted or private, or to its close or release. The Restore's
 `exposedSeconds` is the sum of these stretches. `yoink_external_copy_exposed_seconds{dataset}` is how long the data
 set's oldest copy has been exposed; it is 0 while no state showed a copy public, such as while the copy is provisioned
-without an endpoint, and once the copy is released. Alert on this measure for a short exposure limit.
+without an endpoint, and once the copy is released. An alert on this measure enforces a short exposure limit.
 
 **A copy is never kept while it is reachable publicly.** When a restore that keeps its copy (`beside`) ends, however
 it ends, and its copy is not shown private, the coordinator runs the `close` steps once. One of them writes the file
@@ -427,8 +428,8 @@ ended at its deadline, and to watch every copy that is not dealt with, independe
     Without `externalPoints.copies` the platform cannot find a copy that its restore steps did not report. The
     DataSet's condition `ExternalCopyUnreleased` then stays True until a person looks for the copy's name at the
     points' maker, removes the copy there and confirms it gone (see
-    [copies that are not dealt with](#copies-that-are-not-dealt-with)). Declare `externalPoints.copies` whenever the
-    maker's listing can show copies.
+    [copies that are not dealt with](#copies-that-are-not-dealt-with)). `externalPoints.copies` belongs in every
+    procedure whose maker's listing can show copies.
 
 While a copy of one of the policy's DataSets is not dealt with, from the start of its restore steps until it is gone,
 the policy's listing runs every 30 seconds instead of at `pollEvery`, with the list credential.
@@ -554,16 +555,15 @@ copy leaves the list when:
 - a search found that it was never made;
 - a person confirms that it is gone.
 
-To confirm a copy gone:
+| Of a confirmation | |
+| --- | --- |
+| The copy's name at the points' maker | `yoink-copy-<the Restore's UID, 12 hex digits>` |
+| Where a person confirms | The DataSet's annotation `yoink-backup.org/external-copies-gone`: the copies' names, separated by commas or spaces |
+| What the coordinator does | It records the confirmation in the journal (`confirmedGone`); the annotation is not needed after that |
+| Meant for | A copy the platform cannot release itself: one its restore steps did not report where the procedure declares no `externalPoints.copies`, or one of a Restore that was deleted while it ran |
+| Refused | A copy whose Restore still runs cannot be confirmed |
 
-1. Look for the name `yoink-copy-<the Restore's UID, 12 hex digits>` at the points' maker, and remove the copy there.
-2. Name the copy in the DataSet's annotation `yoink-backup.org/external-copies-gone` (the copies' names, separated by
-   commas or spaces).
-3. Once the coordinator has recorded the confirmation in the journal, you may remove the annotation.
-
-Use the annotation for a copy the platform cannot release itself: one its restore steps did not report where the
-procedure declares no `externalPoints.copies`, or one of a Restore that was deleted while it ran. A copy whose
-Restore still runs cannot be confirmed.
+[Observe external points](../how-to/observe-external-points.md#if-it-fails) gives the steps.
 
 ### What is recorded
 
@@ -600,7 +600,7 @@ spec:
 
 The coordinator creates one restore test per rule and slot, of the DataSet's `status.external.newestPoint`, and
 records the next one in the DataSet's `status.nextRestoreTest`. The tier's `restoreTests` outside `externalPoints`
-never apply to external points. For a copy that stays, request a Restore with `mode: beside` and a reason.
+never apply to external points. A copy that stays comes from a Restore with `mode: beside` and a reason.
 
 | The store | Its external points are tested by |
 | --- | --- |

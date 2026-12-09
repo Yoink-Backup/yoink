@@ -1,16 +1,21 @@
 # Recipes
 
-## Overview
+A recipe is a set of ready-made [procedure](procedures.md) declarations for one kind of store or one tool a switchover
+drives, shipped with the chart as an example of the procedure mechanism. This page lists the recipes of this
+repository and states how the chart installs them and merges your values over them. Platform admins consult it when
+they choose, change or replace a recipe; [Change a recipe](how-to/change-a-recipe.md) has the steps.
 
-A recipe is an example of the [procedure](procedures.md) mechanism: ready-made declarations for one kind of store or
-one tool a switchover drives, which you take as a starting point and change to fit your hosting. Nothing of Yoink!
-relies on a recipe. The program knows none of them; it reads the resources the chart renders from them exactly as it
-reads the ones you write, so a recipe has no standing that your own procedure lacks.
+Nothing of Yoink! relies on a recipe. The program knows none of them; it reads the resources the chart renders from
+them exactly as it reads the ones you write, so a recipe has no standing that your own procedure lacks
+([Procedures](procedures.md#why-a-procedure-is-data)).
 
-Each recipe is a fragment of the chart's values, `deploy/charts/yoink/recipes/<name>.yaml`: entries of the sections
-of `procedureCatalog`, and optionally `requires`, the recipes whose entries it uses. The scripts, SQL files and policy
-documents its runtimes declare are kept in the recipe's directory below `procedures/` with their tests; the recipe
-file embeds copies of them, and a test fails when a copy differs.
+## Files of a recipe
+
+| Part | Where | Holds |
+| --- | --- | --- |
+| The recipe | `deploy/charts/yoink/recipes/<name>.yaml`, a fragment of the chart's values | Entries of the sections of `procedureCatalog`, and optionally `requires`, the recipes whose entries it uses |
+| The sources | The recipe's directory below `procedures/`, with their tests | The scripts, SQL files and policy documents the recipe's runtimes declare. The recipe file embeds copies of them, and a test fails when a copy differs |
+| The page | The `README.md` of that directory | Which placeholders the recipe holds and where to start changing it |
 
 ## Recipes in this repository
 
@@ -29,14 +34,19 @@ file embeds copies of them, and a test fails when a copy differs.
 | [`switchover-dns`](../procedures/switchover/dns/README.md) | The switchover actions `dns-await` and `dns-alias` and the binding format `dns-tsig` | | [switchover-dns.yaml](../deploy/charts/yoink/recipes/switchover-dns.yaml) |
 | [`switchover-opentofu`](../procedures/switchover/opentofu/README.md) | The switchover actions `tofu-plan`, `tofu-destroy-plan` and `tofu-apply-plan` and the binding formats `opentofu-environment` and `opentofu-plan` | | [switchover-opentofu.yaml](../deploy/charts/yoink/recipes/switchover-opentofu.yaml) |
 
-The [switchover actions](../procedures/switchover/README.md) page explains the conventions the switchover recipes
+The [switchover actions](../procedures/switchover/README.md) page describes the conventions the switchover recipes
 share.
 
 ## How the chart installs them
 
-The chart installs every recipe whose `recipes.<name>.enabled` is true, the default for all of them. The chart merges
-the enabled recipes' entries into one procedure catalog, merges your own `procedureCatalog` over it, and renders each
-entry as a resource named after its key:
+The chart:
+
+1. takes every recipe whose `recipes.<name>.enabled` is true, the default for all of them;
+2. fails the rendering when an enabled recipe requires a disabled one
+   (`recipes.opentofu-states requires recipes.postgres, which is not enabled`);
+3. merges the enabled recipes' entries into one procedure catalog;
+4. merges your own `procedureCatalog` over that catalog;
+5. renders each entry as a resource named after its key.
 
 | Section of `procedureCatalog` | Resource |
 | --- | --- |
@@ -50,58 +60,31 @@ entry as a resource named after its key:
 | `switchoverActions` | [SwitchoverAction](resources/switchoveraction.v1alpha2.md) |
 
 A recipe that names a kind of store your hosting does not have, such as the placeholder `stores.example.com/v1
-PostgreSQLDatabase`, is installed all the same: change its kinds (below) or opt out of it. Each recipe's page says
-which placeholders it holds and where to start changing it.
+PostgreSQLDatabase`, is installed all the same.
 
-!!! note
-    A chart upgrade brings the recipes' new declarations, such as a new image digest. A point keeps the procedure it
-    froze when it was taken, so older points restore as they did
-    ([Frozen procedure steps](reference/frozen-procedure-steps.md)).
+A chart upgrade brings the recipes' new declarations, such as a new image digest. A point keeps the procedure it
+froze when it was taken, so older points restore as they did
+([Frozen procedure steps](reference/frozen-procedure-steps.md)).
 
-## Opt out of a recipe
+## How your values merge over a recipe
 
-Set `enabled: false` for each recipe you do not want:
+| Your `procedureCatalog` holds | Result |
+| --- | --- |
+| An entry with the name of a recipe's entry, in the same section | The entry changes key by key |
+| In such an entry, a map | Merges into the recipe's map |
+| In such an entry, any other value, a list or a string | Replaces the recipe's value. A list is replaced whole: one changed step of an action takes the action's whole list of steps |
+| In such an entry, no value for a key | The key keeps the recipe's value. An entry of yours cannot remove a key |
+| An entry of another name | Is added beside the recipe's, as your own procedures, runtimes and actions are |
 
-```yaml
-recipes:
-  object-sets: {enabled: false}
-  switchover-dns: {enabled: false}
-```
+## What `requires` means
 
 A recipe's `requires` lists the recipes whose entries it uses: `opentofu-states` requires `postgres`, in whose runtime
-and target profile its restore runs. Rendering the chart fails when an enabled recipe requires a disabled one
-(`recipes.opentofu-states requires recipes.postgres, which is not enabled`), so opt out of a recipe together with
-every recipe that requires it, or keep it.
-
-## Change a recipe's entries
-
-An entry of your `procedureCatalog` that has the name of a recipe's entry, in the same section, changes that entry key
-by key: a map of yours merges into the recipe's map, and any other value, a list or a string, replaces the recipe's
-value. So you set only what differs, such as the kind of store a procedure backs up:
-
-```yaml
-procedureCatalog:
-  sharedProcedures:
-    postgres-logical-v2:
-      # replaces the recipe's list; every other key of the procedure stays the recipe's
-      subjectTypes: [{apiVersion: <group>/<version>, kind: <kind>}]
-```
-
-A list is replaced whole: to change one step of an action, give the action's whole list of steps. A key you leave out
-keeps the recipe's value, so an entry of yours cannot remove a key; to remove one, copy the recipe (below).
-
-An entry of another name is added beside the recipe's, as your own procedures, runtimes and actions are.
-
-## Copy a recipe
-
-To start from a recipe and change it wholesale, opt out of it and copy the entries of its file into your values. Give
-them names of your own, or keep the recipe's names where DataSets, enrollment policies or plans already name them.
-The copy is then yours: a chart upgrade no longer changes it, so you take new image digests and script fixes from the
-recipe file yourself.
+and target profile its restore runs. The table of recipes above names each recipe's requirements.
 
 ## Further reading
 
-- [Procedures](procedures.md): what a procedure declares
-- [Write a procedure](write-a-procedure.md): a procedure built piece by piece, from the recipe `postgres`
-- [Chart values](../deploy/charts/yoink/values.yaml): the keys `recipes` and `procedureCatalog`
-- [Cluster switchover](switchover.md): the plans that name the switchover recipes' actions
+- [Change a recipe](how-to/change-a-recipe.md): opt out of a recipe, change its entries or copy it.
+- [Procedures](procedures.md): why a procedure is data and what it declares.
+- [Write a procedure](write-a-procedure.md): a procedure built piece by piece, from the recipe `postgres`.
+- [Chart values](../deploy/charts/yoink/values.yaml): the keys `recipes` and `procedureCatalog`.
+- [Cluster switchover](switchover.md): the plans that name the switchover recipes' actions.

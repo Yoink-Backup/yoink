@@ -1,10 +1,8 @@
 # Concepts
 
-## Overview
-
-This page defines the resources and parts of Yoink! and shows how they fit. Read it before you install: the
-[quickstart](quickstart.md) and [operations](operations.md) pages assume these terms, and the
-[reference](reference.md) describes each part in full.
+This page explains the resources and parts of Yoink!, why they are divided as they are and how they fit together. It
+is for anyone who is about to install, operate or use the platform: the [quickstart](quickstart.md) and the
+[operations](operations.md) guides use these terms, and the [reference](reference.md) describes each part in full.
 
 Yoink! separates three roles:
 
@@ -23,7 +21,7 @@ Every kind has the API version `backup.yoink-backup.org/v1alpha2`, except the ar
 | --- | --- |
 | **Store** | A Kubernetes object that stands for stored data, such as an operator's database cluster, a bucket claim or a volume claim. Which kinds count is the hosting's choice ([hosting contract](hosting-contract.md#subject-kinds)) |
 | **DataSet** | Registers one store for protection: its subject (the store's `apiVersion`, `kind` and `name`), its inputs (the credentials and other objects a backup reads), its procedure and its tier |
-| **Enrollment** | `yoink enrollment` reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through the metadata API and registers each as a DataSet. You rarely write a DataSet by hand |
+| **Enrollment** | `yoink enrollment` reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through the metadata API and registers each as a DataSet. A DataSet is therefore rarely written by hand |
 
 Enrollment takes a DataSet's tier from the first of these that is set:
 
@@ -31,13 +29,8 @@ Enrollment takes a DataSet's tier from the first of these that is set:
 2. the annotation of the store's namespace,
 3. the policy's cluster default.
 
-```shell
-kubectl annotate namespace <namespace> yoink-backup.org/tier=<tier>          # every store of the namespace
-kubectl -n <namespace> annotate <kind>/<name> yoink-backup.org/tier=<tier>   # one store, wins over the namespace
-```
-
 An annotation value that names no tier leaves the DataSet in the state `InvalidAnnotation`. After an opt-out, the
-DataSet and its points are kept.
+DataSet and its points are kept. [Enroll data](how-to/enroll-data.md) has the commands.
 
 ### Points someone else makes
 
@@ -56,8 +49,8 @@ them, such as the snapshots a store's provider takes on its own schedule.
     An External DataSet is no backup of record. It registers no protection of its store: only the store's Sealed
     DataSet does. A DataSet stays Sealed or External for good.
 
-- With an **observed** data set, the alert on your backups' age also covers a backup someone else makes: the reader
-  reads the age of the newest point at the source and serves it as a metric beside the interval you expect. The one
+- With an **observed** data set, the alert on the backups' age also covers a backup someone else makes: the reader
+  reads the age of the newest point at the source and serves it as a metric beside the expected interval. The one
   source so far is `objectPrefix`, the newest object under a prefix of a bucket
   ([reference](reference/copier-and-age-reader.md#observed-data-sets)).
 - An **ExternalPointPolicy** declares how Yoink! observes the points a provider makes of every store of a kind. The
@@ -71,21 +64,14 @@ them, such as the snapshots a store's provider takes on its own schedule.
 
 ![The coordinator runs the capture steps in the data's namespace, the seal stores the encrypted point through the broker, the copier writes the other copies and the reader checks them](figures/backup-flow.svg)
 
-A **procedure** declares how to back up and restore one kind of store. It is data in resources, and Yoink! builds no
-image for any store ([Procedures](procedures.md)):
-
-| Part | Kind | What it declares |
-| --- | --- | --- |
-| Procedure | `BackupProcedure`, `ClusterBackupProcedure` | The `capture`, `restore` and `verify` steps, optional `prepare` steps, optional extra actions on a point (`actions.extra.<name>`, run by a person's replay), whether a restore `beside` the live data is safe, and which failures its tool's error output reveals |
-| Runtime | `BackupRuntime`, `ClusterBackupRuntime` | The image a step runs in: an upstream image, unchanged and pinned by digest, with the procedure's files declared inline (`files`) |
-| Grant | `ClusterBackupGrant` | Per subject kind, which Secret of the namespace holds the credential and which keys a step receives |
-| Binding format | `ClusterBindingFormat` | The environment variables and files those keys become |
-
-A step is one command in one runtime. Steps hand each other files in `/work`. Neither the procedure nor the app
-operator names a Secret.
+A **procedure** declares how to back up and restore one kind of store: its steps, the **runtimes** (images) the steps
+run in, and the **grants** and **binding formats** through which the steps get the store's credential. A procedure is
+data in resources, and Yoink! builds no image for any store. A step is one command in one runtime, steps hand each
+other files in `/work`, and neither the procedure nor the app operator names a Secret.
+[Procedures](procedures.md) explains why, and lists what each resource declares.
 
 The **coordinator** (`yoink coordinator`) makes the scheduled backups. For every registered DataSet and every slot of
-its tier's interval it:
+its tier's interval the coordinator:
 
 1. creates one **Backup**;
 2. freezes the declarations the run uses (procedure, runtimes, grants, target profile) into an immutable catalog;
@@ -104,11 +90,11 @@ Points of one data set share chunks: three backups of a database that changed a 
 database plus the changed chunks.
 
 !!! warning
-    Procedures must not compress backup data. Write dumps and archives uncompressed (`pg_dump --compress=0`, a plain
-    tar). A compressed file differs throughout after a small change, so none of its chunks is found again and every
-    backup stores a full copy. The platform compresses each chunk itself: a tier's `compression` sets the default
-    and the range (`zstd` with a level, or `none`), and a procedure or a DataSet chooses within it
-    ([reference](reference/repository.md#chunks-and-compression)).
+    Sharing chunks is why a procedure must not compress backup data: it writes dumps and archives uncompressed
+    (`pg_dump --compress=0`, a plain tar). A compressed file differs throughout after a small
+    change, so none of its chunks is found again and every backup stores a full copy. The platform compresses each
+    chunk itself: a tier's `compression` sets the default and the range (`zstd` with a level, or `none`), and a
+    procedure or a DataSet chooses within it ([reference](reference/repository.md#chunks-and-compression)).
 
 A procedure or a runtime that changes may declare its earlier generations or images replaced (`replaces`), so the points
 taken with them restore with the new one. The coordinator verifies each replacement: it restore-tests the oldest and the
@@ -118,6 +104,8 @@ the declaration's status (condition `ReplacementsVerified`).
 ## Where backups go
 
 ![A DataSet names a procedure and a tier; the tier names a plan and a retention strategy; the plan's copies each name a site, whose stores are buckets](figures/resources.svg)
+
+The placement is five cluster-scoped resources, of which an app operator names only one, the tier:
 
 | Resource | Scope | What it is |
 | --- | --- | --- |
@@ -158,8 +146,8 @@ storageCatalog:
 - A **repository** is a bucket of one site and one retention class. The bucket is also the repository's catalog, so
   the program finds and restores a point from the bucket alone.
 - A point's objects are encrypted with [age](https://age-encryption.org/v1) to two recipients: the escrow key of the
-  trust zone, whose private half lies only in your escrow, and the namespace's key, which the broker derives for the
-  scheduled restore tests ([security model](security-model.md#keys-and-encryption)).
+  trust zone, whose private half lies only in the hosting's escrow, and the namespace's key, which the broker derives
+  for the scheduled restore tests ([security model](security-model.md#keys-and-encryption)).
 
 ## How much is stored
 
@@ -206,6 +194,7 @@ A quota only reports, unless it declares `enforcement: Refuse`:
 Each quota's status also reports its scope's **projected** size: what the scope is expected to hold once as much
 expires as is written, computed from its recent growth and its repositories' locks. A projection over the limit
 announces that the quota will be exceeded, before it is ([reference](reference/storage-quotas.md)).
+[Set a storage quota](how-to/set-storage-quotas.md) has the steps.
 
 ## How a backup is tested and restored
 
@@ -227,8 +216,8 @@ A **restore test** is a Restore in mode `drill`. The coordinator schedules resto
    `ClusterRecoveryTargetProfile`): the **recovery services** (`RecoveryService`, `ClusterRecoveryService`), each one
    Pod on a request-scoped volume with generated credentials.
 4. Before a service starts, the service's first init container runs `yoink isolation-check`, which proves from inside
-   the target that the target reaches no DNS server, no API server and none of the endpoints you name. A target that
-   reaches anything fails the restore as `TargetNotIsolated` before any data is restored
+   the target that the target reaches no DNS server, no API server and none of the endpoints the hosting names. A
+   target that reaches anything fails the restore as `TargetNotIsolated` before any data is restored
    ([security model](security-model.md#restore-targets)).
 5. The coordinator runs the `restore` and `verify` steps against the services.
 
@@ -253,6 +242,7 @@ the command line.
 
 ## Further reading
 
-- [Hosting contract](hosting-contract.md): what your hosting must provide.
+- [Procedures](procedures.md): why a procedure is data and what it declares.
+- [Hosting contract](hosting-contract.md): what the hosting provides.
 - [Security model](security-model.md): the boundaries these parts keep.
 - [Reference](reference.md): every component, command and format.

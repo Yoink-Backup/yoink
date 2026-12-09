@@ -87,7 +87,7 @@ func TestPostgresClusterLoss(t *testing.T) {
 	binding := replaytest.WriteKeys(t, kit, "target.env", map[string]string{"host": target, "port": "5432", "dbname": "restored", "username": "postgres", "password": targetPassword, "sslmode": "disable"})
 	if os.Getenv("YOINK_DRILL_HANDOFF") == "1" {
 		replaytest.WriteKeys(t, kit, "lab.env", map[string]string{"AWS_ACCESS_KEY_ID": "restore", "AWS_SECRET_ACCESS_KEY": restoreKey, "ENDPOINT": endpoint, "ENGINE": provider, "NETWORK": l.Network, "TARGET": target})
-		t.Logf("Cluster and primary lost. Follow docs/quickstart.md#postgresql-cluster-loss-exercise with KIT=%s", kit)
+		t.Logf("Cluster and primary lost. Follow docs/how-to/run-the-cluster-loss-exercise.md#hand-the-recovery-to-another-operator with KIT=%s", kit)
 		deadline := time.Now().Add(20 * time.Minute)
 		for {
 			_, err := os.Stat(filepath.Join(kit, "complete"))

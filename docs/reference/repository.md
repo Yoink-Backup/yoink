@@ -4,7 +4,8 @@
 
 The platform writes every backup into a repository: a bucket of one region and one retention class, locked in
 compliance mode. A repository is its own catalog (`internal/repository`). This page describes the keys of a
-repository, how a point's files become chunks, and how the compression is chosen.
+repository, how a point's files become chunks, and how the compression is chosen, for whoever reads a repository
+without the platform, sizes its storage or sets a tier's compression.
 
 ![A point's parts and manifest lie in the points repository, and the manifest and its chunk index name the chunks in the objects repository](../figures/reference-repository-layout.svg)
 

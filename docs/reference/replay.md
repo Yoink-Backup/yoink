@@ -1,22 +1,39 @@
-# Replay a point on a workstation
+# Offline replay
 
 ## Overview
 
-`--offline restore` writes a procedure point's files; `--offline replay` runs the point's frozen restore and verify
-steps on them, on the workstation, as a restore test runs them in the cluster. A replay needs podman (preferred) or
-docker and nothing else of the platform.
+`yoink --offline replay` runs a restored procedure point's frozen restore and verify steps on a workstation, each step
+in a container of its runtime's image, as a restore test runs them in the cluster. `--offline restore` writes the
+point's files; the replay runs the steps on them. This page lists the command's flags, what a step runs in, the target,
+the images and the report. It is for the person who replays a point or writes a procedure that must replay;
+[replay a point on a workstation](../how-to/replay-a-point.md) has the steps.
 
-```shell
-yoink --offline restore <namespace>/<data set> $stores --bucket region-a/<bucket> --to <dir on an encrypted disk>
-yoink --offline replay <dir>/<cluster>-<namespace>-<data set>-<run>.tar --in <private dir on an encrypted disk> \
-  --catalog <declarations> [--bundle <recovery bundle layout>]...
+## Synopsis
+
+```text
+yoink --offline replay <point>.tar --in <private dir> [--catalog <declarations>] [--bundle <OCI layout>]...
+      [--bind <binding>=<file>]... [--value <binding>=<value>]... [--config-map|--secret <name>=<dir>]...
+      [--action restore|verify|<extra action>] [--set <parameter>=<JSON list>]... [--keep]
 ```
 
-!!! warning
-    The containers run the program itself (or the build `--worker` names), so the program must be a static Linux
-    build: a release binary, or one built with `scripts/build_release.py` or `CGO_ENABLED=0 go build ./cmd/yoink`. A
-    replay with a cgo build fails at its first step with
-    `exec container process ... /tools/yoink: No such file or directory`.
+`<point>.tar` is the first argument. The replay needs podman (preferred) or docker and nothing else of the platform.
+
+| Flag | Value | Default |
+| --- | --- | --- |
+| `--in <dir>` | An existing private directory on an encrypted disk, which the replay works in | Required |
+| `--manifest <file>` | The point's manifest | The `.manifest.json` the offline restore wrote beside the point |
+| `--catalog <file>` | The [current declarations](#current-declarations) | None |
+| `--bundle <OCI layout>` (repeatable, in order) | A layout of the retained recovery bundle, tried before any registry | None |
+| `--engine podman\|docker` | The container engine | podman, else docker, on `PATH` |
+| `--worker <file>` | The Linux `yoink` the steps run | The workstation's own, on Linux |
+| `--bind <binding>=<file>` (repeatable) | A binding's keys, for an existing target or a prepare step ([the target](#the-target)) | None |
+| `--value <binding>=<value>` (repeatable) | A scalar binding of an existing target | None |
+| `--config-map <name>=<dir>`, `--secret <name>=<dir>` (repeatable) | The files of a ConfigMap or a Secret that a recovery service mounts | None |
+| `--network <name>` | The engine network the steps join when they reach an existing target | None |
+| `--step-timeout <duration>` | Each step's deadline, such as `3h` for a large dump | `1h` |
+| `--keep` | The replay keeps the target running and the run's files | Off |
+| `--action <name>` | What runs instead of the restore and its verify ([one action](#one-action)) | The restore and its verify |
+| `--set <parameter>=<JSON list of strings>` (repeatable) | A declared parameter's value for this run | The declared value |
 
 ## What a step runs in
 
@@ -36,16 +53,18 @@ read-only root file system, without capabilities.
 
 ## What a replay does
 
-1. It reads the `.manifest.json` the restore wrote beside the point, or the manifest `--manifest <file>` names.
+1. It reads the `.manifest.json` the restore wrote beside the point, or the manifest `--manifest <file>` names. A
+   point that is no procedure point does not replay.
 2. It checks the point's catalog and every file against the manifest and the point's evidence before any step runs.
    It writes the files the capture steps wrote into `/point` themselves to its directory; the artifacts stay in the
    tar, from which each step reads its own on its standard input, so the workstation holds no second copy of an
    artifact.
 3. It works in a new directory below the one `--in` names. Each step has an hour, or the deadline
-   `--step-timeout <duration>` gives, such as `--step-timeout 3h` for a large dump.
+   `--step-timeout <duration>` gives.
 4. When it ends, it leaves `report.json` and each step's standard error (`logs/<phase>-<n>.log`) in the directory and
-   removes the point's plaintext and the target. With `--keep` it keeps both, the target running, for you to inspect
-   or use.
+   removes the point's plaintext and the target. With `--keep` it keeps both, the target running.
+
+## The report
 
 `report.json` records, as a Restore's status does, the procedure that ran (and the generation it replaced), the
 target, each step with its state, exit code, digest, image, runtime replacement and outputs, and the outcome. The exit
@@ -53,7 +72,8 @@ code is 0 when every step succeeded, 1 otherwise.
 
 ## The target
 
-The target is either the recovery services the point's target profile declares, or an existing endpoint you name.
+The target is either the recovery services the point's target profile declares, or an existing endpoint that the
+command names.
 
 **Recovery services.** The replay starts each service from the runtime the point froze, or the current runtime that
 declares it replaced:
@@ -70,17 +90,18 @@ declares it replaced:
 - a service that mounts a ConfigMap or Secret needs its files: `--config-map <name>=<dir>` or `--secret <name>=<dir>`,
   a directory with one file per key.
 
-**An existing endpoint.** Name every binding of the profile; the replay then starts no service.
+**An existing endpoint.** When the command names a binding or a value of the profile, the replay starts no service,
+and the command must name every binding of the profile.
 
 | Flag | For | Value |
 | --- | --- | --- |
 | `--bind <binding>=<file>` | A connection binding | A file of the binding's keys as `KEY=value` lines, with `KEY=@<file>` for a value of several lines such as a certificate, or a directory with one file per key: the forms `switchover run --bind` takes. The keys are those its binding format maps to variables, never the variables themselves |
-| `--bind <binding>=<file>` | A Kubernetes API binding (`kubernetes-api`) | The file may be a kubeconfig with an exec plugin, which the steps receive as a token valid now and renewed while they run ([API bindings](../switchover.md#api-bindings)) |
+| `--bind <binding>=<file>` | A Kubernetes API binding (`kubernetes-api`) | The file may be a kubeconfig with an exec plugin, which the steps receive as a token valid now and renewed while they run ([cluster switchover](../switchover.md), "API bindings") |
 | `--value <binding>=<value>` | A scalar binding | The value |
 | `--network <name>` | | The engine network that reaches the endpoint |
 
-**Prepare steps** run before the target starts, on the engine's default network (or `--network`), with the binding you
-name with `--bind`. They hand their secret outputs to the target encrypted to an identity that exists only in the
+**Prepare steps** run before the target starts, on the engine's default network (or `--network`), with the binding
+that `--bind` names. They hand their secret outputs to the target encrypted to an identity that exists only in the
 replay's memory.
 
 ## One action
@@ -94,7 +115,7 @@ With `--action <name>` the replay runs that action alone instead of the restore 
 
 - An extra action's steps bind the target profile's bindings like the restore's. When none of them binds one, the
   replay starts no target and the steps run without a network; otherwise the target comes from the services or the
-  bindings you name, as for a restore.
+  bindings the command names, as for a restore.
 - For a point whose frozen procedure lacks the action, the replay runs it only from a current declaration
   (`--catalog`) that declares the frozen generation replaced.
 - `--set <parameter>=<JSON list of strings>` replaces a declared parameter's value for this run, such as
@@ -136,3 +157,7 @@ The steps run a Linux `yoink`, mounted read-only at `/tools/yoink`:
 | Linux | The workstation's own `yoink` |
 | Elsewhere | The Linux binary of the first `--bundle` that carries one, checked against the SHA-256 and size its `bundle.json` records |
 | Any, with `--worker <file>` | The Linux build the file names |
+
+The containers run that program, so it is a static Linux build: a release binary, or one built with
+`scripts/build_release.py` or `CGO_ENABLED=0 go build ./cmd/yoink`. A replay with a cgo build fails at its first step
+with `exec container process ... /tools/yoink: No such file or directory`.

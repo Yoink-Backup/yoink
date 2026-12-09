@@ -3,8 +3,9 @@
 ## Overview
 
 `yoink restore-admission` is the webhook that decides whether a person may create a `Restore`. This page lists what
-the webhook checks and stamps, what the modes `beside` and `recover` need from a procedure, and what the coordinator
-does for a Restore in either mode. The [concepts](../concepts.md) describe the four modes.
+the webhook checks and stamps, its flags and endpoints, what the modes `beside` and `recover` need from a procedure,
+and what the coordinator does for a Restore in either mode, for whoever writes a procedure, deploys the webhook or
+reads why a Restore was refused. The [concepts](../concepts.md) describe the four modes.
 
 ```text
 restore-admission --cluster <installation> --cert <serving-cert> --key <serving-key>
@@ -12,6 +13,35 @@ restore-admission --cluster <installation> --cert <serving-cert> --key <serving-
 
 The command serves `POST /validate-restore` on HTTPS port 8443 for a proposed v1alpha2 `Restore`, which names a local
 DataSet and a recovery-point ID.
+
+## Flags and endpoints
+
+| Flag | Meaning |
+| --- | --- |
+| `--cluster <name>` | The installation's cluster identity, which the webhook stamps into `spec.authorization` (required) |
+| `--cert <file>`, `--key <file>` | The mounted serving certificate and key, read again at each connection so a rotated certificate needs no restart (required) |
+| `--listen <address>` | The HTTPS address (default `:8443`) |
+| `--bind-requests` | Also serve `POST /bind-restore` and require a binding on every new Restore |
+| `--scheduler <user name>` | The coordinator's user name, whose restore tests of a tier rule, a replacement check or a change test the webhook admits without an access review; nobody else may record those |
+| `--stop-delay <duration>` | How long the webhook keeps taking requests, with its readiness failing, after it is told to stop and before it drains |
+
+| Endpoint | Webhook | What it does |
+| --- | --- | --- |
+| `POST /validate-restore` | Validating | Allows or refuses a Restore by [the webhook's checks](#what-the-webhook-checks). With `--bind-requests` it also refuses a new Restore whose authorization differs from what it would stamp |
+| `POST /bind-restore` | Mutating, served with `--bind-requests` | Makes the same checks, patches `spec.authorization` onto a new Restore (with its requester and, for `into`, its target) and makes the DataSet the Restore's owner |
+
+An update of a Restore made before binding stays unbound.
+
+## Deployment
+
+The chart deploys the command with `--bind-requests` and with `--scheduler` set to its coordinator's ServiceAccount,
+and installs both webhook configurations (`ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration`).
+
+| The webhook needs | Detail |
+| --- | --- |
+| Its identity's rights | Reads of DataSets, procedures, enrollment policies, namespace and subject metadata, and permission to create SubjectAccessReviews |
+| Reachability | Restricted to the API server |
+| Its validating webhook configuration | A trusted service certificate and fail-closed admission |
 
 ## What the webhook checks
 
@@ -157,31 +187,3 @@ The platform never stops an app with an account of its own.
 | `yoink restore --mode recover` | Stops the stopped workloads with the person's identity, records them in the Restore's annotation `yoink-backup.org/stopped-workloads` (kind, name, replicas), starts them again once the recover has passed, and leaves them stopped when the recover has failed |
 | The chart's policy `yoink-recover-hold` (`files/policies/recover-hold.yaml`, with its binding always installed) | While a recover runs, refuses scaling a stopped workload above 0 (through its scale subresource too), changing its Pod template, and creating a deleted one again above 0, as a self-healing deployment tool would. The refusal names the Restore |
 | The coordinator | Writes the policy's parameter object when the recover starts and removes it before the Restore reports its end: a ConfigMap of the journal namespace labelled `yoink-backup.org/recover-hold`, with the recover's namespace, its stopped workloads and the Restore. The coordinator's ClusterRole grants `get` on Deployments and StatefulSets for the check |
-
-## Deploy the webhook
-
-- The webhook identity needs reads of DataSets, procedures, enrollment policies, namespace and subject metadata, and
-  permission to create SubjectAccessReviews.
-- Restrict reachability to the API server.
-- Configure its validating webhook with a trusted service certificate and fail-closed admission.
-
-The chart deploys the command with `--bind-requests` and with `--scheduler` set to its coordinator's ServiceAccount,
-and installs both webhook configurations (`ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration`).
-
-## Flags and endpoints
-
-| Flag | Meaning |
-| --- | --- |
-| `--cluster <name>` | The installation's cluster identity, which the webhook stamps into `spec.authorization` (required) |
-| `--cert <file>`, `--key <file>` | The mounted serving certificate and key, read again at each connection so a rotated certificate needs no restart (required) |
-| `--listen <address>` | The HTTPS address (default `:8443`) |
-| `--bind-requests` | Also serve `POST /bind-restore` and require a binding on every new Restore |
-| `--scheduler <user name>` | The coordinator's user name, whose restore tests of a tier rule, a replacement check or a change test the webhook admits without an access review; nobody else may record those |
-| `--stop-delay <duration>` | How long the webhook keeps taking requests, with its readiness failing, after it is told to stop and before it drains |
-
-| Endpoint | Webhook | What it does |
-| --- | --- | --- |
-| `POST /validate-restore` | Validating | Allows or refuses a Restore as described above. With `--bind-requests` it also refuses a new Restore whose authorization differs from what it would stamp |
-| `POST /bind-restore` | Mutating, served with `--bind-requests` | Makes the same checks, patches `spec.authorization` onto a new Restore (with its requester and, for `into`, its target) and makes the DataSet the Restore's owner |
-
-An update of a Restore made before binding stays unbound.

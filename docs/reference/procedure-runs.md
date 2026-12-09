@@ -1,4 +1,4 @@
-# Coordinate procedure runs
+# Procedure runs
 
 ## Overview
 
@@ -67,8 +67,8 @@ capture.
 
 ### Steps
 
-Each capture step goes through the same moves ([Run a frozen procedure step](frozen-procedure-steps.md) describes
-the commands' contract):
+Each capture step goes through the same moves ([frozen procedure steps](frozen-procedure-steps.md) describes the
+commands' contract):
 
 1. It is prepared from the frozen catalog (`prepare-step`) and stored as an immutable ConfigMap.
 2. It is built as a suspended Job and released through the dispatcher, with an approval kept in the journal.
@@ -262,8 +262,8 @@ A procedure whose points are deltas, such as the objects an append-only store ad
 | The first point, and the oldest point a retention keeps | Starts where its capture says (the day its history begins, say) |
 | `into` | Fails, since it moves one point |
 
-To restore the whole of such a data set, write every point from a date on with `--offline restore --since <time>`,
-oldest first.
+`--offline restore --since <time>` writes every point of such a data set from a date on, oldest first, which restores
+the whole of it.
 
 ## A Restore
 

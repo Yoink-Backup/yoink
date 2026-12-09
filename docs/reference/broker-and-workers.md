@@ -4,6 +4,8 @@
 
 In a cluster the platform's steps hold no provider key (`internal/broker`, `internal/worker`). The broker is the one
 holder of the cluster's writer key. The seal and fetch Jobs ask it for grants: presigned requests for one object each.
+This page lists the broker's requests, how it knows its caller and how it serves another cluster's points, for
+whoever operates or reviews the platform.
 
 | Job of the coordinator | Command | ServiceAccount, in the data's namespace |
 | --- | --- | --- |
@@ -50,7 +52,7 @@ The broker signs nothing for the second region.
 
 No tool's output is printed or recorded, since it may quote data.
 
-## Restore from another cluster's backups
+## Imports of another cluster's backups
 
 A cluster that succeeds another in a [switchover](../switchover.md) restores the other cluster's points into its own
 stores through a `ClusterBackupImport`. A person creates it, with their own identity, for at most a day:

@@ -1,11 +1,11 @@
-# Run a frozen procedure step
+# Frozen procedure steps
 
 ## Overview
 
 Every capture, restore and verify action runs as a frozen step: one launch document whose SHA-256 is passed on
 independently at each hand-over. This page describes the contract between the commands that freeze, prepare, release,
-claim and run one step, for whoever builds or reviews a launcher. In a cluster the coordinator runs them for you
-([Coordinate procedure runs](procedure-runs.md)); the commands are also available for isolated qualification.
+claim and run one step, for whoever builds or reviews a launcher. In a cluster the coordinator runs the commands
+([procedure runs](procedure-runs.md)); they are also available for isolated qualification.
 
 | Order | Command | Run by | What it does |
 | --- | --- | --- | --- |
@@ -15,11 +15,11 @@ claim and run one step, for whoever builds or reviews a launcher. In a cluster t
 | 4 | `procedure-claim` | The Job's first init container | Claims the ticket for its own Pod, once |
 | 5 | `procedure-step` | The tool container | Runs the frozen command in the selected Linux tool image |
 
-## Freeze the declarations for a registered capture
+## The frozen catalog
 
 A protected coordinator runs this command with its scoped Kubernetes service account before it prepares capture Jobs:
 
-```console
+```text
 yoink freeze-capture --cluster staging --namespace shop --dataset orders --to /private/catalog.json
 ```
 
@@ -31,18 +31,22 @@ output path is preserved on retry. The file holds:
 - the live subject's identity;
 - each named input, pinned by UID and resource version.
 
-Give the coordinator the enrollment lookup permissions and named read access to the selected catalog resources and
-input metadata. Keep the output on protected request-scoped storage. Use these declarations when you build the native
-steps and seal their dependency inventory. Before you approve execution, resolve the target profile's service image
-and configuration references and stage the pinned runtime bytes. Credential issuance and independent recovery-point
-signing take place separately.
+What the command needs and what its output serves:
 
-### Prepare a step from the catalog
+- The coordinator needs the enrollment lookup permissions and named read access to the selected catalog resources and
+  input metadata.
+- The output belongs on protected request-scoped storage.
+- The native steps and their sealed dependency inventory are built from these declarations.
+- Before execution is approved, the target profile's service image and configuration references must be resolved and
+  the pinned runtime bytes staged.
+- Credential issuance and independent recovery-point signing take place separately.
 
-Use the digest `freeze-capture` printed. For a restore or restore test, obtain the catalog and its trusted digest from
-the selected recovery point. Run `prepare-step` on the runtime's declared Linux architecture.
+### A step prepared from the catalog
 
-```console
+`prepare-step` takes the digest `freeze-capture` printed. For a restore or restore test, the catalog and its trusted
+digest come from the selected recovery point. `prepare-step` runs on the runtime's declared Linux architecture.
+
+```text
 yoink prepare-step --catalog /private/catalog.json --digest "$CATALOG_DIGEST" --request /private/request.json --to /private/step.json
 ```
 
@@ -62,15 +66,15 @@ document, publishes it as a new private file and then prints the document's SHA-
 and that digest in its separate approval.
 
 !!! warning
-    Keep credentials out of the request and the launch document. Supply them to the native container through its
+    The request and the launch document hold no credentials. The native container receives them through its
     authorized binding.
 
 ## The launch document
 
-Mount the launch document read-only at `/run/yoink/plan/step.json`, and pass the SHA-256 of the exact document
-independently on the command line (`yoink procedure-step --digest sha256:…`). The platform image and the native image
-must both match approved digests. The existing `install` command can supply the static worker to the image through a
-read-only volume.
+The launch document is mounted read-only at `/run/yoink/plan/step.json`, and the SHA-256 of the exact document is
+passed independently on the command line (`yoink procedure-step --digest sha256:…`). The platform image and the
+native image must both match approved digests. The existing `install` command can supply the static worker to the
+image through a read-only volume.
 
 | Field | Holds |
 | --- | --- |
@@ -118,7 +122,7 @@ The launcher must:
 
 ### The attempt directory
 
-Give each step attempt a private durable writable directory at `/run/yoink/attempt`.
+Each step attempt has a private durable writable directory at `/run/yoink/attempt`.
 
 | File | Written | Holds |
 | --- | --- | --- |
@@ -126,15 +130,15 @@ Give each step attempt a private durable writable directory at `/run/yoink/attem
 | `result.json` | When the step succeeded | Its launch digest, the captured scalar outputs and the SHA-256 and length of any stdout artifact |
 
 Native stdout and stderr never go into the worker log. A started attempt without a committed result needs
-reconciliation before another attempt, particularly after a command that changed its target. Treat the local result
-as a worker report: keep authoritative run state and point signatures outside the tool container.
+reconciliation before another attempt, particularly after a command that changed its target. The local result is a
+worker report: authoritative run state and point signatures stay outside the tool container.
 
-## Dispatch an approved Kubernetes step
+## The dispatch of an approved Kubernetes step
 
 The trusted launcher creates a suspended Job in the DataSet's namespace, so the captured data stays in that namespace
 until it is encrypted. A protected coordinator issues the ticket and releases the Job through the dispatch command:
 
-```console
+```text
 yoink procedure-dispatch --cluster staging --approval /approved/attempt.json --digest sha256:<approval-digest>
 ```
 
@@ -152,8 +156,8 @@ retains the admitted Job Kubernetes returns, including its UID and defaulted spe
 | Pod | `restartPolicy: Never`, `automountServiceAccountToken: false`, a positive Job deadline |
 
 The coordinator supplies the same digest to the claim and to the step. It must enforce that the Pod template, pinned
-images, plan mount, namespace and service account are controlled by the platform. Restrict Pod creation, exec,
-ephemeral containers and token issuance in that namespace.
+images, plan mount, namespace and service account are controlled by the platform. Pod creation, exec, ephemeral
+containers and token issuance in that namespace must be restricted.
 
 ### The ticket and its claim
 
@@ -168,12 +172,12 @@ starts without a holder or acquisition time. Its platform-prefixed annotations b
 | `expires-at` | When the ticket expires, RFC 3339 |
 
 `procedure-claim` runs with a short-lived Pod-bound Kubernetes API token. It authenticates its Pod UID and Job owner
-and records its claim through a resource-version-checked update. Give the dedicated service account self-identity
+and records its claim through a resource-version-checked update. The dedicated service account needs self-identity
 review, read access to Pods in the execution namespace, and `get` and `update` on that single named Lease.
 
 !!! warning
-    A ticket is claimed once: even a retry from the same Pod fails once the ticket is claimed. Keep the claimed
-    ticket as evidence through reconciliation, including after a lost API response or a worker crash. A new attempt
+    A ticket is claimed once: even a retry from the same Pod fails once the ticket is claimed. The claimed ticket
+    stays as evidence through reconciliation, including after a lost API response or a worker crash. A new attempt
     after an uncertain earlier outcome needs a separate operator decision.
 
 ### The approval
@@ -202,15 +206,16 @@ the retained point and the isolated target, so their approvals omit live capture
 When a capture consumes a Kubernetes Secret, the coordinator creates a fresh immutable Opaque Secret in the Job's
 namespace:
 
-- Its sole owner reference is the admitted Job. Reserve its name until the Job and all the Job's Pods have terminated.
+- Its sole owner reference is the admitted Job. Its name stays reserved until the Job and all the Job's Pods have
+  terminated.
 - Its platform annotations `step-digest`, `grant-ref`, `grant-config-ref` and `grant-source-uid` come from the
   approved step, the frozen capture binding and the live subject or named input.
-- It contains exactly the keys this action uses. Mount only explicit, required items read-only in the native
-  container, or select individual keys in its environment. The source grant remains outside init containers.
+- It contains exactly the keys this action uses. The native container mounts only explicit, required items
+  read-only, or selects individual keys in its environment. The source grant remains outside init containers.
 
 Before it issues the ticket, the dispatcher reads that named Secret and checks its version, immutability, ownership,
-declared source and selected keys. Scope the dispatcher's permission to `get` with the exact Secret resourceName in the
-execution namespace. Keep tenant accounts and competing credential writers outside that namespace. Kubernetes
+declared source and selected keys. The dispatcher's permission is scoped to `get` with the exact Secret resourceName
+in the execution namespace, and tenant accounts and competing credential writers stay outside that namespace. Kubernetes
 resolves Secret mounts by name when the Pod starts, so the coordinator must retain the approved object and avoid
 recycling issued names. Target credentials and non-Secret mounts are separately authorized by the coordinator.
 
@@ -220,7 +225,7 @@ recycling issued names. Target credentials and non-Secret mounts are separately 
 2. The current DataSet registration and subject UID; for a restore or verify step, that the current DataSet has the
    point's data set identity.
 3. For a capture, the current metadata of exactly the objects `captureInputs` names. A missing, deleting, replaced or
-   updated input keeps the Job suspended: revalidate the binding and issue a fresh approval after a change.
+   updated input keeps the Job suspended, until the binding is revalidated and a fresh approval issued.
 4. The live Job's identity and spec.
 
 The dispatcher then issues the Lease, records the approval digest on the Job and unsuspends the Job with a
@@ -267,19 +272,19 @@ restore tests and captures use the coordinator's separate scheduling authority.
 The worker receives only its claim identity, in the init container. The coordinator must authorize the actor,
 credentials, artifact mounts and target before it issues the approval.
 
-## Bind a boot and runtime kit to a signed set
+## A boot and runtime kit bound to a signed set
 
 A set authority can bind a kit to a signed set by adding `kitSHA256`: the `sha256:` digest of the exact DSSE payload
 bytes that the independent execution authority signed with purpose `application/vnd.yoink.recovery-kit.v1+json`. For
-such a set, pass the kit to `restore-set` as well:
+such a set, `restore-set` takes the kit as well:
 
 ```text
 --kit kit.dsse --kit-key execution-authority.pem --kit-platform linux/amd64 --kit-media /first --kit-media /second
 ```
 
 The set and the kit must have disjoint Ed25519 trust keys, including during key rotation. Both kit and member data
-must verify before the command publishes its output. For guest import, add `--kit-archives` to the same command: each
-pinned runtime arrives at `ready/kit/images/<manifest-hex>/image.tar` alongside the recovered members. The reader
+must verify before the command publishes its output. For guest import, `--kit-archives` on the same command makes each
+pinned runtime arrive at `ready/kit/images/<manifest-hex>/image.tar` alongside the recovered members. The reader
 verifies bytes directly into each archive and publishes the set after all its members and kit assets pass.
 
 Kit version 1 names a Linux platform (`linux/amd64` or `linux/arm64`), a `runtimes` array of OCI manifest digests and

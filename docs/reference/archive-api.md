@@ -5,13 +5,35 @@
 The in-cluster command `yoink api` (`internal/archive/archiveserver`) serves the archive API, an aggregated Kubernetes
 API in the group `archive.yoink-backup.org/v1alpha1`. The API keeps what the platform holds outside the cluster's
 state and serves it through the API server, so `kubectl`, the console and the MCP server read with the person's own
-identity and the cluster's access rules.
+identity and the cluster's access rules. This page lists the API's kinds, its command's flags, what it stores and
+who may read it, for whoever deploys `yoink api` or reads the API from a program.
 
 | Kind | What it is | Verbs |
 | --- | --- | --- |
 | `StepLog` | What one attempt of a run's step, or one service of a Restore's target, wrote to its error output | create (the coordinator), get, list, delete, deletecollection; no update, no watch |
 | `RecoveryPoint` | One backup run's point in the cluster's repositories | get, list; no watch |
 | `recoverypoints/download` | A subresource that streams a chunked point's files | get |
+
+## Synopsis
+
+```text
+yoink api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster> \
+  --points site-a=<bucket> --points site-b=<bucket> --objects site-a=<bucket> --objects site-b=<bucket> \
+  --site site-a=region-a --site site-b=region-b \
+  --region-endpoint region-a=<base URL> --region-endpoint region-b=<base URL> \
+  --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--region-endpoint` | Names every region's object storage; `--s3-path-style` for one that addresses buckets by path |
+| `--log-key-dir` | The log bucket's key: a directory of its `--log-site` (default: `--region`) with the key files of that site's driver (`--driver <site>=<driver>`). The bucket lies in `--region` |
+| `--catalog-key-dir` | The catalog identity's keys: one such directory per site, named after it |
+| `--authentication-kubeconfig`, `--requestheader-*`, … | The delegation flags of the Kubernetes API server library, which default to the in-cluster configuration |
+
+Both key directories are read at every use, so a rotated key needs no restart, and no key comes from the environment
+([stores and keys](copier-and-age-reader.md#stores-and-keys)). `tests/test_lab_yoink_api.py` runs the command in a
+kind cluster (`YOINK_KIND_LAB=1`).
 
 ## Who may do what
 
@@ -117,24 +139,3 @@ Every download leaves three records:
 | A structured log line of the broker (`download`) | user, cluster, namespace, data set, point, file, offset, bytes, time |
 | The counters `yoink_broker_downloads_total` and `yoink_broker_download_bytes_total` | The first by data set and outcome: `served`, `failed`, `refused` |
 | An Event `PointDownloaded` on the DataSet (`PointDownloadFailed` for one that failed before or during streaming) | The person, the file, the point and the bytes |
-
-## Run it
-
-```shell
-yoink api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster> \
-  --points site-a=<bucket> --points site-b=<bucket> --objects site-a=<bucket> --objects site-b=<bucket> \
-  --site site-a=region-a --site site-b=region-b \
-  --region-endpoint region-a=<base URL> --region-endpoint region-b=<base URL> \
-  --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>
-```
-
-| Flag | Meaning |
-| --- | --- |
-| `--region-endpoint` | Names every region's object storage; `--s3-path-style` for one that addresses buckets by path |
-| `--log-key-dir` | The log bucket's key: a directory of its `--log-site` (default: `--region`) with the key files of that site's driver (`--driver <site>=<driver>`). The bucket lies in `--region` |
-| `--catalog-key-dir` | The catalog identity's keys: one such directory per site, named after it |
-| `--authentication-kubeconfig`, `--requestheader-*`, … | The delegation flags of the Kubernetes API server library, which default to the in-cluster configuration |
-
-Both key directories are read at every use, so a rotated key needs no restart, and no key comes from the environment
-([stores and keys](copier-and-age-reader.md#stores-and-keys)). `tests/test_lab_yoink_api.py` runs the command in a
-kind cluster (`YOINK_KIND_LAB=1`).

@@ -4,7 +4,8 @@
 
 Every repository is one bucket (or container) of a write-once object storage. Its `BackupStore` names the driver that
 reaches it in `spec.backend.driver`: `s3`, `azureBlob` or `gcs`. This page lists what the platform asks of a backend,
-which S3-compatible backends qualify, and which key each driver takes.
+which S3-compatible backends qualify, and which key and roles each driver takes, for whoever chooses or provisions
+the object storage of a hosting.
 
 Every part of the platform uses only the drivers' common interface (`internal/store`): the broker, the copier, the
 reader, the restore tests, the archive API's catalog, the recovery bundle and `yoink --offline`. So the copies of one
@@ -128,7 +129,7 @@ spec:
 | The broker | Writes the capture copy through grants of the S3 store. The capture site's driver is the broker's (`--driver`), so a plan whose capture copy lies on Azure or Google Cloud Storage works alike |
 | The copier | Copies each point from the capture copy to the Azure container and the Google Cloud Storage bucket, and the Google Cloud Storage copy from the Azure copy when the capture copy is unreachable |
 | A restore | Reads whichever copy it names |
-| `yoink --offline` | Restores from a copy on any of the three through its driver, without the platform ([restore without the platform](restore-without-the-platform.md)) |
+| `yoink --offline` | Restores from a copy on any of the three through its driver, without the platform ([restore without the cluster](../how-to/restore-without-the-cluster.md)) |
 
 `internal/e2e` tests the platform's path and the offline restore against VersityGW, Azurite and the Google Cloud
 Storage stand-in.
@@ -153,10 +154,11 @@ The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT 
 
 !!! warning
     A backend that ignores `If-None-Match` lets a grant's holder replace an object it was granted, and one that ignores
-    the checksum takes a corrupted part. Before you place copies on an unverified backend, test those two requests and
-    its lock against it. The chart warns (it does not refuse) when a BackupStore of the `s3` driver names an endpoint
-    below a host of `storageCatalog.unverifiedBackends` (by default Backblaze B2's and Wasabi's); add the hosts of your
-    own unverified installations, such as a Ceph RGW or a StorageGRID, which the endpoint's host does not reveal.
+    the checksum takes a corrupted part. An unverified backend needs those two requests and its lock
+    tested against it before it holds copies. The chart warns (it does not refuse) when a BackupStore of the `s3`
+    driver names an endpoint below a host of `storageCatalog.unverifiedBackends` (by default Backblaze B2's and
+    Wasabi's). The list also takes the hosts of a hosting's own unverified installations, such as a Ceph RGW or a
+    StorageGRID, which the endpoint's host does not reveal.
 
 ## Keys of each driver
 
@@ -171,7 +173,7 @@ Each identity's `--key-dir` holds one directory per site
 | `gcs` | `access_key` (the HMAC key's ID), `secret_key` (its secret) | An HMAC key of a service account whose IAM role is granted on the site's bucket only |
 
 Without a key directory, on a workstation or in the recovery bundle's Job, the same keys come from the environment
-([restore without the platform](restore-without-the-platform.md#keys)):
+([restore without the cluster](../how-to/restore-without-the-cluster.md)):
 
 | Key | Environment |
 | --- | --- |
@@ -182,8 +184,8 @@ Without a key directory, on a workstation or in the recovery bundle's Job, the s
 
 The `azureBlob` driver signs its requests with a bearer token of the identity and its grants with a user delegation
 key, which it asks for with `generateUserDelegationKey` and keeps for up to seven days. A user delegation SAS acts with
-at most the identity's own rights, so give each identity a custom role scoped to the site's containers with only these
-data actions:
+at most the identity's own rights, so each identity takes a custom role scoped to the site's containers with only
+these data actions:
 
 | Identity | Data actions on the site's containers |
 | --- | --- |
@@ -198,8 +200,8 @@ data actions:
 
 !!! warning
     An account key controls the whole account: whoever holds it can create containers, change their settings and
-    delete everything the lock does not yet hold. Use `credential: accountKey` only where the hosting cannot issue
-    identities.
+    delete everything the lock does not yet hold. `credential: accountKey` is meant only for a hosting that cannot
+    issue identities.
 
 ### Google Cloud Storage roles
 
@@ -215,6 +217,6 @@ granted a custom role on the site's bucket alone (an IAM condition or a bucket-l
 - None of them has `storage.objects.delete` on a repository, `storage.objects.setRetention`,
   `storage.objects.overrideUnlockedRetention` or any `storage.buckets.*` permission.
 - A `COMPLIANCE` retention can be extended but neither shortened nor removed by anyone.
-- Create the bucket with object retention enabled (it can be enabled only at creation) and Object Versioning on. A
-  locked bucket retention policy of the store's days besides is a floor that holds even an object written without a
-  lock.
+- The bucket is created with object retention enabled (it can be enabled only at creation) and Object Versioning on.
+  A locked bucket retention policy of the store's days besides is a floor that holds even an object written without
+  a lock.

@@ -3,8 +3,9 @@
 ## Overview
 
 A hosting gives each of the platform's identities a key of its own and grants that key only the actions below on the
-identity's buckets. The actions carry S3's names; [store backends](store-backends.md#keys-of-each-driver) lists
-Azure's and Google Cloud Storage's equivalents.
+identity's buckets. This page lists those actions per identity, for whoever writes the hosting's bucket policies or
+reviews them. The actions carry S3's names; [store backends](store-backends.md#keys-of-each-driver) lists Azure's and
+Google Cloud Storage's equivalents.
 
 ![The broker and the copier write the repositories, three identities only read them, and the archive API alone reaches the log bucket](../figures/reference-storage-permissions.svg)
 

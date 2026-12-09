@@ -3,7 +3,8 @@
 ## Overview
 
 `yoink copier` writes every copy of a point beyond the capture copy, and `yoink reader` checks every copy and serves
-the metrics on the backups' age, locks, copies, restore tests and sizes. This page is their reference. It also covers
+the metrics on the backups' age, locks, copies, restore tests and sizes. This page lists what the two read, do and
+serve, for whoever operates the platform, writes a placement or builds alerts on the reader's metrics. It also covers
 what the scheduler holds back: held namespaces and a first backup that waits for its subject.
 
 ## The placement they read
@@ -33,11 +34,11 @@ load.
 | `objectsClass` | The store class of the objects that points reference |
 | `copyBudgetSeconds` | The copier's: how much later than its source a copy may arrive |
 
-Check a plan before you apply it. This command reads the placement from a file of the cluster's rendered manifests
-instead of the API server, prints the work it plans per site and writes nothing. It fails when a plan cannot be
-carried out:
+`yoink copier --check-placement <manifests>` checks a plan before it is applied. The command reads the placement
+from a file of the cluster's rendered manifests instead of the API server, prints the work it plans per site and
+writes nothing. It fails when a plan cannot be carried out:
 
-```shell
+```text
 yoink copier --check-placement <manifests>
 ```
 
@@ -117,7 +118,7 @@ repository, is backed up like every store: as a DataSet whose procedure captures
 ## The reader
 
 `yoink reader` (`internal/reader`) serves its metrics from the stored backups and writes nothing. It finds the stores
-through the placement. The chart's rules alert on these metrics ([operations](../operations.md#watch-runs)).
+through the placement. The chart's rules alert on these metrics ([alerts](alerts.md)).
 
 ### Age and locks
 
@@ -216,8 +217,9 @@ after its first day, less the rounds it has stored.
 ## Observed data sets
 
 The reader also observes the External data sets that name a source (`spec.source`), which it finds by listing the
-DataSets (ClusterRole `yoink-reader`). Use one where another system writes on a schedule, such as a log archive's
-ingest, and you want the age of what it wrote judged like a backup's. An observed data set has no procedure, so
+DataSets (ClusterRole `yoink-reader`). Such a data set serves where another system writes on a schedule, such as a
+log archive's ingest, and the age of what it wrote is to be judged like a backup's. An observed data set has no
+procedure, so
 nothing of it is tested or restored, and it is no copy of any plan.
 
 ```yaml
@@ -296,14 +298,14 @@ The hosting composes each site's key as its object storage needs it. The program
 key files at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with `items`
 (`path: site-a/access_key`) gives that layout.
 
-## Start runs and read the inventory
+## The inventory
 
-[Operations](../operations.md#back-up-and-test-now) shows the everyday use. The commands act with your kubeconfig:
+`yoink status` prints the inventory with the caller's kubeconfig.
+[Back up and test now](../how-to/back-up-and-test-now.md) shows the commands that start a backup or a restore test
+(`yoink backup`, `yoink test`).
 
 | Command | Does |
 | --- | --- |
-| `yoink backup <namespace>/<data set> --cluster <cluster>` | Starts a backup now, as a `Backup` made with your sign-in |
-| `yoink test <namespace>/<data set> --cluster <cluster>` | Starts a restore test now, as a `Restore` in mode `drill` made with your sign-in |
 | `yoink status --cluster <cluster>` | Prints a JSON inventory of registered DataSets and retained Restore requests. It needs the permission to list those two resources |
 | `yoink status --cluster <cluster> --namespace payments` | Lists only the DataSets and Restores in that namespace, with the caller's identity, for operators with a namespace Role |
 
@@ -322,7 +324,7 @@ A namespace labelled `yoink-backup.org/hold` (any value) is held:
 - A person's Backup or Restore is not held.
 - Scheduled runs start again with the next slot once the label is gone.
 
-Set the label wherever something else holds the namespace's writers, such as a restore whose data step has not
+The label is meant for a namespace whose writers something else holds, such as a restore whose data step has not
 restored their stores yet, so that no run's Pods meet that hold and fail.
 
 The namespaces of a switchover's restore hold (the chart's `switchover.holdNamespaces`, listed in the ConfigMap
@@ -369,10 +371,10 @@ Kubernetes' own workloads report no `Ready` condition and are Ready once they ha
 | Job | It completed |
 | Any other kind that reports no `Ready` condition | Always |
 
-### Wait for more than the subject
+### Readiness refs
 
 A subject can turn Ready before its data can be captured: a database before the application that writes it, a token
-before the service it opens, a store before a seed fills it. Name those objects in the DataSet's `spec.readinessRefs`:
+before the service it opens, a store before a seed fills it. The DataSet's `spec.readinessRefs` names those objects:
 
 - up to 8 objects of its namespace, each with `apiVersion`, `kind` and `name`;
 - the first backup waits until the subject and every one of them are Ready, by the same rules, and

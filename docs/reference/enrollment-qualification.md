@@ -2,15 +2,18 @@
 
 ## Overview
 
-This page describes how to preview what the enrollment would register, what the in-cluster `yoink enrollment` needs,
-and how the coverage is served. [Concepts](../concepts.md) says what enrollment is, and
-[operations](../operations.md#enroll-data) how to choose a tier.
+Enrollment registers a DataSet for every eligible subject that an admin-owned BackupEnrollmentPolicy selects. This
+page lists what `yoink preview-enrollment` reports, what the in-cluster `yoink enrollment` does and needs, how a
+subject gets its tier, what prevents a registration, and the coverage metrics, for platform admins who write policies
+or operate the enrollment. [Concepts](../concepts.md) says what enrollment is, and
+[enroll data](../how-to/enroll-data.md) how to choose a tier.
 
-## Preview the registration decisions
+## The preview
 
-Before rollout, preview the decisions with your own Kubernetes identity:
+`yoink preview-enrollment` reports the registration decisions before a rollout, with the caller's own Kubernetes
+identity:
 
-```sh
+```text
 yoink preview-enrollment --cluster staging --context staging --policy postgres-policy.yaml
 ```
 
@@ -21,12 +24,12 @@ yoink preview-enrollment --cluster staging --context staging --policy postgres-p
 - `bindingAPIServed` says whether the cluster serves the v1alpha2 DataSet kind.
 - The preview changes no resources and starts no jobs. Coverage still needs independent backup and restore evidence.
 
-## Run the enrollment
+## The enrollment
 
 The in-cluster `yoink enrollment --cluster <installation-name>` reads every admin-owned v1alpha2
 BackupEnrollmentPolicy, discovers matching Kubernetes instances through the metadata API and registers eligible
-subjects as v1alpha2 DataSets. It reconciles every minute by default, and once with `--once`. Install the
-procedure, enrollment and procedure-bound DataSet schemas first.
+subjects as v1alpha2 DataSets. It reconciles every minute by default, and once with `--once`. It needs the
+procedure, enrollment and procedure-bound DataSet schemas installed first.
 
 Its service account needs:
 
@@ -39,8 +42,8 @@ Its service account needs:
 | `update` | the DataSets' status |
 | `list` | `backuptiers`, when a policy names a tier annotation |
 
-Kubernetes authorizes list requests to subject kinds even for metadata-only reads. Restrict those permissions to the
-selected kinds and namespaces.
+Kubernetes authorizes list requests to subject kinds even for metadata-only reads, so those permissions are meant to
+be restricted to the selected kinds and namespaces.
 
 ## How a subject gets its tier
 

@@ -2,9 +2,10 @@
 
 ## Overview
 
-A storage quota limits the stored bytes of a scope: a cluster, a namespace or one data set. This page gives the
-details of how a quota counts, binds, refuses and is evaluated, with its metrics and alerts.
-[Concepts](../concepts.md#storage-quotas) introduces quotas and their states.
+A storage quota limits the stored bytes of a scope: a cluster, a namespace or one data set. This page lists how a
+quota counts, binds, refuses and is evaluated, with its metrics and alerts, for platform admins and app operators who
+set quotas or read their status. [Concepts](../concepts.md#storage-quotas) introduces quotas and their states, and
+[set storage quotas](../how-to/set-storage-quotas.md) shows how to set one.
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2
