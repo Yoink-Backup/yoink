@@ -1,0 +1,1 @@
+- The object-set recipe's capture sends the streaming read of a large object again on a failed connection or an answer of 500 or more until its answer begins, as it does for every other read, and its verify reads an object again whole on such a failure.

@@ -233,6 +233,20 @@ procedureCatalog:
                             time.sleep(min(2**attempt, 30))
                     raise AssertionError  # unreachable
 
+                def open(
+                    self, method: str, key: str = "", query: Mapping[str, str] | None = None
+                ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+                    """A request without a body whose answer's body the caller streams: sent again on a failed connection or a
+                    status of 500 or more until its answer begins, so before the caller read anything of it."""
+                    for attempt in range(ATTEMPTS):
+                        try:
+                            return self.send(method, key, query)
+                        except (OSError, http.client.HTTPException, StatusError) as e:
+                            if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
+                                raise
+                            time.sleep(min(2**attempt, 30))
+                    raise AssertionError  # unreachable
+
                 def create(self) -> None:
                     """Creates the bucket in its region; one that exists already counts as made."""
                     body = b""
@@ -438,7 +452,7 @@ procedureCatalog:
                         return
                     # a large object streams from a second read of its version, which must bring the bytes the first one hashed: a
                     # body that differs fails the capture, whose stream then never becomes a point
-                    conn, response = bucket.send("GET", entry["key"], {"versionId": entry["versionId"]})
+                    conn, response = bucket.open("GET", entry["key"], {"versionId": entry["versionId"]})
                     with contextlib.closing(conn):
                         body = Hashing(response, entry["size"])  # type: ignore[arg-type]
                         add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)  # type: ignore[arg-type]
@@ -593,6 +607,26 @@ procedureCatalog:
                 return written
 
 
+            def read_back(bucket: Bucket, key: str) -> tuple[int, str, dict[str, str]]:
+                """An object's size, SHA-256 and metadata as the bucket holds it. It keeps nothing of the bytes, so a read that
+                fails on a failed connection or a status of 500 or more, also partway through, is read again whole."""
+                for attempt in range(ATTEMPTS):
+                    try:
+                        conn, response = bucket.open("GET", key)
+                        with contextlib.closing(conn):
+                            metadata = metadata_of(response.headers)
+                            copy = Hashing(response, 1 << 62)  # type: ignore[arg-type]
+                            size = 0
+                            while chunk := copy.read(COPY_BUFFER):
+                                size += len(chunk)
+                        return size, copy.digest.hexdigest(), metadata
+                    except (OSError, http.client.HTTPException, StatusError) as e:
+                        if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
+                            raise
+                        time.sleep(min(2**attempt, 30))
+                raise AssertionError  # unreachable
+
+
             def verify(bucket: Bucket, source: IO[bytes], written: set[str]) -> int:
                 """Fails unless the bucket holds exactly the written keys with the archive's bytes and metadata."""
                 held = set(bucket.keys())
@@ -606,14 +640,8 @@ procedureCatalog:
                         check_digest(entry, Hashing(body, entry["size"]), digest)
                         if entry["key"] not in written:
                             continue
-                        conn, response = bucket.send("GET", entry["key"])
-                        with contextlib.closing(conn):
-                            metadata = metadata_of(response.headers)
-                            copy = Hashing(response, 1 << 62)  # type: ignore[arg-type]
-                            size = 0
-                            while chunk := copy.read(COPY_BUFFER):
-                                size += len(chunk)
-                        if size != entry["size"] or copy.digest.hexdigest() != digest:
+                        size, held_digest, metadata = read_back(bucket, entry["key"])
+                        if size != entry["size"] or held_digest != digest:
                             raise StepError(f"object {entry['member']} differs in the bucket")
                         for name, value in entry["metadata"].items():
                             if metadata.get(name) != value:
