@@ -236,7 +236,7 @@ func RestoreRun(o *unstructured.Unstructured, cluster string) (Run, error) {
 	return r, nil
 }
 
-// Run is the restore as a run: a restore test when it is a drill, a restore otherwise.
+// Run is the restore as a run: a restore test when its mode is `drill`, a restore otherwise.
 func (view Restore) Run(cluster string) Run {
 	r := Run{Cluster: cluster, Namespace: view.Namespace, Name: view.Name, UID: view.UID, Resource: "Restore", Kind: RunRestore,
 		Engine: EngineProcedure, DataSet: view.DataSet, Mode: view.Mode, Phase: view.Phase, Created: view.Created,
@@ -336,7 +336,7 @@ func restoreOutcome(r Restore) string {
 	case r.Outcome.Status == metav1.ConditionFalse, r.Phase == api.Failed, r.Phase == api.RestoreAborted:
 		return OutcomeFailed
 	case r.Outcome.Status == metav1.ConditionTrue, r.Phase == api.Succeeded,
-		// a drill or a copy beside the live data ends when it is verified
+		// a restore test or a copy beside the live data ends when it is verified
 		r.Phase == api.RestoreVerified:
 		return OutcomeSucceeded
 	case r.Phase == "" || r.Phase == api.RestorePending:

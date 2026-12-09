@@ -168,7 +168,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	if err != nil {
 		return fmt.Errorf("the coordinator's username, from its own token: %w", err)
 	}
-	// the change tests: a drill of each labelled DataSet whose procedure's content digest changed
+	// the change tests: a restore test of each labelled DataSet whose procedure's content digest changed
 	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, Identity: username, Now: time.Now, Log: log,
 		CaptureRefused: captureRefused, Subjects: registrations.StoreResource}
 	changes.Register(reg)

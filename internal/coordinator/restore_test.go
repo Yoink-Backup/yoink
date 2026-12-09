@@ -110,8 +110,8 @@ func restoreEnv(t *testing.T) (*env, *unstructured.Unstructured, catalogs) {
 	return e, restore, catalogs{raw: raw, point: point}
 }
 
-// drillRun moves one drill Restore of restoreEnv's fixture: it reconciles the Restore and ends the Jobs of its steps
-// as their Pods would.
+// drillRun moves one restore test's Restore of restoreEnv's fixture: it reconciles the Restore and ends the Jobs of its
+// steps as their Pods would.
 type drillRun struct {
 	t       *testing.T
 	e       *env
@@ -169,7 +169,7 @@ func (d drillRun) planDigest(job string) string {
 	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))
 }
 
-// pass runs the drill to its end: the fetch, the target, the restore step and the verify step all succeed.
+// pass runs the restore test to its end: the fetch, the target, the restore step and the verify step all succeed.
 func (d drillRun) pass() {
 	d.t.Helper()
 	ns, uid := d.restore.GetNamespace(), string(d.restore.GetUID())
@@ -251,16 +251,16 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	reconcile()
 	s := status()
 	if c := meta.FindStatusCondition(s.Conditions, Succeeded); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("a passing drill reports Succeeded=True: %+v", s.Conditions)
+		t.Fatalf("a passing restore test reports Succeeded=True: %+v", s.Conditions)
 	}
 	if s.Phase != api.Succeeded || s.Backup != "20261127t120000z" || stepState(s, "verify-1") != api.Succeeded {
-		t.Fatalf("drill did not succeed: %+v", s)
+		t.Fatalf("restore test did not succeed: %+v", s)
 	}
 	if _, err := e.kube.CoreV1().Pods(ns).Get(t.Context(), target, metav1.GetOptions{}); err == nil {
 		t.Fatal("the private target must be removed")
 	}
 	if pods, _ := e.kube.CoreV1().Pods(ns).List(t.Context(), metav1.ListOptions{}); len(pods.Items) != 0 {
-		t.Fatalf("a finished drill's Pods must go, or their claims keep its volume: %d remain", len(pods.Items))
+		t.Fatalf("a finished restore test's Pods must go, or their claims keep its volume: %d remain", len(pods.Items))
 	}
 	secrets, _ := e.kube.CoreV1().Secrets(ns).List(t.Context(), metav1.ListOptions{})
 	if len(secrets.Items) != 1 {
@@ -660,8 +660,8 @@ func TestARestoreBesideOfAKindThatRefusesItFails(t *testing.T) {
 	}
 }
 
-// A drill starts its target while its point is fetched, not after: the target needs nothing of the point, so its Pod,
-// its volume and its readiness overlap the fetch, and the first restore step waits for both.
+// A restore test starts its target while its point is fetched, not after: the target needs nothing of the point, so its
+// Pod, its volume and its readiness overlap the fetch, and the first restore step waits for both.
 func TestADrillStartsItsTargetWhileTheFetchRuns(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	ns, uid := "shop", string(restore.GetUID())

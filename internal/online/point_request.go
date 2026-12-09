@@ -44,7 +44,7 @@ func (r PointRequest) Validate() error {
 		return errors.New("a pinned DataSet needs its UID and positive generation")
 	}
 	if (r.Point == "" && r.Mode != api.ModeDrill) || len(r.Point) > 256 || strings.IndexFunc(r.Point, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) >= 0 {
-		return errors.New("provide one immutable recovery point ID of up to 256 bytes without whitespace or control characters; only a drill may leave it out for the newest sealed point")
+		return errors.New("provide one immutable recovery point ID of up to 256 bytes without whitespace or control characters; only a restore test may leave it out for the newest sealed point")
 	}
 	if r.Mode != api.ModeDrill && r.Mode != api.ModeBeside && r.Mode != api.ModeRecover {
 		return errors.New("a procedure restore uses drill, beside or recover")
@@ -59,7 +59,8 @@ func (r PointRequest) Validate() error {
 }
 
 // Create submits one named request with the supplied client. Retrying the name cannot start a second restore.
-// A drill without a point records the newest sealed point it resolved in r.Point, so the caller can say which it tests.
+// A restore test without a point records the newest sealed point it resolved in r.Point, so the caller can say which it
+// tests.
 func (r *PointRequest) Create(ctx context.Context, client dynamic.Interface) (string, error) {
 	if err := r.Validate(); err != nil {
 		return "", err

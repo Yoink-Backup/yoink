@@ -1,4 +1,4 @@
-# A fresh drill: a second cluster built from its own definition, filled from the first one's points while the first
+# A fresh exercise: a second cluster built from its own definition, filled from the first one's points while the first
 # keeps running untouched, checked, and discarded.
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverPlan

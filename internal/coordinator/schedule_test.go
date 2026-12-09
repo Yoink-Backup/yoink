@@ -184,12 +184,12 @@ func TestTheSchedulerDrillsTheNewestPointOnTheTiersCadence(t *testing.T) {
 	}
 	list, _ := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
 	if len(list.Items) != 1 {
-		t.Fatalf("want one drill per slot, got %d", len(list.Items))
+		t.Fatalf("want one restore test per slot, got %d", len(list.Items))
 	}
 	var spec restoreSpec
 	_ = api.Decode(list.Items[0].Object, &spec, "spec")
 	if spec.Mode != api.ModeDrill || spec.DataSetRef.Name != "orders" || spec.RecoveryPointRef.ID != "sha256:"+strings.Repeat("2", 64) || list.Items[0].GetLabels()[api.Key("scheduled")] != "restore-test" {
-		t.Fatalf("the drill must restore the newest point: %+v", list.Items[0].Object)
+		t.Fatalf("the restore test must restore the newest point: %+v", list.Items[0].Object)
 	}
 }
 
@@ -396,7 +396,7 @@ func TestAScheduledRunRecordsTheTierRuleThatStartedIt(t *testing.T) {
 	}
 	list, _ := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
 	if len(list.Items) != 1 {
-		t.Fatalf("want the latest rule's drill, got %d", len(list.Items))
+		t.Fatalf("want the latest rule's restore test, got %d", len(list.Items))
 	}
 	var drill struct {
 		Schedule api.RunSchedule `json:"schedule"`
@@ -404,10 +404,10 @@ func TestAScheduledRunRecordsTheTierRuleThatStartedIt(t *testing.T) {
 	_ = api.Decode(list.Items[0].Object, &drill, "spec")
 	if !drill.Schedule.Slot.Time.Equal(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)) || drill.Schedule.Tier != "t1" || drill.Schedule.Rule != 2 ||
 		drill.Schedule.Every != "24h" || drill.Schedule.Select != "latest" {
-		t.Fatalf("a scheduled drill records its tier rule: %+v", drill.Schedule)
+		t.Fatalf("a scheduled restore test records its tier rule: %+v", drill.Schedule)
 	}
 	if !ownedByDataSet(&list.Items[0], "orders") {
-		t.Fatalf("a scheduled drill is its DataSet's child: %+v", list.Items[0].GetOwnerReferences())
+		t.Fatalf("a scheduled restore test is its DataSet's child: %+v", list.Items[0].GetOwnerReferences())
 	}
 }
 
@@ -481,9 +481,9 @@ func TestALongRefusalIsCutOnACharacterBoundary(t *testing.T) {
 	}
 }
 
-// A tier's externalPoints.restoreTests schedule drills of the newest listed point of an External DataSet whose store
-// is registered with that tier. A store without a tier, one opted out on purpose, gets none: its points are observed
-// only. A tier's own restoreTests never apply to external points.
+// A tier's externalPoints.restoreTests schedule restore tests of the newest listed point of an External DataSet whose
+// store is registered with that tier. A store without a tier, one opted out on purpose, gets none: its points are
+// observed only. A tier's own restoreTests never apply to external points.
 func TestATiersExternalRulesDrillTheNewestListedPointOfARegisteredStore(t *testing.T) {
 	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "24h", "select": []any{"latest"}}},
 		"externalPoints": map[string]any{"restoreTests": []any{map[string]any{"every": "7d", "select": []any{"latest"}}}}})
@@ -533,7 +533,7 @@ func TestATiersExternalRulesDrillTheNewestListedPointOfARegisteredStore(t *testi
 		}
 	}
 	if strings.Join(drills, " ") != "orders-snapshots=snap-2@7d" {
-		t.Fatalf("drills of external points: %v", drills)
+		t.Fatalf("restore tests of external points: %v", drills)
 	}
 	if next := schedule(t, platform, "orders-snapshots"); next.NextRestoreTest == nil || next.NextRestoreTest.Every != "7d" || next.NextBackup != nil {
 		t.Fatalf("the next runs of an External DataSet: %+v", next)
@@ -543,7 +543,7 @@ func TestATiersExternalRulesDrillTheNewestListedPointOfARegisteredStore(t *testi
 	}
 }
 
-// A scheduled drill of an external point that left a copy at the points' maker is never pruned: it is the only
+// A scheduled restore test of an external point that left a copy at the points' maker is never pruned: it is the only
 // record of that copy.
 func TestADrillThatLeftACopyIsNotPruned(t *testing.T) {
 	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
@@ -656,7 +656,7 @@ func TestAnExternalDataSetOfAnUnregisteredStoreIsTestedOnTheTierItsStoreNames(t 
 		return strings.Join(drills, " ")
 	}
 	if got := pass(); got != "orders-snapshots@t1" {
-		t.Fatalf("drills: %s", got)
+		t.Fatalf("restore tests: %s", got)
 	}
 	if next := schedule(t, platform, "orders-snapshots"); next.NextRestoreTest == nil || next.NextRestoreTest.Tier != "t1" {
 		t.Fatalf("the next restore test: %+v", next.NextRestoreTest)
@@ -692,7 +692,7 @@ func TestAnExternalDataSetOfAnUnregisteredStoreIsTestedOnTheTierItsStoreNames(t 
 		t.Fatal(err)
 	}
 	if got := pass(); got != "carts-snapshots@t1 orders-snapshots@t1" {
-		t.Fatalf("drills: %s", got)
+		t.Fatalf("restore tests: %s", got)
 	}
 	if c := condition("carts-snapshots"); c == nil || c["status"] != "True" {
 		t.Fatalf("the condition once the tier exists: %v", c)

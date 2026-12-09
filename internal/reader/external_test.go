@@ -266,7 +266,7 @@ func TestAPrefixWithAnUnknownPartIsNotListed(t *testing.T) {
 }
 
 // A replacement check restores an older point with the procedure that replaces its frozen one, not the data set's
-// newest point: its series carry type="replacement", and the drill series stay the newest restore test's, so a
+// newest point: its series carry type="replacement", and the type="drill" series stay the newest restore test's, so a
 // replacement check that passes after a failed restore test never hides the failure.
 func TestAReplacementCheckHasSeriesOfItsOwn(t *testing.T) {
 	restores := func(entries ...map[string]any) []reader.Restored {

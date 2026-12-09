@@ -66,7 +66,7 @@ func IntoTargets(proc *unstructured.Unstructured) ([]StoreType, error) {
 	return targets, nil
 }
 
-// restoreModes are what a procedure allows a Restore of its points besides a drill.
+// restoreModes are what a procedure allows a Restore of its points besides mode `drill`.
 type restoreModes struct {
 	Beside  bool
 	Into    []StoreType

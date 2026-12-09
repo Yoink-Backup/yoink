@@ -1,5 +1,5 @@
 // Package storetest is the conformance suite every driver of internal/store passes: what the broker, the copier, the
-// reader and the drills rely on, run against a driver's backend (a stand-in or an emulator in the tests).
+// reader and the restore tests rely on, run against a driver's backend (a stand-in or an emulator in the tests).
 package storetest
 
 import (

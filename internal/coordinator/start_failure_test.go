@@ -76,7 +76,7 @@ func TestADrillWhoseFetchCouldNotStartFailsWithTheRuntimesReason(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("the drill has no fetch step")
+	t.Fatal("the restore test has no fetch step")
 }
 
 func TestAFailedJobReportsWhyItsContainerLeftNoReport(t *testing.T) {

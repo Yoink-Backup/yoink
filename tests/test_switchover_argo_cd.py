@@ -370,8 +370,8 @@ def test_await_synced_fails_at_once_on_an_out_of_sync_application(api: FakeAPI, 
 
 def test_an_application_whose_sync_runs_is_no_drift_and_is_waited_for(api: FakeAPI, tmp_path: Path) -> None:
     """An OutOfSync Application whose sync operation runs is rolling out a change of its source, not drifting from it
-    (a drill's precheck met a release rolling out that had nothing to do with the restore): --fail-on outOfSync waits
-    for it like any Application that is not synced yet, and its timeout still ends the wait."""
+    (an exercise's precheck met a release rolling out that had nothing to do with the restore): --fail-on outOfSync
+    waits for it like any Application that is not synced yet, and its timeout still ends the wait."""
     api.store.add(held("web", "web", SYNCED))
     api.store.add(
         held(

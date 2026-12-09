@@ -16,8 +16,9 @@ import (
 
 // partGrants holds the read grants the broker issues for a fetched point's stored objects, a batch at a time: a part
 // without a grant still valid for a minute brings the grants of its object and the objects after it, up to
-// broker.MaxObjects parts, in one call. A reader of every object of a set (a drill) so asks the broker once per batch,
-// not once per object, and each call costs the broker a check of the open Restore and a read of the point's manifest.
+// broker.MaxObjects parts, in one call. A reader of every object of a set (a restore test) so asks the broker once per
+// batch, not once per object, and each call costs the broker a check of the open Restore and a read of the point's
+// manifest.
 type partGrants struct {
 	job     *Job
 	point   string

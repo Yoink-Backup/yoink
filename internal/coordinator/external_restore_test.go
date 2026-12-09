@@ -458,8 +458,8 @@ func TestACredentialsAgeCountsFromItsLastChange(t *testing.T) {
 	}
 }
 
-// A drill whose restore or verify failed still releases the copy the restore reported, and a release that fails is
-// tried again with a new Job until one succeeds; until then the Restore says that the copy is not released.
+// A restore test whose restore or verify failed still releases the copy the restore reported, and a release that fails
+// is tried again with a new Job until one succeeds; until then the Restore says that the copy is not released.
 func TestAFailedDrillStillReleasesAndAFailedReleaseIsTriedAgain(t *testing.T) {
 	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
 	e.move()

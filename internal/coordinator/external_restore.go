@@ -233,11 +233,11 @@ func restoreKeeps(m *externalpoints.CopyMapping) []string {
 // reconcileExternal makes the next move of a Restore of an external point: a point someone else made, which restores
 // as a copy at its maker. It lists the points again and takes the Restore's point from that listing, runs the
 // procedure's restore steps with the policy's restore credential, refuses to verify a copy that is not shown reachable
-// only privately, runs the verify steps without that credential and, for a drill, always runs the release steps, also
-// after a failure, until they succeed. A beside keeps its copy for the person, but never one that is still reachable
-// publicly when the restore ends, however it ends: the procedure's close action closes it, or it is released like a
-// drill's. A copy the restore steps did not report is looked for by its name in the list action's output, where the
-// procedure says how that shows copies.
+// only privately, runs the verify steps without that credential and, for a restore test, always runs the release steps,
+// also after a failure, until they succeed. A beside keeps its copy for the person, but never one that is still
+// reachable publicly when the restore ends, however it ends: the procedure's close action closes it, or it is released
+// like a restore test's. A copy the restore steps did not report is looked for by its name in the list action's output,
+// where the procedure says how that shows copies.
 //
 // Every action is one Job in the platform's namespace for external points. The Restore's status.external records the
 // point, the copy and the seconds it was exposed. A release names only the copy this Restore's own restore Job
@@ -258,7 +258,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		cause = failure.Classed(failure.Stopped, errors.New(spec.Stop.Said()))
 	}
 	if cause == nil && spec.Mode != api.ModeDrill && spec.Mode != api.ModeBeside {
-		cause = declaration(fmt.Errorf("mode %s is not offered for external points: a restore makes a copy at their maker, as a drill or beside the store", spec.Mode))
+		cause = declaration(fmt.Errorf("mode %s is not offered for external points: a restore makes a copy at their maker, as a restore test or beside the store", spec.Mode))
 	}
 	if r.External == nil {
 		return r.endExternal(ctx, restore, spec, status, cmpErr(cause, declaration(errors.New("the coordinator has no namespace for external points (--external-points-namespace)"))))
@@ -456,8 +456,8 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		}
 	}
 
-	// 5. what becomes of the copy: a drill's always goes, also a failed drill's; a beside's stays for the person,
-	// unless it is not shown reachable only privately: then its public access is closed, or it goes too
+	// 5. what becomes of the copy: a restore test's always goes, also a failed restore test's; a beside's stays for the
+	// person, unless it is not shown reachable only privately: then its public access is closed, or it goes too
 	if x.Copy != nil && x.Released == "" {
 		keep := spec.Mode == api.ModeBeside && x.ExposedRelease == ""
 		if keep && x.Copy.Public {
@@ -1118,9 +1118,10 @@ func (r *Runner) verifyGrant(ctx context.Context, run externalRun, spec restoreS
 	return err
 }
 
-// releaseExternal removes a copy, a drill's or one that may not be kept: one Job per attempt, a new one at most every releaseRetry until one
-// succeeds. Its steps are given the copy's ID from the Restore's own record, which only this Restore's restore Job
-// wrote after the copy passed the guard, and nothing of the point or the store but the point's location.
+// releaseExternal removes a copy, a restore test's or one that may not be kept: one Job per attempt, a new one at most
+// every releaseRetry until one succeeds. Its steps are given the copy's ID from the Restore's own record, which only
+// this Restore's restore Job wrote after the copy passed the guard, and nothing of the point or the store but the
+// point's location.
 func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run externalRun, uid string) (bool, error) {
 	l, x := r.External, status.External
 	if err := externalpoints.CheckCopy(*x.Copy, externalpoints.CopyName(uid), run.resource, x.Point.ID); err != nil {

@@ -1,0 +1,1 @@
+- `yoink --offline restore`, `plan-drill` and `plan-retention` take their data set when it follows an option that has no value, such as `restore --verify-only <namespace>/<data set>`; before, the option swallowed it and the command printed its usage.

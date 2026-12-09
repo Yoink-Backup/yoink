@@ -42,7 +42,8 @@ func liveClient(replaces ...string) *unstructured.Unstructured {
 	return object(g, "ClusterBackupRuntime", "", "postgres-client", spec)
 }
 
-// restoreStepImage runs a drill up to its restore step's release and returns that step's runtime image and its status.
+// restoreStepImage runs a restore test up to its restore step's release and returns that step's runtime image and its
+// status.
 func restoreStepImage(t *testing.T, live *unstructured.Unstructured) (string, api.Step) {
 	t.Helper()
 	e, restore, cat := restoreEnv(t)

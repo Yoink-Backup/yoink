@@ -136,7 +136,7 @@ type restoreStatus struct {
 }
 
 // Succeeded is a procedure Restore's outcome condition: Unknown while it runs, False with the cause as soon as it is
-// known (before the target is removed), True once a passing drill's target is gone.
+// known (before the target is removed), True once a passing restore test's target is gone.
 const Succeeded = "Succeeded"
 
 func (s *restoreStatus) outcome(state metav1.ConditionStatus, reason, message string, generation int64, now time.Time) {
@@ -270,10 +270,10 @@ func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point strin
 
 func shortName(uid string, suffix string) string { return fmt.Sprintf("yk-%.12s-%s", uid, suffix) }
 
-// ReconcileRestore makes the next move of one procedure Restore. A drill fetches its point for its steps, starts the
-// target profile's private services, runs the procedure's restore and verify steps through the dispatcher, then
-// removes the target; a beside writes its point into a new store next to the live data (reconcileBeside), an into a
-// final point into another existing store (reconcileInto).
+// ReconcileRestore makes the next move of one procedure Restore. A restore test (mode `drill`) fetches its point for
+// its steps, starts the target profile's private services, runs the procedure's restore and verify steps through the
+// dispatcher, then removes the target; a beside writes its point into a new store next to the live data
+// (reconcileBeside), an into a final point into another existing store (reconcileInto).
 func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Unstructured) error {
 	var spec restoreSpec
 	var status restoreStatus
@@ -359,9 +359,10 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	return r.finishRestore(ctx, restore, status, nil)
 }
 
-// drillPoint restores a fetched point into its private target and verifies it there, as a drill does: the fetch beside
-// the target, which needs nothing of the point, the target's key material and services, then each restore and verify
-// step in order once both are there. It reports whether every step finished; a move that is not finished ends the pass.
+// drillPoint restores a fetched point into its private target and verifies it there, as a restore test does: the fetch
+// beside the target, which needs nothing of the point, the target's key material and services, then each restore and
+// verify step in order once both are there. It reports whether every step finished; a move that is not finished ends
+// the pass.
 func (r *Runner) drillPoint(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, c enrollment.CaptureCatalog, declared PointDeclarations,
 	status *restoreStatus) (bool, error) {
 	catalog := declared.Catalog
@@ -512,7 +513,7 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		// it serves while every step of the Restore may run
 		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline * time.Duration(1+restoreSteps(c)),
 		// a Restore that writes a store people use checks the whole point before its first step, so it never writes
-		// part of a point found broken; a drill's private target streams in one pass
+		// part of a point found broken; a restore test's private target streams in one pass
 		VerifyArtifacts: requestOf(restore).Mode != api.ModeDrill,
 		Labels:          map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
 	}.Build()

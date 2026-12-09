@@ -35,7 +35,7 @@ func restoredCountEnv(t *testing.T) (*env, *unstructured.Unstructured, catalogs)
 	return e, restore, catalogs{raw: raw, point: point}
 }
 
-// passReporting runs restoredCountEnv's drill to its end, its restore step reporting restored.
+// passReporting runs restoredCountEnv's restore test to its end, its restore step reporting restored.
 func passReporting(t *testing.T, d drillRun, restored string) restoreStatus {
 	t.Helper()
 	ns, uid := d.restore.GetNamespace(), string(d.restore.GetUID())
@@ -58,7 +58,7 @@ func passReporting(t *testing.T, d drillRun, restored string) restoreStatus {
 	return d.status()
 }
 
-// A drill whose procedure counts what its restore wrote and whose restore wrote nothing succeeds with the reason
+// A restore test whose procedure counts what its restore wrote and whose restore wrote nothing succeeds with the reason
 // RestoredNothing, never a plain Verified, and its record says so; one that restored objects is Verified.
 func TestADrillThatRestoredNothingSaysSo(t *testing.T) {
 	e, restore, cat := restoredCountEnv(t)
@@ -66,7 +66,7 @@ func TestADrillThatRestoredNothingSaysSo(t *testing.T) {
 	c := meta.FindStatusCondition(s.Conditions, Succeeded)
 	if s.Phase != api.Succeeded || c == nil || c.Status != metav1.ConditionTrue || c.Reason != api.RestoredNothing ||
 		!strings.Contains(c.Message, "restored nothing: restore-1 reported 0 objects") {
-		t.Fatalf("a drill that restored nothing says so: %+v", s)
+		t.Fatalf("a restore test that restored nothing says so: %+v", s)
 	}
 	records, err := RestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders")
 	if err != nil || len(records) != 1 || records[0].Class != api.RestoredNothing {
@@ -76,6 +76,6 @@ func TestADrillThatRestoredNothingSaysSo(t *testing.T) {
 	e, restore, cat = restoredCountEnv(t)
 	s = passReporting(t, drillRun{t, e, restore, cat}, "12")
 	if c := meta.FindStatusCondition(s.Conditions, Succeeded); c == nil || c.Reason != "Verified" {
-		t.Fatalf("a drill that restored objects is Verified: %+v", c)
+		t.Fatalf("a restore test that restored objects is Verified: %+v", c)
 	}
 }

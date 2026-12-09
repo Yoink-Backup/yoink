@@ -366,7 +366,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	pointFile := fs.String("point", "", "signed repository point to restore by exact manifest checksum")
 	var pointKeys stringList
 	fs.Var(&pointKeys, "point-key", "independent public key authorized to attest repository points (repeatable)")
-	target, rest := positional(args)
+	target, rest := positional(fs, args)
 	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 || (*to != "") == *verifyOnly || !locationsSpec.present() {
 		return usageError{errors.New("restore needs <namespace>/<data set>, recovery stores and either --to or --verify-only")}
 	}
@@ -423,7 +423,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 		return usageError{errors.New("--data-site requires an exact signed --point")}
 	}
 	if selected.siteRequired && locationsSpec.dataSite == "" {
-		return usageError{errors.New("a drill selection needs its --data-site")}
+		return usageError{errors.New("a restore test selection needs its --data-site")}
 	}
 	attestation, err := readPointSelection(*pointFile, pointKeys, namespace, name, *cluster, *run, when, selected.id)
 	if err != nil {
@@ -731,15 +731,27 @@ func fingerprints(rs []string) string {
 	return strings.Join(out, ", ")
 }
 
-// positional takes the first argument that is no option (or an option's value) out of args.
-func positional(args []string) (string, []string) {
+// positional takes the first argument that is no option (or an option's value) out of args. fs says which options
+// take a value: a boolean one takes none, so the argument after it is not its value. After "--" every argument is
+// positional.
+func positional(fs *flag.FlagSet, args []string) (string, []string) {
 	var first string
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if strings.HasPrefix(a, "-") {
+		if a == "--" {
+			after := args[i+1:]
+			if first == "" && len(after) > 0 {
+				first, after = after[0], after[1:]
+			}
+			if len(after) > 0 {
+				rest = append(append(rest, "--"), after...)
+			}
+			break
+		}
+		if len(a) > 1 && strings.HasPrefix(a, "-") {
 			rest = append(rest, a)
-			if !strings.Contains(a, "=") && i+1 < len(args) {
+			if !strings.Contains(a, "=") && !booleanOption(fs, a) && i+1 < len(args) {
 				i++
 				rest = append(rest, args[i])
 			}
@@ -752,4 +764,14 @@ func positional(args []string) (string, []string) {
 		rest = append(rest, a)
 	}
 	return first, rest
+}
+
+// booleanOption reports whether the option a names is one of fs's that takes no value.
+func booleanOption(fs *flag.FlagSet, a string) bool {
+	f := fs.Lookup(strings.TrimLeft(a, "-"))
+	if f == nil {
+		return false
+	}
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
 }

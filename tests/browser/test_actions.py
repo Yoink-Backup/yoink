@@ -100,7 +100,7 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode drill --point {NEWEST_POINT} --request-name payments-test-"
     )
-    form.get_by_role("textbox", name="Reason").fill("after the restore drill review")
+    form.get_by_role("textbox", name="Reason").fill("after the restore test review")
     form.get_by_role("button", name="Start restore test").click()
     page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-test-\w+$"))
     created = [
@@ -109,7 +109,7 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
         if o["kind"] == "Restore" and o["metadata"]["name"].startswith("payments-test-")
     ]
     assert [(o["spec"]["mode"], o["spec"]["recoveryPointRef"]["id"], o["spec"]["reason"]) for o in created] == [
-        ("drill", NEWEST_POINT, "after the restore drill review")
+        ("drill", NEWEST_POINT, "after the restore test review")
     ]
     other = "sha256:" + "0" * 64
     page.goto(PAYMENTS + "?do=test&point=" + other)

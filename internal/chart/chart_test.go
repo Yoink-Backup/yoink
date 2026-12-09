@@ -565,7 +565,7 @@ func container(t *testing.T, spec any, field, name string) any {
 
 // TestTheCopierOnlyCopiesPoints: platform.json holds the cluster's part of the placement and nothing else, the copier
 // runs with its configuration, its keys, its budget and its object workers and holds no broker token, and the broker
-// serves the coordinator alone; no drill account or restore-test CronJob of the copier renders.
+// serves the coordinator alone; no account backup-drill or restore-test CronJob of the copier renders.
 func TestTheCopierOnlyCopiesPoints(t *testing.T) {
 	objects := render(t)
 	var platform map[string]any

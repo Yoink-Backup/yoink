@@ -213,7 +213,7 @@ type ExternalPointPolicyCopyAccess struct {
 	AllowedAddresses []string `json:"allowedAddresses,omitempty"`
 	// How long the coordinator's listing may show a copy admitting addresses beyond these before the coordinator
 	// ends the copy's restore and releases the copy; 1m when unset. It reads each copy's access list where the
-	// procedure's externalPoints.copies.restricted says, every minute while a copy is not dealt with.
+	// procedure's externalPoints.copies.restricted says, every 30 seconds while a copy is not dealt with.
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,4}(s|m)$`
 	// +optional
 	ReleaseExposedAfter string `json:"releaseExposedAfter,omitempty"`

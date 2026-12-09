@@ -204,26 +204,28 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 		permitted        bool
 		allowed          bool
 	}{
-		{"the scheduler's drill names its tier rule", scheduler, "drill", map[string]any{"schedule": rule}, false, true},
-		{"the scheduler's drill without its tier rule", scheduler, "drill", nil, false, false},
+		{"the scheduler's restore test names its tier rule", scheduler, "drill", map[string]any{"schedule": rule}, false, true},
+		{"the scheduler's restore test without its tier rule", scheduler, "drill", nil, false, false},
 		{"the scheduler's restore beside", scheduler, "beside", map[string]any{"schedule": rule, "reason": "r"}, false, false},
-		{"a step's drill", "system:serviceaccount:shop:yoink-step", "drill", map[string]any{"schedule": rule}, false, false},
-		{"a person's drill without the right", "requester", "drill", nil, false, false},
-		{"a person's drill", "requester", "drill", map[string]any{"reason": "after the upgrade"}, true, true},
-		{"a person's drill posing as the tier rule", "requester", "drill", map[string]any{"schedule": rule}, true, false},
+		{"a step's restore test", "system:serviceaccount:shop:yoink-step", "drill", map[string]any{"schedule": rule}, false, false},
+		{"a person's restore test without the right", "requester", "drill", nil, false, false},
+		{"a person's restore test", "requester", "drill", map[string]any{"reason": "after the upgrade"}, true, true},
+		{"a person's restore test posing as the tier rule", "requester", "drill", map[string]any{"schedule": rule}, true, false},
 		{"a person's restore beside with a reason", "requester", "beside", map[string]any{"reason": "a deleted row"}, true, true},
 		{"a person's restore beside without a reason", "requester", "beside", nil, true, false},
-		// a replacement check: the coordinator's drill of a point that a procedure's or runtime's replacement takes over
+		// a replacement check: the coordinator's restore test of a point that a procedure's or runtime's replacement
+		// takes over
 		{"the scheduler's replacement check", scheduler, "drill", map[string]any{"replacementCheck": check}, false, true},
 		{"the scheduler's replacement check beside", scheduler, "beside", map[string]any{"replacementCheck": check, "reason": "r"}, false, false},
-		{"the scheduler's drill with both records", scheduler, "drill", map[string]any{"replacementCheck": check, "schedule": rule}, false, false},
-		{"a person's drill posing as a replacement check", "requester", "drill", map[string]any{"replacementCheck": check}, true, false},
-		// a change test: the coordinator's drill of a procedure whose content digest changed, with the image its steps run
+		{"the scheduler's restore test with both records", scheduler, "drill", map[string]any{"replacementCheck": check, "schedule": rule}, false, false},
+		{"a person's restore test posing as a replacement check", "requester", "drill", map[string]any{"replacementCheck": check}, true, false},
+		// a change test: the coordinator's restore test of a procedure whose content digest changed, with the image its
+		// steps run
 		{"the scheduler's change test", scheduler, "drill", map[string]any{"changeTest": change}, false, true},
 		{"the scheduler's change test beside", scheduler, "beside", map[string]any{"changeTest": change, "reason": "r"}, false, false},
 		{"the scheduler's change test with a tier rule", scheduler, "drill", map[string]any{"changeTest": change, "schedule": rule}, false, false},
 		{"the scheduler's change test with a replacement check", scheduler, "drill", map[string]any{"changeTest": change, "replacementCheck": check}, false, false},
-		{"a person's drill posing as a change test", "requester", "drill", map[string]any{"changeTest": change}, true, false},
+		{"a person's restore test posing as a change test", "requester", "drill", map[string]any{"changeTest": change}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewClientset()
@@ -437,7 +439,7 @@ func TestARestoreOfAMissingStoreIsRefusedSayingWhichStoreToRecreate(t *testing.T
 }
 
 // A restore beside the live data is admitted only for a kind whose procedure declares beside allowed: its data is inert
-// without its app. Any other kind restores as a drill, whoever asks and whatever their rights.
+// without its app. Any other kind restores in a restore test, whoever asks and whatever their rights.
 func TestARestoreBesideIsRefusedUnlessItsProcedureAllowsBeside(t *testing.T) {
 	client := fake.NewClientset()
 	client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
@@ -457,7 +459,7 @@ func TestARestoreBesideIsRefusedUnlessItsProcedureAllowsBeside(t *testing.T) {
 	}{
 		{"beside of a kind that allows it", "beside", true, true},
 		{"beside of a kind that does not", "beside", false, false},
-		{"a drill of a kind that does not", "drill", false, true},
+		{"a restore test of a kind that does not", "drill", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := source
@@ -494,7 +496,7 @@ func TestARestoreBesideNeedsTheRightToCreateTheStoresKind(t *testing.T) {
 	}{
 		{"beside with the right to create", "beside", true, true},
 		{"beside without it", "beside", false, false},
-		{"a drill without it", "drill", false, true},
+		{"a restore test without it", "drill", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewClientset()
@@ -743,8 +745,8 @@ func TestAPersonsRestoreIsRefusedWithoutTheRightToUpdateTheStore(t *testing.T) {
 	}
 }
 
-// A restore of an external point is a drill or a beside, by whoever may update the store; into a store it is refused,
-// and a data set whose points are observed only says why.
+// A restore of an external point is a restore test or a beside, by whoever may update the store; into a store it is
+// refused, and a data set whose points are observed only says why.
 func TestARestoreOfAnExternalPointIsADrillOrABeside(t *testing.T) {
 	client := fake.NewClientset()
 	var asked []string

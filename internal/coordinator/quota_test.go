@@ -19,7 +19,8 @@ import (
 
 // fullQuota makes the fake API server answer as one whose ResourceQuota is used up: the quota admission runs before
 // the name's conflict, so a create of any object that already exists is refused as Forbidden, not AlreadyExists, as
-// steel's web-app refused the running target's Pod on the drill's next pass (2026-11-28, "exceeded quota: product").
+// steel's web-app refused the running target's Pod on the restore test's next pass (2026-11-28, "exceeded quota:
+// product").
 func fullQuota(e *env) {
 	e.kube.PrependReactor("create", "*", func(action kt.Action) (bool, kruntime.Object, error) {
 		create, ok := action.(kt.CreateAction)
@@ -39,8 +40,8 @@ func fullQuota(e *env) {
 	})
 }
 
-// A drill whose namespace's quota is full runs to its end: every pass reads what the run already holds before it creates
-// anything, so the objects that exist never meet the quota a second time.
+// A restore test whose namespace's quota is full runs to its end: every pass reads what the run already holds before it
+// creates anything, so the objects that exist never meet the quota a second time.
 func TestADrillInAFullQuotaReadsWhatItHoldsBeforeItCreates(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	fullQuota(e)
@@ -102,7 +103,7 @@ func TestADrillInAFullQuotaReadsWhatItHoldsBeforeItCreates(t *testing.T) {
 	var s restoreStatus
 	_ = api.Decode(b.Object, &s, "status")
 	if c := meta.FindStatusCondition(s.Conditions, Succeeded); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("a drill in a full quota did not succeed: %+v", s)
+		t.Fatalf("a restore test in a full quota did not succeed: %+v", s)
 	}
 }
 

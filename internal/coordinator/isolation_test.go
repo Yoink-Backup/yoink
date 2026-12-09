@@ -106,7 +106,7 @@ func (d *drill) status() restoreStatus {
 	return s
 }
 
-// fetched runs the drill to its target: the fetch Job restored the point.
+// fetched runs the restore test to its target: the fetch Job restored the point.
 func (d *drill) fetched() *core.Pod {
 	d.t.Helper()
 	if err := d.reconcile(); err != nil {
@@ -201,7 +201,7 @@ func TestATargetPodChecksItsIsolationFirst(t *testing.T) {
 	}
 }
 
-// A check that reached something fails the drill as TargetNotIsolated before any restore step, and the Restore's
+// A check that reached something fails the restore test as TargetNotIsolated before any restore step, and the Restore's
 // status says which check reached what.
 func TestAReachableTargetFailsTheDrillBeforeAnyRestoreStep(t *testing.T) {
 	d := newDrill(t)
@@ -215,7 +215,7 @@ func TestAReachableTargetFailsTheDrillBeforeAnyRestoreStep(t *testing.T) {
 	s := d.status()
 	c := meta.FindStatusCondition(s.Conditions, Succeeded)
 	if s.Phase != api.Failed || c == nil || c.Reason != string(failure.TargetNotIsolated) || !strings.Contains(c.Message, "cloud-api 192.0.2.20:443 reached") {
-		t.Fatalf("a reachable target fails the drill as TargetNotIsolated: %+v", s)
+		t.Fatalf("a reachable target fails the restore test as TargetNotIsolated: %+v", s)
 	}
 	if stepReasonOf(s, "target") != string(failure.TargetNotIsolated) {
 		t.Fatalf("the target step names the class: %+v", s.Steps)
@@ -227,7 +227,7 @@ func TestAReachableTargetFailsTheDrillBeforeAnyRestoreStep(t *testing.T) {
 	d.noRestoreStep()
 }
 
-// A check that left no readable report proves nothing: the drill fails as TargetNotIsolated, even when the check
+// A check that left no readable report proves nothing: the restore test fails as TargetNotIsolated, even when the check
 // exited 0 and the service became ready.
 func TestATargetWithoutAReadableReportFailsTheDrill(t *testing.T) {
 	for name, message := range map[string]string{"missing": "", "unparsable": "isolated, trust me", "claims isolation": strings.Replace(isolationReport(t, isolation.APIServer), `"isolated":false`, `"isolated":true`, 1)} {
@@ -242,7 +242,7 @@ func TestATargetWithoutAReadableReportFailsTheDrill(t *testing.T) {
 			}
 			s := d.status()
 			if c := meta.FindStatusCondition(s.Conditions, Succeeded); s.Phase != api.Failed || c == nil || c.Reason != string(failure.TargetNotIsolated) {
-				t.Fatalf("no readable report fails the drill: %+v", s)
+				t.Fatalf("no readable report fails the restore test: %+v", s)
 			}
 			if s.Isolation == nil || s.Isolation.Result != IsolationFailed {
 				t.Fatalf("the status says the check failed: %+v", s.Isolation)
@@ -290,7 +290,7 @@ func TestATargetWithoutItsCheckFailsTheDrill(t *testing.T) {
 	})
 }
 
-// While the check runs the drill waits; once it passed, the status and the target step record the result and the
+// While the check runs the restore test waits; once it passed, the status and the target step record the result and the
 // restore steps run.
 func TestAnIsolatedTargetIsRecordedAndRestored(t *testing.T) {
 	d := newDrill(t)
@@ -320,8 +320,8 @@ func TestAnIsolatedTargetIsRecordedAndRestored(t *testing.T) {
 	}
 }
 
-// A name that does not exist is no passing failure of the network: the drill fails as the platform's error instead of
-// retrying forever, though a *net.DNSError counts as unanswered elsewhere.
+// A name that does not exist is no passing failure of the network: the restore test fails as the platform's error
+// instead of retrying forever, though a *net.DNSError counts as unanswered elsewhere.
 func TestAnEndpointHostThatDoesNotExistFailsTheDrill(t *testing.T) {
 	d := newDrill(t)
 	d.runner = func() *Runner {
@@ -338,13 +338,13 @@ func TestAnEndpointHostThatDoesNotExistFailsTheDrill(t *testing.T) {
 		t.Fatalf("a name that does not exist is not retried: %v", err)
 	}
 	if c := meta.FindStatusCondition(d.status().Conditions, Succeeded); c == nil || c.Reason != string(failure.PlatformError) || !strings.Contains(c.Message, "api.missing.example") {
-		t.Fatalf("a missing name fails the drill as the platform's error: %+v", d.status())
+		t.Fatalf("a missing name fails the restore test as the platform's error: %+v", d.status())
 	}
 	d.noRestoreStep()
 }
 
-// A coordinator that knows no endpoint its targets must not reach could prove nothing about the outside: the drill
-// fails as the platform's error and starts no target.
+// A coordinator that knows no endpoint its targets must not reach could prove nothing about the outside: the restore
+// test fails as the platform's error and starts no target.
 func TestACoordinatorWithoutEndpointsFailsTheDrill(t *testing.T) {
 	d := newDrill(t)
 	d.runner = func() *Runner {
@@ -361,7 +361,7 @@ func TestACoordinatorWithoutEndpointsFailsTheDrill(t *testing.T) {
 		t.Fatalf("a coordinator without endpoints is not retried: %v", err)
 	}
 	if c := meta.FindStatusCondition(d.status().Conditions, Succeeded); c == nil || c.Reason != string(failure.PlatformError) || !strings.Contains(c.Message, "no endpoint") {
-		t.Fatalf("no endpoint fails the drill as the platform's error: %+v", d.status())
+		t.Fatalf("no endpoint fails the restore test as the platform's error: %+v", d.status())
 	}
 	if _, err := d.e.kube.CoreV1().Pods("shop").Get(t.Context(), shortName(string(d.restore.GetUID()), "target-postgres"), metav1.GetOptions{}); err == nil {
 		t.Fatal("a target started without endpoints to check")
@@ -370,7 +370,7 @@ func TestACoordinatorWithoutEndpointsFailsTheDrill(t *testing.T) {
 }
 
 // The coordinator resolves the endpoints' names before it creates the target: a lookup that may succeed later holds
-// the target back, one that cannot fails the drill as the platform's own failure; neither starts a target.
+// the target back, one that cannot fails the restore test as the platform's own failure; neither starts a target.
 func TestATargetWaitsForItsAddresses(t *testing.T) {
 	d := newDrill(t)
 	lookup := errors.New("lookup failed")
@@ -406,7 +406,7 @@ func TestATargetWaitsForItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c := meta.FindStatusCondition(d.status().Conditions, Succeeded); c == nil || c.Reason != string(failure.PlatformError) {
-		t.Fatalf("a name without addresses fails the drill as the platform's error: %+v", d.status())
+		t.Fatalf("a name without addresses fails the restore test as the platform's error: %+v", d.status())
 	}
 	d.noRestoreStep()
 }

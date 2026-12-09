@@ -63,8 +63,8 @@ func TestACaptureRunReportsItsStepsAndOutcomeAsEvents(t *testing.T) {
 	}
 }
 
-// A drill reports its steps and its outcome as Events on the Restore, and its start and outcome as a restore test's on
-// its DataSet, which it names by the UID its authorization holds.
+// A Restore of mode `drill` reports its steps and its outcome as Events on the Restore, and its start and outcome as a
+// restore test's on its DataSet, which it names by the UID its authorization holds.
 func TestADrillReportsItsStepsAndOutcomeAsEvents(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	ns := "shop"

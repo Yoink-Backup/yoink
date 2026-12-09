@@ -211,7 +211,7 @@ func pointRestore(ctx context.Context, fs *flag.FlagSet, req online.PointRequest
 		}
 	})
 	if invalid != "" || fs.NArg() != 0 || cluster == "" {
-		fmt.Fprintln(errOut, "a point restore takes a DataSet, --cluster, --request-name, --mode drill|beside|recover and --point (a drill may leave it out for the newest sealed point), with optional --reason, --kubeconfig and --context; a recover also takes --confirm and --skip-final-point")
+		fmt.Fprintln(errOut, "a point restore takes a DataSet, --cluster, --request-name, --mode drill|beside|recover and --point (a restore test may leave it out for the newest sealed point), with optional --reason, --kubeconfig and --context; a recover also takes --confirm and --skip-final-point")
 		return ExitUsage
 	}
 	if err := req.Validate(); err != nil {

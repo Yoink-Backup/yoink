@@ -5,18 +5,16 @@
 Yoink! is a backup platform for Kubernetes clusters: one program, `yoink`, backs up, copies, tests and restores a
 cluster's databases, buckets, repositories, secrets and other stored data.
 
-**No key can delete a backup.** Yoink! writes backups only into object storage that locks every object in compliance
-mode from its write, and refuses a store with a weaker lock: no key, not even an administrator's, can delete a backup
-or shorten its lock before its retention ends ([compliance](docs/compliance.md)).
-
+- **Proven by restore tests**: scheduled restore tests run each procedure's restore and verify steps against targets
+  that can reach nothing, and leave a dated record.
+- **Locked from the write**: Yoink! writes backups only into object storage that locks every object in compliance mode
+  from its write, and refuses a store with a weaker lock. No key, not even an administrator's, can delete a backup or
+  shorten its lock before its retention ends ([compliance](docs/compliance.md)).
 - **Encrypted at the source**: backups are encrypted before they leave the data's namespace, and a namespace reaches
   only its own backups.
 - **Copies across sites**: each point is copied to the independent failure domains its tier's plan names, on S3, Azure
   Blob Storage or Google Cloud Storage.
-- **Proven by restore tests**: scheduled restore tests run each procedure's restore and verify steps against targets
-  that can reach nothing.
-- **Restore without the platform**: `yoink --offline` restores from object storage with an escrowed key, without the
-  cluster.
+- **Restore without the cluster**: `yoink --offline` restores from object storage with an escrowed key.
 - **Tiers, not knobs**: platform admins define tiers; app operators choose one with the annotation `yoink-backup.org/tier`.
 
 ## Get started

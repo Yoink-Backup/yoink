@@ -909,7 +909,7 @@ func TestADiscardOfAReachableTargetChecksItAndNeverRunsTheGoneCheck(t *testing.T
 }
 
 // The journal records the Yoink! build of the run's commands, once for each build from when it first ran, so a hosting
-// can keep the target's platform on the run's build while the run lasts; a resume by another build says so (drill 3:
+// can keep the target's platform on the run's build while the run lasts; a resume by another build says so (exercise 3:
 // the run's build moved with every refetch of the bindings, and nothing recorded which build ran which part).
 func TestTheJournalRecordsEachBuildOfTheRunsCommands(t *testing.T) {
 	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
@@ -971,8 +971,8 @@ func TestABindingTheRunProvidedReachesTheCommandsAfterIt(t *testing.T) {
 }
 
 // A target that a step provides is leased and checked before the first step that reaches it, not before every action
-// once the binding exists: a step between, which never reaches the target, may be what makes it reachable (drill four's
-// run 3: the VPN promotion that routes the new cluster's API failed on the target's lease it never needed).
+// once the binding exists: a step between, which never reaches the target, may be what makes it reachable (exercise
+// four's run 3: the VPN promotion that routes the new cluster's API failed on the target's lease it never needed).
 func TestATargetIsLeasedOnlyBeforeAStepThatReachesIt(t *testing.T) {
 	plan := strings.Replace(enginePlan, "binding: true, secret: true", "binding: true", 1)
 	plan = strings.Replace(plan,
@@ -1003,7 +1003,7 @@ kind: SwitchoverPlan
 	}
 
 	// resumed after the routing step failed: the run's start takes no lease of the target either, as its next step
-	// never reaches it (drill four's run 3 resumed into the same reset connection)
+	// never reaches it (exercise four's run 3 resumed into the same reset connection)
 	b, f, dir = engineBundle(t, plan), &fakeEngine{failAct: "route"}, t.TempDir()
 	leases = &leaseLog{gone: map[string]bool{}, refusing: true}
 	if err := open(t, b, dir, f, p, func(o *Options) { o.Leases = leases; o.Until = "provision" }).Run(context.Background()); err == nil {

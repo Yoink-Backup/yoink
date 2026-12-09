@@ -117,7 +117,7 @@ func TestAKeptCopyThatIsStillPublicIsClosed(t *testing.T) {
 
 // A copy that is not shown reachable only privately when its restore ends is never kept: without a close action, with
 // one that fails or with one that leaves the copy public, and however the restore ended, a beside's copy is released
-// like a drill's, and the Restore says that it failed to keep it.
+// like a restore test's, and the Restore says that it failed to keep it.
 func TestAKeptCopyThatCannotBeClosedIsReleased(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(map[string]any)
@@ -302,7 +302,7 @@ func TestTheDataSetSaysWhileACopyIsPublic(t *testing.T) {
 		t.Fatalf("private: %s\n%s", st, e.series())
 	}
 	if st, _ := e.condition(ConditionCopyUnreleased); st != "" {
-		t.Fatalf("a running drill's copy counts as left: %s", st)
+		t.Fatalf("a running restore test's copy counts as left: %s", st)
 	}
 }
 
@@ -483,7 +483,7 @@ func TestACopyTheListingNoLongerHoldsIsGone(t *testing.T) {
 	e.end("release-2", false, "")
 	e.move()
 	e.move()
-	// now the listing holds no copy of its name: it is gone, and the drill ends with it released
+	// now the listing holds no copy of its name: it is gone, and the restore test ends with it released
 	e.end("gone-2", true, findListing(t, externalpoints.ListedCopy{ID: "copy-7", Name: "yoink-copy-ffffffffffff"}))
 	st = e.move()
 	if st.Phase != api.Failed || st.External.Released == "" || st.External.Unreleased != "" || st.External.PublicSince != "" || len(e.openCopies()) != 0 ||
@@ -761,8 +761,8 @@ func TestAnExposureTheStepsAndTheListingBothSawCountsOnce(t *testing.T) {
 // A copy whose release has started is never ended for exposure: its maker shows no access list for a copy it is
 // deleting, so a listing during the release counts the copy exposed until it is gone, and ending the restore would
 // start the release that already runs. Whether the release still runs or has ended when the coordinator next judges
-// the copy, the restore keeps its verdict (stg, 2026-12-09: a verified drill failed TargetNotIsolated a minute after a
-// listing caught its copy being deleted).
+// the copy, the restore keeps its verdict (stg, 2026-12-09: a verified restore test failed TargetNotIsolated a minute
+// after a listing caught its copy being deleted).
 func TestACopyWhoseReleaseStartedIsNotEndedForExposure(t *testing.T) {
 	for _, ended := range []bool{false, true} {
 		t.Run(fmt.Sprintf("release ended %v", ended), func(t *testing.T) {

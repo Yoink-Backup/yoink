@@ -28,10 +28,10 @@ func TestTheHealthOfAProcedureBoundDataSet(t *testing.T) {
 		e    procedureEvidence
 		want string
 	}{
-		{"a sealed point and a verified drill", procedureEvidence{Backup: sealed, Sealed: sealed, Drill: verified, Cadence: time.Hour}, ""},
+		{"a sealed point and a verified restore test", procedureEvidence{Backup: sealed, Sealed: sealed, Drill: verified, Cadence: time.Hour}, ""},
 		{"the newest backup failed", procedureEvidence{Backup: failed, Sealed: sealed, Cadence: time.Hour}, "failed"},
-		{"a failed drill", procedureEvidence{Backup: sealed, Sealed: sealed, Drill: refused, Cadence: time.Hour}, "failed"},
-		{"a drill in progress", procedureEvidence{Backup: sealed, Sealed: sealed, Drill: inProgress, Cadence: time.Hour}, "running"},
+		{"a failed restore test", procedureEvidence{Backup: sealed, Sealed: sealed, Drill: refused, Cadence: time.Hour}, "failed"},
+		{"a restore test in progress", procedureEvidence{Backup: sealed, Sealed: sealed, Drill: inProgress, Cadence: time.Hour}, "running"},
 		{"no point within the tier's cadence and a half", procedureEvidence{Backup: sealed, Sealed: sealed, Cadence: 30 * time.Minute}, "overdue"},
 		{"no cadence readable", procedureEvidence{Backup: sealed, Sealed: sealed}, ""},
 		{"no results yet", procedureEvidence{Cadence: 1000 * time.Hour}, "none"},

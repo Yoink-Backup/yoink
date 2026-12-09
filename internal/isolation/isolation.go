@@ -1,8 +1,9 @@
 // Package isolation proves from inside a restore test's target that it cannot change other systems: it tries to reach
 // the cluster's DNS, the Kubernetes API server and the endpoints its configuration names (such as the infrastructure's
 // API and object storage), each with a short timeout, and checks that no ServiceAccount token is mounted. The
-// platform's network policy and Pod spec hold a target to that; the check makes every drill show it before any restore
-// step runs. A report holds the checks' names, the addresses tried and their results, never a tool's output or data.
+// platform's network policy and Pod spec hold a target to that; the check makes every restore test show it before any
+// restore step runs. A report holds the checks' names, the addresses tried and their results, never a tool's output or
+// data.
 package isolation
 
 import (

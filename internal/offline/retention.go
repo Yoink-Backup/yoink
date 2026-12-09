@@ -94,7 +94,7 @@ func (e *Env) planRetention(args []string) error {
 	cluster := fs.String("cluster", "", "expected cluster")
 	uid := fs.String("dataset-uid", "", "expected DataSet UID")
 	stamp := fs.String("cutoff", "", "policy evaluation cutoff, RFC3339")
-	name, rest := positional(args)
+	name, rest := positional(fs, args)
 	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 || name == "" || *catalogPath == "" || *tierName == "" || *journalPath == "" || *uid == "" || *cluster == "" {
 		return usageError{errors.New("plan-retention needs a scoped DataSet, tier, catalog, seal journal and cutoff")}
 	}

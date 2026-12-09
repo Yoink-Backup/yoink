@@ -442,7 +442,7 @@ func tail(s string, n int) string {
 
 // TestARestoreBesideOrIntoNeedsAReasonAndARequester: the Restore CRD itself refuses a new restore beside the live data
 // or into another store without the person's reason (blank counts as none) or without the requester admission records,
-// whoever creates it and whether or not admission runs; a drill needs no reason. Skipped without the binaries.
+// whoever creates it and whether or not admission runs; a restore test needs no reason. Skipped without the binaries.
 func TestARestoreBesideOrIntoNeedsAReasonAndARequester(t *testing.T) {
 	assets := os.Getenv(assetsVariable)
 	if assets == "" {
@@ -481,7 +481,7 @@ func TestARestoreBesideOrIntoNeedsAReasonAndARequester(t *testing.T) {
 		object map[string]any
 		ok     bool
 	}{
-		{"a drill without a reason", restore("drill", "", authorization("alice")), true},
+		{"a restore test without a reason", restore("drill", "", authorization("alice")), true},
 		{"a restore beside with a reason", restore("beside", "the table was dropped", authorization("alice")), true},
 		{"an into with a reason", restore("into", "move to the new store", authorization("alice")), true},
 		{"a restore beside without a reason", restore("beside", "", authorization("alice")), false},

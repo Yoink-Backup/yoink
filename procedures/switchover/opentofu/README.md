@@ -63,13 +63,14 @@ A plan maps `planFile` to a binding of its own, which the `tofu-apply-plan` step
 
 ```yaml
 bindings:
+  - {name: tofuBackend, formatRef: opentofu-environment}   # the directory you pass with --bind tofuBackend=<dir>
   - {name: dnsPlan, formatRef: opentofu-plan, from: {phase: activate, step: plan-dns, output: planFile}}
 phases:
   activate:
     steps:
       - {name: plan-dns, type: action, actionRef: tofu-plan, bind: {backend: tofuBackend},
          with: {module: "https://config.example.com/units/dns.tar.gz", vars: ["target=stg-dr"]}, network: default}
-      - {name: review-dns, type: confirm, message: Apply this plan?, show: [plan-dns.planText]}
+      - {name: review-dns, type: confirm, message: "Apply this plan?", show: [plan-dns.planText]}
       - {name: apply-dns, type: action, actionRef: tofu-apply-plan, bind: {backend: tofuBackend, plan: dnsPlan},
          with: {module: "https://config.example.com/units/dns.tar.gz", vars: ["target=stg-dr"]}, network: default}
 ```

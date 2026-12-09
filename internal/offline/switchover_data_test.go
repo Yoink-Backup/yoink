@@ -280,7 +280,7 @@ func TestResumedDataStepRefusesAnotherStepsRestore(t *testing.T) {
 }
 
 // A data step that runs again (a resume, or --resolve <step>=redo) replaces the Restores of its own run that ended
-// without success, since a Restore never runs twice, and keeps the ones that succeeded (drill 3: the redo reused the
+// without success, since a Restore never runs twice, and keeps the ones that succeeded (exercise 3: the redo reused the
 // failed Restore by name and failed at once).
 func TestADataStepRunAgainReplacesItsFailedRestoresAndKeepsTheSucceededOnes(t *testing.T) {
 	outcome := map[string]string{"shop/orders": "Failed", "shop/images": "Succeeded"}

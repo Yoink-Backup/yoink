@@ -157,9 +157,9 @@ func TestAFailedStreamServerFailsTheCapture(t *testing.T) {
 	}
 }
 
-// A drill's fetch serves the point's artifacts once it fetched: its Job runs the fetch in an init container and then the
-// server, the restore and verify steps run on its node, and a server that fails fails the Restore. The Restore's end
-// removes the server.
+// A restore test's fetch serves the point's artifacts once it fetched: its Job runs the fetch in an init container and
+// then the server, the restore and verify steps run on its node, and a server that fails fails the Restore. The
+// Restore's end removes the server.
 func TestADrillsFetchServesItsArtifactsToItsSteps(t *testing.T) {
 	d := newDrill(t)
 	pod := d.fetched()
@@ -222,7 +222,7 @@ func TestADrillsFetchServesItsArtifactsToItsSteps(t *testing.T) {
 
 // An into writes a store people use: its fetch reads every chunk of the point's artifacts once and checks it before it
 // serves any, so a point found broken fails the Restore before its first step starts and the target stays untouched. A
-// drill's private target keeps the single pass.
+// restore test's private target keeps the single pass.
 func TestAnIntoVerifiesThePointBeforeItsFirstStepAndADrillDoesNot(t *testing.T) {
 	e, restore, cat := intoEnv(t)
 	run := intoRun{t: t, e: e, restore: restore, cat: cat}
@@ -266,6 +266,6 @@ func TestAnIntoVerifiesThePointBeforeItsFirstStepAndADrillDoesNot(t *testing.T) 
 	}
 	drill, err := d.e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(string(d.restore.GetUID()), fetchStep), metav1.GetOptions{})
 	if err != nil || slices.Contains(drill.Spec.Template.Spec.InitContainers[0].Args, "--verify-artifacts") {
-		t.Fatalf("a drill's fetch reads its artifacts twice: %v", err)
+		t.Fatalf("a restore test's fetch reads its artifacts twice: %v", err)
 	}
 }

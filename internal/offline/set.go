@@ -104,7 +104,7 @@ func (e *Env) restoreSet(ctx context.Context, args []string) error {
 		return usageError{errors.New("restore-set needs a signed set and keys, expected ID and members, consistency evidence, recovery stores and an output parent")}
 	}
 	if selected.siteRequired && stores.dataSite == "" {
-		return usageError{errors.New("a drill selection needs its --data-site")}
+		return usageError{errors.New("a restore test selection needs its --data-site")}
 	}
 	if _, err := selected.resolveRequest(); err != nil {
 		return err

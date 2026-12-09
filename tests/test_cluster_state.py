@@ -2015,7 +2015,8 @@ def test_covered_by_data_set_matches_a_data_sets_subject_and_its_statefulsets_cl
     """coveredByDataSet: true matches an object a DataSet of the point names as its subject, and each claim of a
     subject StatefulSet's volumeClaimTemplates (<template>-<StatefulSet>-<ordinal>): the data set restores their data,
     so a policy can class them like any object their controller makes again; a claim of a StatefulSet no DataSet
-    covers keeps its own class (drill: the claims of two StatefulSets a data set covered had no class but by name)."""
+    covers keeps its own class (exercise: the claims of two StatefulSets a data set covered had no class but by
+    name)."""
     data_set = item(
         "backup.yoink-backup.org",
         "datasets",

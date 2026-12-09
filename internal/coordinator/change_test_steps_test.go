@@ -168,9 +168,9 @@ func TestABackupRecordsTheCoordinatorsImageAndItsDigest(t *testing.T) {
 	onlyImage(t, images(), own, e.status().Steps[0].Job)
 }
 
-// A change test of Sealed points drills the point its Backup just captured: the fetch, the target's isolation check
-// and the restore and verify steps run the platform's program from the step image, and the drill records the digest
-// of the point's frozen procedure and runtimes with that image.
+// A change test of Sealed points tests a restore of the point its Backup just captured: the fetch, the target's
+// isolation check and the restore and verify steps run the platform's program from the step image, and the restore test
+// records the digest of the point's frozen procedure and runtimes with that image.
 func TestASealedChangeTestsDrillRunsItsStepImageAndRecordsItsDigest(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	images := platformImages(e.kube)
@@ -196,13 +196,14 @@ func TestASealedChangeTestsDrillRunsItsStepImageAndRecordsItsDigest(t *testing.T
 	d.pass()
 	s := d.status()
 	if s.Phase != api.Succeeded || s.ProcedureDigest != want || s.StepImage != changeTestStepImage {
-		t.Fatalf("the drill recorded phase %s digest %q image %q, want %q %q", s.Phase, s.ProcedureDigest, s.StepImage, want, changeTestStepImage)
+		t.Fatalf("the restore test recorded phase %s digest %q image %q, want %q %q", s.Phase, s.ProcedureDigest, s.StepImage, want, changeTestStepImage)
 	}
 	uid := string(restore.GetUID())
 	onlyImage(t, images(), changeTestStepImage, shortName(uid, "fetch"), shortName(uid, "target-postgres"), shortName(uid, "r1"), shortName(uid, "v1"))
 }
 
-// A Sealed drill that is no change test runs the coordinator's own image and records it with its digest.
+// A restore test of a Sealed point that is no change test runs the coordinator's own image and records it with its
+// digest.
 func TestASealedDrillRecordsTheCoordinatorsImage(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	images := platformImages(e.kube)
@@ -210,7 +211,7 @@ func TestASealedDrillRecordsTheCoordinatorsImage(t *testing.T) {
 	d.pass()
 	own := e.runner().PlatformImage
 	if s := d.status(); s.Phase != api.Succeeded || s.StepImage != own || s.ProcedureDigest == "" {
-		t.Fatalf("the drill recorded phase %s digest %q image %q", s.Phase, s.ProcedureDigest, s.StepImage)
+		t.Fatalf("the restore test recorded phase %s digest %q image %q", s.Phase, s.ProcedureDigest, s.StepImage)
 	}
 	onlyImage(t, images(), own, shortName(string(restore.GetUID()), "fetch"))
 }

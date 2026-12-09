@@ -24,8 +24,8 @@ import (
 )
 
 // LabelChangeTest, "true" on a DataSet, has the coordinator prove each change of its procedure with a restore test:
-// whenever the procedure's content digest (contentdigest) changes, it drills the DataSet (ChangeTester).
-// LabelChangeTestAttempt on such a drill, or on the capture before it, is its attempt, 1 or 2;
+// whenever the procedure's content digest (contentdigest) changes, it tests a restore of the DataSet (ChangeTester).
+// LabelChangeTestAttempt on such a restore test, or on the capture before it, is its attempt, 1 or 2;
 // AnnotationChangeTestProcedure names the procedure (<kind>/<name>) whose change it proves.
 var (
 	LabelChangeTest               = api.LabelChangeTest
@@ -34,29 +34,29 @@ var (
 	AnnotationChangeTestProcedure = api.Key("change-test-procedure")
 )
 
-// changeTestScheduled is the value of a change test's label <Domain>/scheduled, on its drills and its captures.
+// changeTestScheduled is the value of a change test's label <Domain>/scheduled, on its restore tests and its captures.
 const changeTestScheduled = "change-test"
 
 // supersededBy is the start of a change test's stop reason when a newer digest of its procedure superseded it.
 const supersededBy = "superseded by digest "
 
-// The stages of a change test, its metrics' label stage: a DataSet of Sealed points is captured, then drilled; one of
-// External points is drilled only.
+// The stages of a change test, its metrics' label stage: a DataSet of Sealed points is captured, then tested by a
+// restore; one of External points is tested by a restore only.
 const (
 	stageCapture = "capture"
 	stageDrill   = "drill"
 )
 
 // ChangeTester starts the change tests: per labelled DataSet and content digest of its procedure, under the
-// coordinator's own identity like the tiers' restore tests, one drill. A DataSet of External points drills its newest
-// point, whose restore runs the procedure as it is now. A Sealed point restores with the procedure frozen at its capture,
-// which a change does not reach, so a registered DataSet of Sealed points is first captured with the current procedure
-// (a change-test Backup, which waits while another Backup of the DataSet runs) and then the point that capture sealed is
-// drilled, under the capture's name. Two passes over the same content start nothing again (the names carry the digest);
-// a newer digest stops the captures and drills of an older one that still run, through the normal stop, which ends their
-// steps and releases their copies; a capture or drill that failed with a transient class (failure.Transient) is tried
-// once more as <name>-retry, once per change test, and so is a capture that failed while its subject was not Ready,
-// once the subject is Ready again (retryWait).
+// coordinator's own identity like the tiers' restore tests, one restore test. A DataSet of External points tests a
+// restore of its newest point, whose restore runs the procedure as it is now. A Sealed point restores with the
+// procedure frozen at its capture, which a change does not reach, so a registered DataSet of Sealed points is first
+// captured with the current procedure (a change-test Backup, which waits while another Backup of the DataSet runs) and
+// then the point that capture sealed is tested by a restore, under the capture's name. Two passes over the same content
+// start nothing again (the names carry the digest); a newer digest stops the captures and restore tests of an older one
+// that still run, through the normal stop, which ends their steps and releases their copies; a capture or restore test
+// that failed with a transient class (failure.Transient) is tried once more as <name>-retry, once per change test, and
+// so is a capture that failed while its subject was not Ready, once the subject is Ready again (retryWait).
 type ChangeTester struct {
 	Platform dynamic.Interface
 	// Image is the platform image whose program the change tests' steps run with, repository@sha256: the
@@ -85,15 +85,15 @@ type ChangeTester struct {
 // Register serves the change tests' metrics: yoink_procedure_tested is 1 for each stage of a change test with its
 // result (running, succeeded, failed, superseded or stopped; a capture that waits for a held namespace, a refusing quota or a subject that has never been Ready is held, refused or subjectNotReady); yoink_procedure_test_started_timestamp_seconds and
 // yoink_procedure_test_finished_timestamp_seconds are when it was made and ended. Labels: namespace, data_set,
-// procedure, digest, restore (the drill's or the capture's name) and stage (capture or drill). A change test passed when
-// its drill succeeded; a failed capture or drill fails it.
+// procedure, digest, restore (the restore test's or the capture's name) and stage (`capture` or `drill`). A change test
+// passed when its restore test succeeded; a failed capture or restore test fails it.
 func (c *ChangeTester) Register(reg *metrics.Registry) {
 	c.tested = reg.New("yoink_procedure_tested", "gauge", "1 for each stage of a change test of a procedure's content digest, by its result.")
 	c.started = reg.New("yoink_procedure_test_started_timestamp_seconds", "gauge", "When a stage of a change test of a procedure's content digest was made.")
 	c.finished = reg.New("yoink_procedure_test_finished_timestamp_seconds", "gauge", "When a stage of a change test of a procedure's content digest ended.")
 }
 
-// changeTest is what the tester reads of one of its drills (Restores) or captures (Backups).
+// changeTest is what the tester reads of one of its restore tests (Restores) or captures (Backups).
 type changeTest struct {
 	obj     *unstructured.Unstructured
 	stage   string
@@ -101,7 +101,7 @@ type changeTest struct {
 	digest  string
 	phase   string
 	class   string
-	point   string // a capture's sealed point, a drill's point
+	point   string // a capture's sealed point, a restore test's point
 	stopped string // the stop's reason, "" without a stop
 	stop    bool
 	ended   time.Time
@@ -109,7 +109,7 @@ type changeTest struct {
 	notReady string
 }
 
-// readChangeTest reads the fields drills and captures share.
+// readChangeTest reads the fields restore tests and captures share.
 func readChangeTest(o *unstructured.Unstructured, stage string) changeTest {
 	t := changeTest{obj: o, stage: stage}
 	t.dataSet, _, _ = unstructured.NestedString(o.Object, "spec", "dataSetRef", "name")
@@ -153,7 +153,7 @@ func readCapture(b *unstructured.Unstructured) changeTest {
 	return t
 }
 
-// finished says whether the drill or capture ended.
+// finished says whether the restore test or capture ended.
 func (t changeTest) finished() bool {
 	if t.stage == stageCapture {
 		return terminal(t.phase)
@@ -309,7 +309,8 @@ func (c *ChangeTester) dataSet(ctx context.Context, ds *unstructured.Unstructure
 	}
 	for _, t := range drills {
 		if t.retryable(drills, captures) {
-			// a Sealed drill retries the point its capture sealed, an External one the newest point
+			// a restore test of a Sealed point retries the point its capture sealed, one of an External point the
+			// newest point
 			retryPoint := t.point
 			if external {
 				retryPoint = point
@@ -321,8 +322,8 @@ func (c *ChangeTester) dataSet(ctx context.Context, ds *unstructured.Unstructure
 }
 
 // sealed captures a DataSet of Sealed points for the current digest when nothing of it exists yet, retries a capture
-// that failed transiently and drills the point each capture of the digest sealed, under the capture's name and attempt.
-// A capture waits while active, another Backup of the DataSet, runs.
+// that failed transiently and tests a restore of the point each capture of the digest sealed, under the capture's name
+// and attempt. A capture waits while active, another Backup of the DataSet, runs.
 func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured, drills, captures []changeTest, active, procedure, digest string) error {
 	var errs []error
 	// capture makes the change test's capture name; failed is the capture it retries, nil for a first one
@@ -476,7 +477,7 @@ func changeTestName(dataSet, digest string) string {
 	return dataSet + suffix
 }
 
-// drill creates a change test's drill Restore of one point.
+// drill creates a change test's restore test of one point.
 func (c *ChangeTester) drill(ctx context.Context, ds *unstructured.Unstructured, name, procedure, digest, point string, attempt int) error {
 	spec := map[string]any{
 		"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": ds.GetName()}, "recoveryPointRef": map[string]any{"id": point},
@@ -487,16 +488,16 @@ func (c *ChangeTester) drill(ctx context.Context, ds *unstructured.Unstructured,
 		return err
 	}
 	if recovers {
-		// a disposable fixture that opted in: its store is overwritten with the point, after the point's drill, and
-		// nothing of it is kept
+		// a disposable fixture that opted in: its store is overwritten with the point, after the point's restore test,
+		// and nothing of it is kept
 		spec["mode"], spec["finalPoint"] = api.ModeRecover, api.FinalPointSkip
 		spec["reason"] = "the change test of " + procedure + " " + digest + " recovers its fixture"
 	}
 	return c.create(ctx, ds, Restores, "Restore", name, procedure, attempt, spec)
 }
 
-// recovers reports whether a change test of the DataSet recovers its point over the store instead of drilling it: the
-// DataSet opts in (LabelChangeTestRecover) and its procedure (<kind>/<name>) declares recover now.
+// recovers reports whether a change test of the DataSet recovers its point over the store instead of testing a restore
+// of it: the DataSet opts in (LabelChangeTestRecover) and its procedure (<kind>/<name>) declares recover now.
 func (c *ChangeTester) recovers(ctx context.Context, ds *unstructured.Unstructured, procedure string) (bool, error) {
 	if ds.GetLabels()[LabelChangeTestRecover] != "true" {
 		return false, nil
@@ -548,7 +549,7 @@ func (c *ChangeTester) create(ctx context.Context, ds *unstructured.Unstructured
 	}
 }
 
-// stop adds the coordinator's stop to a change test's drill or capture that still runs.
+// stop adds the coordinator's stop to a change test's restore test or capture that still runs.
 func (c *ChangeTester) stop(ctx context.Context, t changeTest, reason string) error {
 	resource := Restores
 	if t.stage == stageCapture {
@@ -568,7 +569,7 @@ func (c *ChangeTester) warn(ds *unstructured.Unstructured, message string) {
 	}
 }
 
-// serve replaces the metrics with the change tests' drills and captures the pass found.
+// serve replaces the metrics with the change tests' restore tests and captures the pass found.
 func (c *ChangeTester) serve(tests []changeTest) {
 	if c.tested == nil {
 		return

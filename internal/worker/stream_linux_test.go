@@ -503,7 +503,7 @@ func (b *blackHole) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // A fetch for a Restore that writes a store people use reads every chunk of the point's artifacts once before it ends,
 // discarding the bytes, so a chunk found broken near an artifact's end fails it before any step reads the point. A
-// drill's fetch leaves the artifacts to the steps' streams.
+// restore test's fetch leaves the artifacts to the steps' streams.
 func TestAFetchThatVerifiesFailsOnABrokenChunkBeforeAnyStep(t *testing.T) {
 	p := streamPlatform(t)
 	v := newVolume(t, "point", "streams", "records")
@@ -541,7 +541,7 @@ func TestAFetchThatVerifiesFailsOnABrokenChunkBeforeAnyStep(t *testing.T) {
 		}
 	}
 	if _, err := fetch.Fetch(t.Context(), in()); err != nil {
-		t.Fatalf("a drill's fetch reads no artifact: %v", err)
+		t.Fatalf("a restore test's fetch reads no artifact: %v", err)
 	}
 	if _, err := fetch.Fetch(t.Context(), verified); failure.ClassOf(err) != failure.VerifyMismatch {
 		t.Fatalf("a broken chunk at the artifact's end: %v (%q)", err, failure.ClassOf(err))

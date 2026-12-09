@@ -157,8 +157,8 @@ func TestAStoppedRestoreHasEnded(t *testing.T) {
 	}
 }
 
-// A change test, a capture or a drill the coordinator started for a procedure's new content digest, says so with the
-// digest, never as a person's run.
+// A change test, a capture or a restore test the coordinator started for a procedure's new content digest, says so with
+// the digest, never as a person's run.
 func TestAChangeTestSaysItTestsAProceduresDigest(t *testing.T) {
 	const digest = "sha256:abababababababababababababababababababababababababababababababab"
 	b, err := statusview.BackupRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Backup",
@@ -178,7 +178,7 @@ func TestAChangeTestSaysItTestsAProceduresDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.Trigger.By != "change" || r.Trigger.Digest != digest {
-		t.Fatalf("drill trigger: %+v", r.Trigger)
+		t.Fatalf("restore test trigger: %+v", r.Trigger)
 	}
 }
 

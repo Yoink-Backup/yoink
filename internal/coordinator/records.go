@@ -37,7 +37,7 @@ type RestoreRecord struct {
 	Namespace string `json:"namespace"`
 	DataSet   string `json:"dataSet"`
 	Mode      string `json:"mode"`
-	// Check is "replacement" for a replacement check (spec.replacementCheck): a drill of an older point with the
+	// Check is "replacement" for a replacement check (spec.replacementCheck): a restore test of an older point with the
 	// procedure that replaces its frozen one, which is no restore test of the data set's newest point.
 	Check string `json:"check,omitempty"`
 	// RequestedBy is the person admission recorded; Schedule the tier rule of a scheduled restore test.
@@ -342,7 +342,7 @@ func shownRecords(records []RestoreRecord) []RestoreRecord {
 	return shown
 }
 
-// recordKind is what the reader's restore series call a record: a replacement check, a restore test (drill) or a
+// recordKind is what the reader's restore series call a record: a replacement check, a restore test (`drill`) or a
 // restore a person asked for.
 func recordKind(rec RestoreRecord) string {
 	switch {

@@ -16,8 +16,8 @@ type getCreator[T any] interface {
 // getOrCreate returns the object of want's name, and creates it only when none exists. It reads first: an API server
 // whose ResourceQuota for the namespace is used up refuses the create of an object that already exists as Forbidden
 // (quota admission runs before the name's conflict), so creating on every pass would fail a run whose objects all
-// exist, as a drill's target Pod in a full namespace did. existed says that the object was already there, for the callers
-// that check it is theirs.
+// exist, as a restore test's target Pod in a full namespace did. existed says that the object was already there, for
+// the callers that check it is theirs.
 func getOrCreate[T metav1.Object](ctx context.Context, c getCreator[T], want T) (got T, existed bool, err error) {
 	got, err = c.Get(ctx, want.GetName(), metav1.GetOptions{})
 	if err == nil {
