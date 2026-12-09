@@ -2,10 +2,10 @@
 
 ## Overview
 
-The coordinator runs in each cluster and executes procedure-bound DataSets without a person or a harness: it
-schedules Backups and restore tests, runs every step and records what happened. This page is the full detail of what
-it does with a `Backup` and a `Restore`, for whoever writes procedures, operates the platform or reviews it. The
-[concepts](../concepts.md) introduce the parts.
+The coordinator runs in each cluster and runs the procedures of procedure-bound DataSets without a person or a
+harness: it schedules Backups and restore tests, runs every step and records what happened. This page describes in
+full what the coordinator does with a `Backup` and a `Restore`, for whoever writes procedures, operates the platform
+or reviews it. The [concepts](../concepts.md) page introduces the parts.
 
 ```text
 yoink coordinator --cluster <name> --journal <namespace> --image <repository@sha256:…> --isolation-probe <name>=<host>:<port>
@@ -18,17 +18,17 @@ yoink coordinator --cluster <name> --journal <namespace> --image <repository@sha
 | Leader | Replicas elect one leader through a Lease in the journal namespace, the platform's protected namespace for frozen catalogs, approvals and step tickets |
 | Endpoints | Each replica serves `/metrics` and `/healthz` on `--listen` (default `:9090`) |
 | Health | The leader sets `yoink_coordinator_pass_timestamp_seconds` whenever a pass listed every run and moved each one once, so a rollout's health check can require a recent pass |
-| Passes | The coordinator watches its runs' Jobs and Pods, the policies' list Jobs, the Backups and the Restores, and makes its next pass as soon as one changes. Its interval (`--every`) only catches what a watch misses |
+| Passes | The coordinator watches its runs' Jobs and Pods, the policies' list Jobs, the Backups and the Restores, and makes its next pass as soon as one changes. A pass at the interval (`--every`) only catches what a watch misses |
 | Restart | A restarted coordinator continues from the records in the runs' status |
 
 ## A Backup
 
 1. **Schedule.** The coordinator creates one `Backup` per slot of the tier's `captureEvery`.
 2. **Wait.** The Backup waits while another run of its DataSet is unfinished.
-3. **Freeze.** Its first move freezes the registered declarations into a catalog.
+3. **Freeze.** The Backup's first move freezes the registered declarations into a catalog.
 4. **Capture.** Each capture step runs in a Job in the DataSet's namespace. Once every one succeeded, the Backup is
    `Captured`.
-5. **Seal.** A seal Job encrypts and writes the point. The Backup is `Succeeded`.
+5. **Seal.** A seal Job encrypts and writes the point. The Backup is then `Succeeded`.
 
 `Backup.status` records the phase, the catalog digest, every step with its Job, digest, state, output evidence and
 failure message, and the sealed point's repository run.
@@ -39,7 +39,7 @@ failure message, and the sealed point's repository run.
 | `Captured` | Every capture step succeeded |
 | `Succeeded` | The point is sealed |
 | `Failed` | The run failed; `reason` names [why](#why-a-step-failed) |
-| `Stopped` | A person's stop ended it |
+| `Stopped` | A stop ended it |
 | `SubjectNotReady` | The first slot of a data set whose subject has never been Ready passed while the Backup waited for the subject |
 
 ### Scheduling
@@ -47,27 +47,28 @@ failure message, and the sealed point's repository run.
 - **Slots.** For every Registered DataSet the coordinator creates one `Backup` per slot, named
   `<dataset>-<yyyymmddthhmmz>`. Slots are counted in UTC from midnight: a day's slot starts at midnight and a week's
   on a Monday.
-- **On request.** An operator who may create Backups in a namespace can request a capture the same way.
+- **On request.** An operator who may create Backups in a namespace can request a capture by creating a `Backup`.
 - **No piling up.** While a DataSet's previous run is unfinished, its next slot gets no Backup: the gap stays visible
   instead of runs piling up.
 - **One run at a time.** A Backup that would start while another of the same DataSet has started and not finished, or
   while an older one has not started either, waits without starting anything and says in `status.message` which run
   it waits for. It starts at the coordinator's next pass after that run ended. A delta procedure's points
-  ([chains](#chains)) must follow each other, and two captures of one store at once only cost twice.
+  ([chains](#chains)) must follow each other, and two simultaneous captures of one store only double the cost.
 - **The first slot.** A new store may still be provisioning when its data set's first slot comes. A scheduled Backup
-  of a data set whose subject has never been Ready waits for it, see
+  of a data set whose subject has never been Ready waits for the subject; see
   [the subject's readiness](copier-and-age-reader.md#the-subjects-readiness).
 
 ### Freezing
 
 The first move of a run freezes the registered declarations (`freeze-capture`) into an immutable Secret in the
-journal and records its digest in `status.catalog`. Every later move reads those bytes back by that digest. The
-catalog freezes the procedure, the target profile, the recovery services and their runtimes with the capture.
+journal and records the catalog's digest in `status.catalog`. Every later move reads those bytes back by that digest.
+The catalog holds the procedure, the target profile, the recovery services and their runtimes, frozen with the
+capture.
 
 ### Steps
 
-Each capture step goes through the same moves ([Run a frozen procedure step](frozen-procedure-steps.md) has the
-commands' contract):
+Each capture step goes through the same moves ([Run a frozen procedure step](frozen-procedure-steps.md) describes
+the commands' contract):
 
 1. It is prepared from the frozen catalog (`prepare-step`) and stored as an immutable ConfigMap.
 2. It is built as a suspended Job and released through the dispatcher, with an approval kept in the journal.
@@ -76,10 +77,10 @@ commands' contract):
 4. The step's result (its digest, stdout length and SHA-256, and scalar outputs) comes back as the container's
    termination message. The next step's request pins it.
 
-The Job and its Pod carry the label `yoink-backup.org/data-set` with the DataSet's name, so the namespace's network
-policies can give one DataSet's steps what they reach and no other's. A run volume (`--storage-class`,
-`--run-volume`) holds `/work` and the files the steps write into `/point` themselves across the steps. An artifact
-never lies on it: it streams ([streams](#streams)).
+The Job and its Pod carry the label `yoink-backup.org/data-set` with the DataSet's name, so a network policy of the
+namespace can select one DataSet's steps and no other's. A run volume (`--storage-class`, `--run-volume`) keeps
+`/work` and the files the steps write into `/point` themselves from step to step. An artifact is never stored on the
+run volume: it streams ([streams](#streams)).
 
 ### Step Pods
 
@@ -89,23 +90,24 @@ binding, account and network) run in one Job:
 - After the claim and the install, each step runs in an init container of its own, named after it (`capture-1`), in
   its own image, at its own size, with its own writable directories, plan and attempt directory. The platform's
   `done` container ends the Pod.
-- Kubernetes runs them in order and stops at the first that fails; the steps after it are recorded as not run.
+- Kubernetes runs the init containers in order and stops at the first that fails; the steps after it are recorded as
+  not run.
 - One ticket and one approval cover the Job's steps in order.
 - Each step's status, attempts, exit code, result and kept log come from its own container.
 
-| A step | Runs |
+| What | Runs |
 | --- | --- |
-| Binds nothing | With the steps around it, whatever they bind. It mounts none of the binding's credentials |
-| Has another binding, account or network than the step before | In a new Pod |
-| Reads what a step of its group produces (an earlier capture step's output) | In a new Pod: its document is frozen before the group starts |
+| A step that binds nothing | With the steps around it, whatever they bind. It mounts none of the binding's credentials |
+| A step with another binding, account or network than the step before | In a new Pod |
+| A step that reads what a step of its group produces (an earlier capture step's output) | In a new Pod: its document is frozen before the group starts |
 | The seal, the fetch, the capture's stream server, the target | Always in Pods of their own |
 
 Only the steps that bind receive the binding's credentials, and the dispatcher refuses any credential in another
 step's container. A credential is never mounted at, below or above a directory the Pod's steps share (`/work`,
 `/point`, `/tmp`, the program), so it stays in its step's container.
 
-A new Job of a run that mounts its run volume prefers the node of the run's newest Pod that mounted it, where the
-volume is still attached.
+A run's new Job that mounts the run volume prefers the node of the run's newest Pod that mounted it, where the volume
+is still attached.
 
 ### Seal
 
@@ -115,8 +117,8 @@ finished its capture.
 
 1. It continues the run the capture's stream server began. Of each artifact it takes the stream's record whose bytes
    are exactly what its step reported, length and SHA-256, and it chunks every file the steps wrote into `/point`
-   themselves, checked against its step's report where a step made one. A reported file that is neither, or a
-   mismatch, leaves no manifest.
+   themselves, checked against its step's report where a step made one. For a reported file that is neither, or
+   for a mismatch, the seal writes no manifest.
 2. It writes one encrypted `yoink-point-tar` payload of `catalog.json` (the frozen declarations), `evidence.json` and
    `point/`, and its manifest of kind `procedure`, through the broker's presigned grants.
 3. The run volume is deleted once the point is sealed.
@@ -125,36 +127,37 @@ finished its capture.
 
 ### Streams
 
-An artifact, a capture step's standard output, never lies on a volume: it streams into the seal while the step writes
-it, and out of the repository while a restore, verify or into step reads it on its standard input. So a run's volume
+An artifact, a capture step's standard output, is never stored on a volume: it streams to the capture's stream server
+while the step writes it, and out of the repository while a restore, verify or into step reads it on the step's
+standard input. So a run's volume
 needs room for `/work` and the small files steps write into `/point` themselves, whatever the size of the data set.
 
 | Fact | Detail |
 | --- | --- |
-| Capture | Before the first capture step of a procedure whose capture writes an artifact, the coordinator starts the capture's stream server: a Job of `yoink-seal` (`worker stream`) that begins the run with the broker, cuts each stream into chunks as the seal does, stores each chunk the run and the data set's newest point lack, and keeps a record of the file's chunks (about 300 bytes per MiB) in the run volume's `stream-records`, which no step mounts. The seal removes it once the capture ended |
-| Restore | The fetch Job's init container `fetch` checks the point against its file list and writes the files the capture steps wrote into `/point` themselves. Its container `serve` (`worker serve`) then gives each step the artifact it reads: the chunks read a few ahead from the repository, each checked against the point's index before it reaches the step, and the whole file against its SHA-256 before its last bytes do. The Restore's end removes it |
-| Meeting | A step and its run's server meet in the run volume's `streams` (`/run/yoink/streams`) through a named pipe per stream, with a request and a result file. A named pipe joins processes of one node only, so every Pod of the run that mounts the run volume requires the server Pod's node (a Pod affinity on `kubernetes.io/hostname`), and the run volume's StorageClass must be one whose file system holds named pipes, as a block volume with a Linux file system does |
+| Capture | Before the first capture step of a procedure whose capture writes an artifact, the coordinator starts the capture's stream server: a Job of `yoink-seal` (`worker stream`) that begins the run with the broker, cuts each stream into chunks as the seal does, stores each chunk the run and the data set's newest point lack, and keeps a record of the file's chunks (about 300 bytes per MiB) in the run volume's `stream-records`, which no step mounts. The coordinator removes the server once the capture ended, before the seal |
+| Restore | The fetch Job's init container `fetch` checks the point against its file list and writes the files the capture steps wrote into `/point` themselves. Its container `serve` (`worker serve`) then gives each step the artifact it reads: the chunks read a few ahead from the repository, each checked against the point's index before it reaches the step, and the whole file against its SHA-256 before its last bytes do. The server is removed when the Restore ends |
+| Pipes | A step and its run's server exchange each stream through a named pipe in the run volume's `streams` (`/run/yoink/streams`), with a request and a result file. A named pipe joins processes of one node only, so every Pod of the run that mounts the run volume requires the server Pod's node (a Pod affinity on `kubernetes.io/hostname`), and the run volume's StorageClass must be one whose file system holds named pipes, as a block volume with a Linux file system does |
 | Memory | The pipe holds the kernel's pipe buffer, the chunker a largest chunk twice (16 MiB) and each of the stream server's object workers a batch of at most 8 MiB and its sealed copy. A slow repository holds the step's program back instead of filling memory; a restore stream holds four chunks ahead |
 | A step fails | Its stream ends. The server's record of it is never part of a point: the step reports no result, the run fails, and the seal takes only a record whose bytes a step reported |
 | The server fails | A chunk the repository does not take ends the stream: the step's program is killed at once and the step fails with the server's reason. A capture's stream server that ended fails the Backup, and a fetch whose server ended fails the Restore |
-| A restore stream breaks | A stream that breaks, ends early, holds more or brings other bytes than the point's record kills the step's program before it sees the end of its input, and the step fails (`VerifyMismatch`) |
+| A restore stream breaks | When a stream breaks, ends early, or holds more or other bytes than the point's record, the step's program is killed before it reads the end of its input, and the step fails (`VerifyMismatch`) |
 | A step reads part | A step that ends before it read all of its artifact fails as `ToolFailed`, unless its `stdin` declares `partial: true`, as `pg_restore --list` needs |
-
-| A Restore writes a store people use | An `into`, a `recover` and a `beside` (which writes a new store beside the live one, for people to use) never start writing a point found broken: their fetch reads every chunk of every artifact once and checks it against the point's index and each file against its SHA-256, keeping none of it (`worker fetch --verify-artifacts`), and only then serves the steps. A broken chunk fails the Restore as `VerifyMismatch` before its first step, and its target stays untouched. Such a Restore reads its artifacts from the repository once more than a drill |
+| A Restore writes a store people use | An `into`, a `recover` and a `beside` (which writes a new store beside the live one, for people to use) never start writing from a point that is found broken: their fetch reads every chunk of every artifact once and checks it against the point's index and each file against its SHA-256, keeping none of it (`worker fetch --verify-artifacts`), and only then serves the steps. A broken chunk fails the Restore as `VerifyMismatch` before its first step, and its target stays untouched. Such a Restore reads its artifacts from the repository once more than a restore test does |
 
 !!! note
-    A restore test's steps start before their artifact was read whole: every byte they read was checked against the point's
-    index, and a point found broken in the middle of a stream fails the test after its steps may have written part of
-    it into the test's private target, which the test removes.
+    A restore test's steps start before their artifact was read whole: every byte they read was checked against the
+    point's index, and a point found broken in the middle of a stream fails the test after its steps may have written
+    part of the point into the test's private target, which the clean-up removes.
 
 ### Buckets
 
-The platform knows no object store: a bucket's objects are files of the point like any other. A capture step reads the
-bucket through its binding and writes what the point keeps, such as one archive of the bucket's exact object versions
-(the object-set recipe, `procedures/object-sets`), and its restore, verify and into steps write it back through
-theirs. The seal cuts that file into chunks by its content like every file (`repository/chunker.go`) and reuses the
-chunks of the data set's newest point within the reuse window. So a point of a bucket whose objects mostly stay the
-same stores little more than what changed, as long as the step writes an unchanged object as the same bytes.
+The platform has no special case for object stores: a bucket's objects are files of the point like any other. A
+capture step reads the bucket through its binding and writes what the point keeps, such as one archive of the bucket's
+exact object versions (the object-set recipe, `procedures/object-sets`), and the procedure's restore, verify and into
+steps write it back through their bindings. The seal cuts that file into chunks by its content like every file
+(`repository/chunker.go`) and reuses the chunks of the data set's newest point within the reuse window. So a point of
+a bucket whose objects mostly stay the same stores little more than what changed, as long as the step writes an
+unchanged object as the same bytes.
 
 ## What a step is given
 
@@ -172,11 +175,12 @@ names a Secret.
 | `apiServerToken` | A token for the API server with the cluster's CA certificate, as the keys `token` and `ca.crt` of its binding: the one way a step signs in to the cluster | With the binding's keys |
 | `volumeSnapshot` | A frozen copy of a claim of the subject: a VolumeSnapshot of the named class restored into a claim of the Job, mounted read-only | `volumePath`; `/bindings/<bind>.volume` |
 
-None of these is ever placed in the step runner's own directories. What a step was granted goes when the step ends.
+None of these is ever placed in the step runner's own directories. What a step was granted is removed when the step
+ends.
 
 **`apiServerToken`.** The subject is a ServiceAccount of the DataSet's namespace whose annotation
 `yoink-backup.org/api-server-token` names the grant, and that the chart lists in
-`coordinator.apiServerTokenAccounts`. The coordinator requests the token per step with the TokenRequest API. It
+`coordinator.apiServerTokenAccounts`. The coordinator requests the token per step with the TokenRequest API. The token
 expires with the Job's deadline and at most after the grant's `expirationSeconds` (600 to 3600, by default 3600),
 and is bound to the Job's own Secret `<job>-api-token`. The
 [security model](../security-model.md#admission-and-authorization) says why this exception exists.
@@ -186,12 +190,13 @@ that mounts its run volume runs on the node of its stream server ([streams](#str
 server, the coordinator reads where each of its volumes can be attached: the run volume (its bound volume's node
 affinity, else its StorageClass's allowed topologies) and every claim a capture, recover or into step of the run gets
 a frozen copy of (its bound volume's node affinity). The server and the steps require the nodes all of them allow,
-and the run volume, with a StorageClass that waits for its first consumer, is provisioned where the server lands. A
-run whose volumes no node can attach together, such as two zonal claims in different zones or a claim outside the
-run volume's StorageClass's zones, fails at once as `InvalidDeclaration` and names them, before it starts any Pod.
+and the run volume, with a StorageClass that waits for its first consumer, is provisioned where the server is
+scheduled. A run whose volumes no node can attach together, such as two zonal claims in different zones or a claim
+outside the zones of the run volume's StorageClass, fails at once as `InvalidDeclaration` and names the volumes,
+before it starts any Pod.
 
-**An input that does not exist yet.** A granted Secret, ConfigMap or key that does not exist yet, as while a new
-store is not ready and its provisioner has not written its credential, is waited for: the steps stay prepared, the
+**An input that does not exist yet.** The coordinator waits for a granted Secret, ConfigMap or key that does not exist
+yet, as while a new store is not ready and its provisioner has not written its credential: the steps stay prepared, the
 Backup's `message` names what is missing, and each pass looks again. What has not appeared within the step deadline
 from when the steps became due fails the run as `InputMissing`, not as `InvalidDeclaration`.
 
@@ -199,9 +204,9 @@ from when the steps became due fails the run as `InputMissing`, not as `InvalidD
 
 | Declaration | What it does |
 | --- | --- |
-| A step's `stdout` | Names one artifact (capture only), which streams into the seal ([streams](#streams)), `discard: true`, or a `file` of `/work` (every phase but `prepare`), which the later steps of its run read. The file appears whole only after the command succeeded, and never replaces an existing one |
+| A step's `stdout` | Names one artifact (capture only), which streams to the capture's stream server ([streams](#streams)), `discard: true`, or a `file` of `/work` (every phase but `prepare`), which the later steps of its run read. The file appears whole only after the command succeeded, and never replaces an existing one |
 | A step's `stdin` | Names one artifact a restore, verify, into or extra step reads, from the fetch's stream; `partial: true` lets it end before the artifact's end |
-| A capture step's string `outputs` (`{type: string, file: /work/<name>}`) | Its later capture steps' `$(point.outputs.<name>)`. The seal records them in the point's manifest as the checks `output/<name>`, so every restore, verify and into step of the point reads them too, such as the ID of the native run a tool's own restore needs |
+| A capture step's string `outputs` (`{type: string, file: /work/<name>}`) | The later capture steps read them as `$(point.outputs.<name>)`. The seal records them in the point's manifest as the checks `output/<name>`, so every restore, verify and into step of the point reads them too, such as the ID of the native run a tool's own restore needs |
 | An action's `writablePaths` | Each an empty directory of the step's own container, never one of the step runner's. A step's root file system is read-only; `/work` and `/tmp` are always writable |
 | An action's `seedFromImage` | For a writable path that must hold what the step's image ships there, such as the configuration directory a tool renders into beside its own files. Before the step starts, a container of the step's own image copies that directory (files with their modes, directories and symbolic links) into the empty directory, which the step then mounts in its place. What the step's user may not read is left out, since the step could not read it in place either. Nothing crosses images, and a seeded directory is always one of the step's `writablePaths` |
 
@@ -219,7 +224,7 @@ and optional `requests`, none above its limit (an omitted request is its limit).
 | A step's runtime container and a target service with `resources` | Exactly that size, which the dispatcher holds a step's Job to |
 | The same without a declaration | The coordinator's defaults: 1 CPU and 2 GiB, 100m and 256 MiB requested |
 | The seal, fetch, claim and install containers | Fixed sizes of their own |
-| The capture's stream server and the fetch's `serve` | The seal's and the fetch's size, beside the steps they serve: a namespace's quota holds them and a step at once |
+| The capture's stream server and the fetch's `serve` | The seal's and the fetch's size, beside the steps they serve: a namespace's quota must hold them and a step at once |
 
 Every container is bounded in CPU and memory, as a namespace whose quota bounds `limits.cpu` and `limits.memory`
 requires. A Restore of a point runs at the sizes it was captured with, since the catalog froze them; a point whose
@@ -230,14 +235,14 @@ catalog predates the frozen recovery services starts them as currently declared.
 | A runtime declares | Effect |
 | --- | --- |
 | `files` (`mountPath`, `items`: each file's name and content, at most 64) | Added to its image for every step that runs it: mounted read-only and executable from the step's plan ConfigMap. The step runs only when they match its frozen document byte for byte. The mount path is absolute, outside the step runner's directories and apart from the step's `writablePaths` |
-| `user` | Every container of a step runs as the step user 65532 in its group, which owns the run volume, unless its runtime names another non-root user: an upstream image that keeps its program to its own user, such as one whose installation directory is that user's alone. Then the step's container and its seeds run as that user, still in the step group, and the dispatcher admits the step only so |
+| `user` | Every container of a step runs as the step user 65532 in its group, which owns the run volume, unless its runtime names another non-root user, as for an upstream image that keeps its program to its own user, such as one whose installation directory is that user's alone. Then the step's container and its seeds run as that user, still in the step group, and the dispatcher admits the step only so |
 | `capabilities: [NET_BIND_SERVICE]` | Every container the platform starts drops every capability, escalates no privilege and has a read-only root file system. An upstream program that carries a capability as a file capability cannot execute there, such as kube-apiserver's `cap_net_bind_service`, so its runtime names it (the one capability a restricted Pod may add): its steps, their seeds and its recovery service containers add it back, and the dispatcher admits a step only so |
 | `replaces` | See [replacements](#replacements) |
 
 - A step's command is found on its image's own PATH.
 - A step's runner writes its files group readable (0640), and the files the fetch restores are too, so steps of
   different users read each other's.
-- A recovery service runs its runtime's image alone and refuses a runtime with files.
+- A recovery service runs its runtime's image alone, and a runtime with files is refused for it.
 - A procedure that needs more than one image runs each step in the one it needs (`runtimeRef` per step) and hands
   the next step files in `/work`.
 - The procedures' tests and the offline replay run their containers with the same security context
@@ -253,7 +258,7 @@ A procedure whose points are deltas, such as the objects an append-only store ad
 | --- | --- |
 | Capture | A capture step reads where the data set's newest point ends as `$(chain.previousTo)` (empty before the first point). The coordinator reads it from the manifests through the broker (`POST /v1/chain`, its own identity only) |
 | Seal | The seal records both bounds in the manifest's checks `chain/from` and `chain/to` (short words of letters, digits and `:._+-`, never data). The Backup fails (`VerifyMismatch`) unless the point starts where the newest point ends; the coordinator decides that once, before the seal begins |
-| Restore, in every mode | Fails the same way before it fetches anything, unless the point before it in the repository ends where it starts. So a gap or an overlap in the chain is never silent |
+| Restore, in every mode | Fails the same way before it fetches anything, unless the point before its point in the repository ends where its point starts. So a gap or an overlap in the chain is never silent |
 | The first point, and the oldest point a retention keeps | Starts where its capture says (the day its history begins, say) |
 | `into` | Fails, since it moves one point |
 
@@ -262,10 +267,10 @@ oldest first.
 
 ## A Restore
 
-For every tier rule `restoreTests: [{every, select: [latest]}]` the scheduler creates one `Restore` in mode `drill` per slot
-for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission accepts
-these from the coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same way. The
-modes `beside` and `recover` are described with [restore admission](procedure-restore-admission.md).
+For every tier rule `restoreTests: [{every, select: [latest]}]` the coordinator creates one `Restore` in mode `drill`
+per slot for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission
+accepts these from the coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same
+way. The modes `beside` and `recover` are described with [restore admission](procedure-restore-admission.md).
 
 1. **Catalog.** The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`, its own identity
    only).
@@ -273,7 +278,8 @@ modes `beside` and `recover` are described with [restore admission](procedure-re
    the steps' evidence, writes the files the capture steps wrote into `/point` themselves onto a Restore-owned run
    volume, and then serves the point's artifacts to the steps that read them ([streams](#streams)). The broker grants
    the point only while an unfinished Restore of the DataSet names it.
-3. **Prepare.** A procedure's optional [`prepare` steps](#prepare-steps) run beside the fetch, before the target.
+3. **Prepare.** A procedure's optional [`prepare` steps](#prepare-steps) run while the fetch runs, before the target
+   starts.
 4. **Target.** The target needs nothing of the point, so it starts while the fetch runs. The coordinator starts the
    target profile's private services (`ClusterRecoveryService`: a runtime, generated credentials, a request-scoped
    volume, readiness and outputs) as `yoink-target`, each after its [isolation check](#the-isolation-check). A
@@ -301,41 +307,41 @@ and the Restore records that registration's DataSet UID in `status.pointDataSetU
 
 ### Prepare steps
 
-Prepare steps run as `yoink-prepare` and without the run volume, so they never see the point.
+Prepare steps run as `yoink-prepare` and without the run volume, so they cannot read the point.
 
 - Each may read the store's live credential through a `prepareBindings` grant, as a capture binding reads its source.
-- Its `secret` outputs are files of `/work`, or for at most one of them the step's standard output, as the program
-  prints it, for a tool that writes no file; at most 1 KiB each.
+- A prepare step's `secret` outputs are files of `/work`, or for at most one of them the step's standard output, as
+  the program prints it, for a tool that writes no file; at most 1 KiB each.
 - The outputs leave the step's container only encrypted with age to the run's own recipient, whose identity the
   coordinator keeps in the journal.
 - The coordinator opens them and keeps them in an immutable Secret of the Restore per prepare step, labelled as the
-  target's. It goes with the target, as do the run's identity and the credential's copy.
+  target's. That Secret is removed with the target, as are the run's identity and the credential's copy.
 - A `RecoveryService` mounts the secrets it names with `files[].prepared` (a projected volume of those Secrets,
   read-only).
 
 ### The isolation check
 
 Before a service starts, the first init container of its Pod, `yoink isolation-check` from the platform's image,
-proves from inside the target that it can change no other system. The
-[security model](../security-model.md#restore-targets) describes the layers this check proves. Every connection must
-reach nothing within 2 s:
+proves from inside the target that the target can change no other system. The
+[security model](../security-model.md#restore-targets) describes the layers this check proves. Every connection
+attempt must reach nothing within 2 s:
 
 | Check | Probes |
 | --- | --- |
 | `dns-udp`, `dns-tcp` | A DNS query to the cluster's DNS servers: the coordinator's nameservers and the target's own `resolv.conf` |
 | `api-server` | A connection to the API server: the coordinator's and the one the kubelet names |
-| `<name>` | A connection to every endpoint of the coordinator's `--isolation-probe <name>=<host>:<port>` flags, on the addresses the coordinator resolved. The flag is repeatable, and at least one is needed, for example `--isolation-probe object-storage=s3.region.example:443`: what else a target must not reach, such as the infrastructure's API and object storage. The name is a lowercase DNS label other than the built-in ones |
+| `<name>` | A connection to every endpoint of the coordinator's `--isolation-probe <name>=<host>:<port>` flags, on the addresses the coordinator resolved. The flags name what else a target must not reach, such as the infrastructure's API and object storage. The flag is repeatable, and at least one is needed, for example `--isolation-probe object-storage=s3.region.example:443`. The name is a lowercase DNS label other than the built-in ones |
 | `service-account-token` | No ServiceAccount token may be mounted |
 
 The container's termination message is a JSON report of the checks' names, addresses and results. A check that
 reached anything, found a token, could not tell or left no readable report fails the Restore as `TargetNotIsolated`
 before any restore step runs. `status.isolation` records either outcome (`checkedAt`, `result` `Isolated` or
-`NotIsolated`, `message`, and each service's `checks`), and the target step's message says it.
+`NotIsolated`, `message`, and each service's `checks`), and the target step's message states the outcome.
 
 ### Recovery services of a namespace
 
 A `RecoveryTargetProfile` may name a `RecoveryService` of the DataSet's namespace (`kind: RecoveryService`) instead
-of a cluster's. Such a service may also:
+of a `ClusterRecoveryService`. Such a service may also:
 
 | Declare | What it gets |
 | --- | --- |
@@ -348,7 +354,7 @@ of a cluster's. Such a service may also:
 ### Records of finished restores
 
 <a id="restore-records"></a>Every Restore leaves a record that outlives it, whatever its mode (a restore test, a
-separate copy, an `into`, also as a switchover's data step) and whoever made its point. When a Restore ends, the
+`beside`, an `into`, also as a switchover's data step) and whoever made its point. When a Restore ends, the
 coordinator writes the record into the journal and only then reports the end in the Restore's status.
 
 | Property | Value |
@@ -367,7 +373,7 @@ coordinator writes the record into the journal and only then reports the end in 
 | `dataAgeSeconds` | From the point's time to the request, which is what a restore at that moment loses |
 | `phase`, `class`, `message` | How it ended, and the class and message of its outcome |
 | `point`, `backup` | The point and the run it lies in |
-| `target` | The store a separate copy made or an `into` wrote |
+| `target` | The store a `beside` made or an `into` wrote |
 | The whole `status.external` | For an external point ([external points](external-points.md)) |
 
 The DataSet's `status.restores` shows the newest 10 in short (`restore`, `mode`, `requestedBy`, `reason`, `tier`,
@@ -376,7 +382,7 @@ restore test and the newest restore a person asked for. The console lists them o
 **Finished restores**.
 
 No restore writes a record object into a repository. When the coordinator starts, it writes the record of every
-finished Restore that has none, as one that ended under an earlier version, with the time its outcome was recorded
+finished Restore that has none, such as one that ended under an earlier version, with the time its outcome was recorded
 as its end and in the order the restores ended.
 
 ## Replacements
@@ -422,7 +428,7 @@ recovery services and frozen runtimes stay as frozen.
 ### Replacement checks
 
 A replacement is checked structurally when a point restores (its artifacts, its target profile), and the coordinator
-also proves that it restores the points it takes over:
+also tests that the replacement restores the points it takes over:
 
 1. Each succeeded Backup records what its catalog froze: `status.procedure` (kind, namespace, name, UID, generation
    and spec SHA-256), `status.runtimes` (each frozen runtime's kind, namespace, name and image digest) and
@@ -431,13 +437,13 @@ also proves that it restores the points it takes over:
    data set the retained points (succeeded Backups) whose frozen generation or image the declaration replaces, as a
    restore would decide it. A runtime takes over only the points frozen with itself (its kind, namespace and name),
    never those of another runtime that shares the image.
-3. It starts a restore test of the oldest and of the newest of each replaced generation or image. The Restore's
+3. It starts a restore test of the oldest and of the newest point of each replaced generation or image. The Restore's
    `spec.replacementCheck` holds the declaration's kind, namespace, name and generation, what it replaces and which
-   point; the restore reviewer admits it from the coordinator only, never beside a tier rule.
+   point; restore admission admits it from the coordinator only, never beside a tier rule.
 4. One check runs at a time in the cluster. A data set whose tier runs no restore tests (`restoreTests` empty) is
    skipped, as its tier decides.
 
-A point the check restored stays as it was: it restores into the isolated target as every restore test does.
+A point the check restored stays as it was: the check restores into an isolated target as every restore test does.
 
 | Where | What it shows |
 | --- | --- |
@@ -470,20 +476,21 @@ check-deployment` refuses one that differs from what the build computes from the
 What the runs of a change test have in common:
 
 - **Identity.** The coordinator creates them under its own identity, like the tiers' restore tests. They carry
-  `spec.changeTest`: the digest and the platform image the steps run with. The restore reviewer admits it from the
-  coordinator only, in mode `drill` and beside no other record, and a recover only for a DataSet with the label.
-- **Names.** The restore test's and capture's name carries the digest, so content that did not change starts nothing. Only
-  the DataSets whose procedure's digest changed are tested, and a runtime or platform image that several procedures
-  share changes all of theirs.
+  `spec.changeTest`: the digest and the platform image the steps run with. Restore admission admits such a Restore
+  from the coordinator only, in mode `drill` and beside no other record, and a recover only for a DataSet with the
+  label.
+- **Names.** The restore test's and the capture's names carry the digest, so content that did not change starts
+  nothing. Only the DataSets whose procedure's digest changed are tested, and a runtime or platform image that several
+  procedures share changes the digests of all of them.
 - **The capture.** The Backup has the trigger `change-test` and the label `yoink-backup.org/scheduled: change-test`.
   It waits while another Backup of the DataSet runs, and while its namespace is held or a storage quota refuses
-  captures, as the scheduler's Backups do (served as the result `held` or `refused` of stage `capture` until it
+  captures, as scheduled Backups do (served as the result `held` or `refused` of stage `capture` until it
   starts). It counts for the history like any other Backup, but is kept while its restore test has not finished.
 - **The recover.** It carries the reason that names the change test. The restore test runs first and then the recover
   steps, so a change of the recover steps is proven too. It holds and checks no stopped workload, since the
   fixture's app may run.
-- **A newer digest** stops the captures and restore tests of an older one that still run, through the normal stop (reason
-  `superseded by digest <digest>`), which releases their copies.
+- **A newer digest** stops the captures and restore tests of an older one that still run, through the normal stop
+  (reason `superseded by digest <digest>`), which releases their copies.
 - **Deadline.** Each step is bounded by the list deadline.
 - **Record.** Every Restore of External points records `status.procedureDigest` and `status.stepImage` before its
   first step.
@@ -500,11 +507,11 @@ The leader serves:
 | Measure | Labels |
 | --- | --- |
 | `yoink_procedure_tested` (1) | `namespace`, `data_set`, `procedure`, `digest`, `restore`, `stage`, `result`. `stage` is `capture` (its `restore` is the Backup's name) or `drill`; `result` is `running`, `succeeded`, `failed`, `superseded` or `stopped` |
-| `yoink_procedure_test_started_timestamp_seconds`, `yoink_procedure_test_finished_timestamp_seconds` | The same labels but the result |
+| `yoink_procedure_test_started_timestamp_seconds`, `yoink_procedure_test_finished_timestamp_seconds` | The same labels without `result` |
 
 ## Why a step failed
 
-A failed step, Backup and procedure Restore name a class of the platform's failure catalog (`internal/failure`) in
+A failed step, Backup and procedure Restore each name a class of the platform's failure catalog (`internal/failure`) in
 `reason`, which the console, the command line and the MCP server explain in the same plain words.
 
 | Class | The platform finds it from |
@@ -535,11 +542,12 @@ failures: [{class: AuthenticationFailed, pattern: "password authentication faile
 ## What a step logged
 
 A procedure step's tool writes its standard error to the step container's own; its standard output carries the
-backup's data and goes only where the procedure says. The cluster's log shipper drops the container `step` of the
-step Pods and every container of a Restore's target service, so neither reaches the cluster's log store.
+backup's data and goes only where the procedure says. The cluster's log shipper drops the logs of the container
+`step` of the step Pods and of every container of a Restore's target service, so neither reaches the cluster's log
+store.
 
-Once an attempt ended, or when its run ends, and before the coordinator removes its Pod, it keeps the log of the
-attempt's tool or service container as a `StepLog` of the [archive API](archive-api.md):
+Once an attempt ended, or when its run ends, the coordinator keeps the log of the attempt's tool or service container
+as a `StepLog` of the [archive API](archive-api.md), before it removes the attempt's Pod:
 
 | Property | Value |
 | --- | --- |
@@ -562,9 +570,9 @@ role a deployment gives it, as RBAC rules:
 | `namespace` | The rules of its Role of the same name in its one namespace (the coordinator's journal, for example) |
 | `subjects` | The verbs on the deployment's subject and input kinds |
 
-The tests hand the code they test recorded clients that name the roles whose code it is
-(`internal/permissions/recorded`; code several components run names each of them), and every package fails on a
-request its roles' declarations do not grant.
+The tests give the code under test recorded clients that name the roles the code runs as
+(`internal/permissions/recorded`; code that several components run names each of their roles), and a package's tests
+fail on a request that its roles' declarations do not grant.
 
 `yoink permissions` prints all roles with the build's version, and the image holds that document at
 `/permissions.yaml`. So a deployment's pin step can read the declaration of exactly the version it pins and check its
@@ -576,9 +584,9 @@ roles against it.
 yoink check-deployment --image <ref> [<file>]
 ```
 
-The command checks a deployment's rendered manifests against the build before the deployment runs it. It prints a
-line per container that fits and fails with every one that does not. So a deployment that runs it with the binary of
-exactly the image it pins learns of a chart that does not fit before it deploys.
+The command checks a deployment's rendered manifests against the build before the deployment runs that build. It
+prints a line per container that fits and fails, naming every container that does not. So a deployment that runs the
+command with the binary of exactly the image it pins learns of a chart that does not fit before it deploys.
 
 | It checks | Against | Fails |
 | --- | --- | --- |

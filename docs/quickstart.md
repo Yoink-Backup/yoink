@@ -13,12 +13,13 @@ You need:
 
 - `kind`, `kubectl`, `helm`, a container runtime and `age-keygen` of the [age](https://age-encryption.org) tool;
 - a clone of the repository, whose `procedures/` and `examples/` the commands below name, at the commit you install;
-- the `yoink` program of the same snapshot build on your workstation: the binaries of every platform are the artifact of
-  the build's workflow run, and the image `ghcr.io/yoink-backup/yoink:main-<short commit>` holds the linux/amd64 one at `/yoink`
-  ([releasing](releasing.md)).
+- the `yoink` program of the same snapshot build on your workstation: the binaries of every platform are the artifact
+  of the build's workflow run, and the image `ghcr.io/yoink-backup/yoink:main-<short commit>` holds the linux/amd64 one
+  at `/yoink` ([releasing](releasing.md)).
 
 Commands that use placeholders in angle brackets need your values: `<short commit>` names the snapshot build you
-install, whose chart has the version `0.0.0-main.g<short commit>` (see [Install and upgrade](operations.md#install-and-upgrade)).
+install, whose chart has the version `0.0.0-main.g<short commit>` (see
+[Install and upgrade](operations.md#install-and-upgrade)).
 
 !!! warning
     The lab keeps its keys in plain Secrets and its "escrow" key on your disk. It is a lab: never put real data into it.
@@ -69,8 +70,8 @@ kubectl -n yoink-system create secret generic yoink-archive-seed --from-literal=
 
 !!! note
     The server's certificate must be one the components and your workstation trust. Issue it from a lab CA that the
-    images trust, or use a server name with a public certificate, and add the CA to your workstation's trust store for the
-    offline restore.
+    images trust, or use a server name with a public certificate, and add the CA to your workstation's trust store for
+    the offline restore.
 
 ## Make the escrow key
 
@@ -171,8 +172,8 @@ are covered separately. It:
 2. copies the point from the primary S3 server to the secondary with the copier;
 3. stops the primary server, deletes the cluster and removes the plaintext capture;
 4. restores from the secondary server in a clean directory, over TLS, with a read-only credential and the escrowed key;
-5. replays the point into a new PostgreSQL server and queries that server: the two committed orders must be there, the rolled-back one
-   not;
+5. replays the point into a new PostgreSQL server and queries that server: the two committed orders must be there,
+   the rolled-back one not;
 6. prints the point ID and the time from loss to that query, and cleans up.
 
 ### Hand the recovery to another operator

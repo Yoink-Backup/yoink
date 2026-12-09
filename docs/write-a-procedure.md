@@ -17,9 +17,9 @@ You write a procedure as chart values under `procedureCatalog`. The chart render
 
 ## 1. Declare the runtime
 
-A runtime is the image a step runs in: an upstream image, such as the store's own, pinned by digest, with the files
-your steps need. Here it is the PostgreSQL image, which holds `pg_dump`, `pg_restore` and `psql`, with one SQL file mounted at
-`/procedure`.
+A runtime is the image a step runs in: an upstream image, such as the store's own, pinned by digest, with the files your
+steps need. Here it is the PostgreSQL image, which holds `pg_dump`, `pg_restore` and `psql`, with one SQL file mounted
+at `/procedure`.
 
 ```yaml
 procedureCatalog:
@@ -54,10 +54,10 @@ procedure's SQL files too).
 
 For your store, replace the digest and registry with your tool's upstream image and the items with your scripts.
 
-The recipe declares two more runtimes in `sharedRuntimes`: `postgres-17-server`, the same image without
-files, which the recovery service below runs with the image's own entrypoint, and `python-3`, the upstream Python image with
-the procedure's `compare.py` at `/procedure`, which the last verify step runs in. Declare each image your steps or
-services name as a runtime of its own, as above.
+The recipe declares two more runtimes in `sharedRuntimes`: `postgres-17-server`, the same image without files, which the
+recovery service below runs with the image's own entrypoint, and `python-3`, the upstream Python image with the
+procedure's `compare.py` at `/procedure`, which the last verify step runs in. Declare each image your steps or services
+name as a runtime of its own, as above.
 
 ## 2. Give the steps the store's credential
 

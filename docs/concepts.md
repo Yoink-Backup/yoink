@@ -57,14 +57,15 @@ them, such as the snapshots a store's provider takes on its own schedule.
     DataSet does. A DataSet stays Sealed or External for good.
 
 - With an **observed** data set, the alert on your backups' age also covers a backup someone else makes: the reader
-  reads the age of the newest point at the source and serves it as a metric beside the interval you expect. The one source so far is
-  `objectPrefix`, the newest object under a prefix of a bucket
+  reads the age of the newest point at the source and serves it as a metric beside the interval you expect. The one
+  source so far is `objectPrefix`, the newest object under a prefix of a bucket
   ([reference](reference/copier-and-age-reader.md#observed-data-sets)).
 - An **ExternalPointPolicy** declares how Yoink! observes the points a provider makes of every store of a kind. The
   policy names the stores, a procedure whose `list` action lists the points with the provider's own tool, and the
   credential the listing runs with. Enrollment registers one External DataSet per store beside the store's Sealed one.
-  The coordinator records in each External DataSet how many points there are, how old the newest is, where they lie
-  and the schedule the provider follows; the coordinator reads that schedule and never sets it ([reference](reference/external-points.md)).
+  The coordinator records in each External DataSet how many points there are, how old the newest is, where they lie and
+  the schedule the provider follows; the coordinator reads that schedule and never sets it
+  ([reference](reference/external-points.md)).
 
 ## How a backup is made
 
@@ -83,8 +84,8 @@ image for any store ([Procedures](procedures.md)):
 A step is one command in one runtime. Steps hand each other files in `/work`. Neither the procedure nor the app
 operator names a Secret.
 
-The **coordinator** (`yoink coordinator`) makes the scheduled backups. For every registered DataSet and every slot of its
-tier's interval it:
+The **coordinator** (`yoink coordinator`) makes the scheduled backups. For every registered DataSet and every slot of
+its tier's interval it:
 
 1. creates one **Backup**;
 2. freezes the declarations the run uses (procedure, runtimes, grants, target profile) into an immutable catalog;
@@ -109,10 +110,10 @@ database plus the changed chunks.
     and the range (`zstd` with a level, or `none`), and a procedure or a DataSet chooses within it
     ([reference](reference/repository.md#chunks-and-compression)).
 
-A procedure or a runtime that changes may declare its earlier generations or images replaced (`replaces`), so the
-points taken with them restore with the new one. The coordinator verifies each replacement: it restore-tests the oldest and
-the newest retained point of every replaced generation or image of every data set, one at a time, and records the
-results on the declaration's status (condition `ReplacementsVerified`).
+A procedure or a runtime that changes may declare its earlier generations or images replaced (`replaces`), so the points
+taken with them restore with the new one. The coordinator verifies each replacement: it restore-tests the oldest and the
+newest retained point of every replaced generation or image of every data set, one at a time, and records the results on
+the declaration's status (condition `ReplacementsVerified`).
 
 ## Where backups go
 
@@ -127,8 +128,8 @@ results on the declaration's status (condition `ReplacementsVerified`).
 | `BackupTier` | cluster | What an app operator chooses: an interval (`captureEvery`), a plan, a retention strategy and restore-test rules |
 
 The chart renders them from its values. This is the placement of the [quickstart](quickstart.md)'s lab
-([examples/kind/values.yaml](../examples/kind/values.yaml)): a backup every six hours, two copies of every point in two failure
-domains, each kept for a day, and a daily restore test of the latest point.
+([examples/kind/values.yaml](../examples/kind/values.yaml)): a backup every six hours, two copies of every point in two
+failure domains, each kept for a day, and a daily restore test of the latest point.
 
 ```yaml
 storageCatalog:
@@ -222,12 +223,12 @@ A **restore test** is a Restore in mode `drill`. The coordinator schedules resto
 
 1. The coordinator fetches the point (`yoink-fetch`).
 2. The coordinator runs the procedure's `prepare` steps.
-3. The coordinator starts the services of the **target profile** (`RecoveryTargetProfile`, `ClusterRecoveryTargetProfile`): the
-   **recovery services** (`RecoveryService`, `ClusterRecoveryService`), each one Pod on a request-scoped volume with
-   generated credentials.
+3. The coordinator starts the services of the **target profile** (`RecoveryTargetProfile`,
+   `ClusterRecoveryTargetProfile`): the **recovery services** (`RecoveryService`, `ClusterRecoveryService`), each one
+   Pod on a request-scoped volume with generated credentials.
 4. Before a service starts, the service's first init container runs `yoink isolation-check`, which proves from inside
-   the target that the target reaches no DNS server, no API server and none of the endpoints you name. A target that reaches
-   anything fails the restore as `TargetNotIsolated` before any data is restored
+   the target that the target reaches no DNS server, no API server and none of the endpoints you name. A target that
+   reaches anything fails the restore as `TargetNotIsolated` before any data is restored
    ([security model](security-model.md#restore-targets)).
 5. The coordinator runs the `restore` and `verify` steps against the services.
 
