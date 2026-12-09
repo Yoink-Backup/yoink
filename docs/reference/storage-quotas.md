@@ -31,45 +31,45 @@ Each namespace of `namespaces` has the whole limit for itself.
 A quota counts stored bytes:
 
 - what the platform's own repositories hold of the scope: all copies at all sites, compressed and encrypted, as the
-  age reader measures them (`yoink_stored_bytes`);
+  reader measures them (`yoink_stored_bytes`);
 - every object of the scope's data sets, also those of a data set whose DataSet is deleted, since they stay locked.
 
-It never counts points the platform did not make. An `External` data set's points show their size, where its lister
-reports one in `status.external` (`storedBytes`, `resource.location`), as a place of class `External`, and count
+A quota never counts points the platform did not make. Where an `External` data set's lister reports a size,
+`status.external` shows it (`storedBytes`, `resource.location`) as a place of class `External`. The points count
 toward no quota.
 
 ## Which quota binds
 
-All quotas that apply to a data set apply at once: every cluster quota, every namespace quota that names its namespace
-or none, and its own.
+All quotas that apply to a data set apply at once: every cluster quota, every namespace quota that names the data
+set's namespace or none, and the data set's own.
 
 - Of each level, the quota with the least room left (limit less use) shows in the DataSet's `status.storage.quotas`.
-- The one with the least room of all carries `binding: true`.
+- The quota with the least room of all carries `binding: true`.
 - Room decides, not the limit's size: a namespace's 100 GiB of which 95 are used binds before a data set's own 20 GiB
   of which 5 are used.
 - No quota at a level is no limit there. No quota at all leaves `quotas` empty: unlimited.
 
 ## States and enforcement
 
-A scope is `Ok`, `Warning` from 80 % of its limit and `Exceeded` from 100 %. Nothing is ever deleted. With
+A scope is `Ok`, `Warning` from 80 % of its limit and `Exceeded` from 100 %. A quota deletes nothing. With
 `enforcement: Warn` backups go on in every state. With `enforcement: Refuse` an exceeded quota refuses, in its scope:
 
 | What is refused | How it shows |
 | --- | --- |
-| Scheduled captures | The scheduler creates no Backup for the slot. It records `status.refusedBackup` (class `StorageQuotaExceeded`) and an Event `BackupRefused` on the DataSet, whose `status.storage.captureRefused` names the quota |
-| A person's Backup | It fails before it starts, with the same class and message |
+| Scheduled captures | The coordinator creates no Backup for the slot. It records `status.refusedBackup` (class `StorageQuotaExceeded`) and an Event `BackupRefused` on the DataSet, whose `status.storage.captureRefused` names the quota |
+| A person's Backup | The Backup fails before it starts, with the same class and message |
 | The enrollment of new data sets, for a cluster's or namespace's quota | The subject's state is `StorageQuotaExceeded` in `yoink preview-enrollment` and `yoink_enrollment_subject`, and no DataSet is made. Registered data sets stay registered |
 
-Restores and restore tests are never refused.
+A quota never refuses a restore or a restore test.
 
 !!! note
     A quota refuses only on a measurement at most three hours old. When the reader cannot list a repository, or the
-    coordinator cannot read the reader, backups go on and `YoinkSizesStale` or `YoinkQuotasNotEvaluated` fires.
+    coordinator cannot reach the reader, backups go on and `YoinkSizesStale` or `YoinkQuotasNotEvaluated` fires.
 
 ## Who evaluates
 
 The coordinator's leader reads the reader's findings (`--reader <address>`, the chart's `backup-reader` Service) once
-a minute, before it schedules. It writes a status only when it changed:
+a minute, before it schedules. It writes a status only when that status changed:
 
 | Status | Content |
 | --- | --- |
@@ -85,7 +85,7 @@ Without `--reader` (the chart's `reader.enabled: false`) no size is recorded and
 
 ## Metrics
 
-The coordinator serves these families. All but the last two carry the same labels:
+The coordinator serves the metric families below. All but the last two carry these labels:
 
 | Label | Value |
 | --- | --- |
@@ -101,7 +101,7 @@ The coordinator serves these families. All but the last two carry the same label
 | `yoink_quota_projected_bytes` | The stored bytes the scope is expected to hold once as much expires as is written (the sum of its data sets' `yoink_projected_stored_bytes`) |
 | `yoink_quota_refusing` | 1 while the quota refuses new captures: `Refuse` and exceeded |
 | `yoink_quota_evaluated_timestamp_seconds` | When the quotas were last evaluated (no labels) |
-| `yoink_quota_pending` | 1 while the coordinator waits for the age reader's first poll before it evaluates the quotas (the reader answers 503 with the header `Yoink-Findings-State: not-polled` until then); 0 once it has (no labels) |
+| `yoink_quota_pending` | 1 while the coordinator waits for the reader's first poll before it evaluates the quotas (the reader answers 503 with the header `Yoink-Findings-State: not-polled` until then); 0 once it has evaluated them (no labels) |
 
 ## Alerts
 

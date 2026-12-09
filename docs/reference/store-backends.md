@@ -2,18 +2,19 @@
 
 ## Overview
 
-Every repository is one bucket (or container) of a write-once object storage, its `BackupStore`, which names the driver
-that reaches it in `spec.backend.driver`: `s3`, `azureBlob` or `gcs`. This page says what the platform asks of a
-backend, which S3-compatible backends qualify, and which key each driver takes.
+Every repository is one bucket (or container) of a write-once object storage. Its `BackupStore` names the driver that
+reaches it in `spec.backend.driver`: `s3`, `azureBlob` or `gcs`. This page lists what the platform asks of a backend,
+which S3-compatible backends qualify, and which key each driver takes.
 
 Every part of the platform uses only the drivers' common interface (`internal/store`): the broker, the copier, the
-reader, the restore tests, the archive API's catalog, the recovery bundle and `yoink --offline`. So the copies of one plan may
-lie on backends of different kinds, and the copier copies between any two drivers, streaming, with its bounded object
-workers.
+reader, the restore tests, the archive API's catalog, the recovery bundle and `yoink --offline`. So the copies of one
+plan may lie on backends of different kinds, and the copier copies between any two drivers, streaming, with its
+bounded object workers.
 
 ## What the platform asks of a backend
 
-The platform asks five things of a backend, which each driver declares as its capabilities:
+The platform asks five things of a backend, the first five rows below. Each driver declares them as its capabilities,
+together with the three properties in the last rows:
 
 | Capability | Why | `s3` | `azureBlob` | `gcs` |
 | --- | --- | --- | --- | --- |
@@ -49,8 +50,8 @@ A driver that lacked one of the five would fail every tier whose plan names its 
 
 One tier's copies may lie on three kinds of backends: here the capture copy on S3 at the cluster's site, and copies
 of it on Azure Blob and Google Cloud Storage, each in a failure domain of its own. Each site holds the store classes the
-platform needs at a copy's site: the points, the objects that points reference and the restore tests' records. The
-other two sites' stores look alike, with their own buckets.
+platform needs at a copy's site: the points, the objects that points reference and the restore tests' records. Each
+site's objects and records stores look like its points store, with their own buckets.
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2
@@ -125,11 +126,12 @@ spec:
 | Who | Does what |
 | --- | --- |
 | The broker | Writes the capture copy through grants of the S3 store. The capture site's driver is the broker's (`--driver`), so a plan whose capture copy lies on Azure or Google Cloud Storage works alike |
-| The copier | Copies each point from it to the Azure container and the Google Cloud Storage bucket, the third from the second when the first is unreachable |
+| The copier | Copies each point from the capture copy to the Azure container and the Google Cloud Storage bucket, and the Google Cloud Storage copy from the Azure copy when the capture copy is unreachable |
 | A restore | Reads whichever copy it names |
 | `yoink --offline` | Restores from a copy on any of the three through its driver, without the platform ([restore without the platform](restore-without-the-platform.md)) |
 
-`internal/e2e` runs both paths against VersityGW, Azurite and the Google Cloud Storage stand-in.
+`internal/e2e` tests the platform's path and the offline restore against VersityGW, Azurite and the Google Cloud
+Storage stand-in.
 
 ## S3-compatible backends
 
@@ -154,7 +156,7 @@ The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT 
     the checksum takes a corrupted part. Before you place copies on an unverified backend, test those two requests and
     its lock against it. The chart warns (it does not refuse) when a BackupStore of the `s3` driver names an endpoint
     below a host of `storageCatalog.unverifiedBackends` (by default Backblaze B2's and Wasabi's); add the hosts of your
-    own unverified installations, such as a Ceph RGW or a StorageGRID, which no endpoint gives away.
+    own unverified installations, such as a Ceph RGW or a StorageGRID, which the endpoint's host does not reveal.
 
 ## Keys of each driver
 
@@ -213,5 +215,6 @@ granted a custom role on the site's bucket alone (an IAM condition or a bucket-l
 - None of them has `storage.objects.delete` on a repository, `storage.objects.setRetention`,
   `storage.objects.overrideUnlockedRetention` or any `storage.buckets.*` permission.
 - A `COMPLIANCE` retention can be extended but neither shortened nor removed by anyone.
-- Create the bucket with object retention enabled (only its creation can) and Object Versioning on. A locked bucket
-  retention policy of the store's days besides is a floor that holds even an object written without a lock.
+- Create the bucket with object retention enabled (it can be enabled only at creation) and Object Versioning on. A
+  locked bucket retention policy of the store's days besides is a floor that holds even an object written without a
+  lock.

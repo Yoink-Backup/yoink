@@ -4,7 +4,7 @@
 
 Yoink! brings the program, its components and the chart. It brings no object storage, no network plugin, no identity
 provider and no key escrow: those are your platform's, the **hosting**'s. This page lists what the hosting must provide
-and why, so that you can check a platform before you install. Each requirement names what fails without it.
+and why, so that you can check a platform before you install.
 
 ## Object storage
 
@@ -24,9 +24,9 @@ You need write-once object storage that one of the drivers reaches, with these e
 - A `BackupStore` endpoint must be an `https://` base URL.
 
 !!! warning
-    A lock that a key can lift is not enough: S3's governance mode, an unlocked Azure policy, a retention other than
-    compliance, a bucket without a default lock or a lock shorter than the retention. A key that can delete or shorten a
-    lock defeats the boundary that no key in a cluster can delete a backup.
+    Not enough are a lock that a key can lift (S3's governance mode, an unlocked Azure policy, a retention other than
+    compliance), a bucket without a default lock and a lock shorter than the retention. A key that can delete or
+    shorten a lock defeats the boundary that no key in a cluster can delete a backup.
 
 ### Buckets
 
@@ -73,9 +73,9 @@ storageCatalog:
 
 A **site** is a failure domain: a region, a zone or another provider. Declare each as a `BackupSite` with its stores.
 
-- A plan's `requiredIndependentDomains` says how many failure domains must hold a complete copy. The reader alerts
-  when fewer do.
-- Put at least one copy outside the cluster's own region if you need to survive its loss.
+- A plan's `requiredIndependentDomains` says how many failure domains must hold a complete copy. The reader's
+  metrics show when fewer do.
+- Put at least one copy outside the cluster's own region if the backups must survive that region's loss.
 
 ## Keys
 
@@ -91,8 +91,8 @@ Give every identity its own key per site, as narrow as your storage allows
 | Archive API log identity | Read and write the log bucket | Read a repository |
 | Restore identity | Read the repositories, from anywhere | Hold a standing key: issue it short-lived when a person needs it |
 
-Each key is a Secret of the chart's namespace, named in the chart's `keys` values. How the Secrets get there is yours:
-an external secrets operator, a sealed secret or your provisioning tool.
+Each key is a Secret of the chart's namespace, named in the chart's `keys` values. How the Secrets get there is your
+choice: an external secrets operator, a sealed secret or your provisioning tool.
 
 | Value | Default Secret | Keys of the Secret |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ an external secrets operator, a sealed secret or your provisioning tool.
 | `keys.archive` | `yoink-archive-key` | The log bucket's key as the capture site's driver needs it: `access_key` and `secret_key`, or an Azure identity's `tenant_id`, `client_id` and `client_secret` |
 
 The chart mounts a site key Secret as one directory per site holding `access_key` and `secret_key`. The components
-read them at every use, so a rotated key needs no restart.
+read the keys at every use, so a rotated key needs no restart.
 
 ## Escrow
 
@@ -113,8 +113,8 @@ organisation's password manager, a hardware token or a vault you can reach when 
 restore needs only that key, a short-lived reading key for the buckets and the `yoink` binary.
 
 !!! note
-    The cluster derives the namespaces' keys for restore tests from a restore master secret. Keep that secret in the
-    cluster's secret store; it never decrypts a point for a person outside a restore test.
+    The broker derives the namespaces' keys, with which the cluster's restores and restore tests decrypt, from a
+    restore master secret. Keep that secret in the cluster's secret store.
 
 ## Subject kinds
 
@@ -125,7 +125,7 @@ them, every kind alike. For each kind you provide:
 | You provide | Where |
 | --- | --- |
 | Exactly the verbs on the kind that the components declare, and nothing on other kinds | `internal/permissions/declared`, the `subjects` of each role |
-| The kinds the enrollment and the restore reviewer list cluster-wide | The chart's `enrollment.clusterSubjectReads` |
+| The kinds the enrollment and restore admission list cluster-wide | The chart's `enrollment.clusterSubjectReads` |
 | A procedure that backs the kind up and restores it, yours or a shipped one | [Procedures](procedures.md) |
 | A grant that says which Secret holds its credential, and a binding format | [Concepts](concepts.md) |
 
@@ -179,18 +179,18 @@ networkPolicy:
   objectStorage: {cidrs: [192.0.2.0/24]}                          # so they take these addresses as CIDRs
 ```
 
-Name your object storage and your cloud API among the probes, for example.
+Name your object storage and your cloud API among the probes.
 
 ## Certificates
 
 The archive API (`yoink api`) is an aggregated API server behind an `APIService`, and restore admission is a validating
-webhook. Both need a serving certificate whose CA the API server trusts. The chart issues them with cert-manager from a
-CA of its own namespace, which cert-manager's CA injector writes into the APIService and the webhook configurations, so
-install cert-manager first.
+webhook. Both need a serving certificate whose CA the API server trusts. The chart has cert-manager issue the
+certificates from a CA in the chart's namespace, and cert-manager's CA injector writes that CA into the APIService and
+the webhook configurations, so install cert-manager first.
 
 ## Console sign-in
 
-The web console (`web`) holds no identity of its own: every request acts with the person's Kubernetes token.
+The console (`yoink web`) holds no identity of its own: it makes every request with the person's Kubernetes token.
 
 - Put your sign-in proxy in front of it: `web.ingress` with your ingress's annotations, or your own route to the
   Service `web.service.name`.
@@ -201,7 +201,7 @@ Without the proxy the console answers every request with 401.
 
 ## Monitoring
 
-The components serve Prometheus metrics. Both of the chart's monitoring objects are off by default:
+The components serve Prometheus metrics. Both kinds of the chart's monitoring objects are off by default:
 
 | Value | Renders |
 | --- | --- |
@@ -215,7 +215,7 @@ arrive and a store whose lock is wrong go unnoticed.
 ## Install order
 
 The chart orders its objects for Argo CD with `argocd.argoproj.io/sync-wave` annotations. A tool without sync waves
-must apply them in the same order:
+must apply the objects in the same order:
 
 1. The CRDs (`crds.annotations`) and the platform's namespaces. With `crds.install: false`, apply the build's
    `crds.yaml` before the release ([the custom resources](operations.md#the-custom-resources)).
@@ -226,4 +226,4 @@ must apply them in the same order:
 
 - [Quickstart](quickstart.md): a hosting of all of this on one kind cluster.
 - [Security model](security-model.md): what each requirement protects.
-- [Reference](reference/restore-without-the-platform.md): the offline restore.
+- [Restore without the platform](reference/restore-without-the-platform.md): the offline restore.

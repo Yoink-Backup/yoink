@@ -6,7 +6,7 @@
 the forms and API that start and stop runs, and an MCP server. Every request acts with the signed-in person's own
 Kubernetes credential, so the cluster's RBAC and admission decide what they see and do.
 
-| Form | Command | Serves |
+| Console | Command | Serves |
 | --- | --- | --- |
 | A cluster's console | `yoink web --cluster <name>` | The local cluster's status at `/`, the same view as JSON at `GET /api/v1/status`, and the cluster's MCP server at `POST /mcp` |
 | A fleet console | `yoink web --fleet /etc/yoink/clusters.json` | Every cluster's status in one place, each cluster under `/clusters/<name>/`, and each cluster's MCP server at `POST /clusters/<cluster>/mcp` |
@@ -34,8 +34,8 @@ The inventory is a JSON array with one object per cluster. It is public connecti
 | `kubeContext` | The chart fills it in from `web.fleet.kubeContextFormat` where the entry sets none |
 | `logExplore` | Optional, such as `{"origin":"https://grafana.example.org","dataSource":"loki"}`; the chart fills it in from `web.fleet.logExplore` where the entry sets none |
 
-The chart writes the inventory from `web.fleet.clusters` (`web.fleet.enabled`) and runs the console in a namespace of
-its own with `web.namespace`.
+The chart renders the inventory from `web.fleet.clusters` (`web.fleet.enabled`) and deploys the console into a
+namespace of its own with `web.namespace`.
 
 - Each request uses the signed-in operator's credential against the selected APIs.
 - Cluster and namespace filters apply to both the HTML and `GET /api/v1/status`.
@@ -108,8 +108,8 @@ see on them.
   failed. Sizes last measured over three hours ago are marked as not current.
 - **Finished restores** come from the [records](procedure-runs.md#restore-records) the DataSet's status keeps after
   their Restores are deleted.
-- **A failed run** and each failed step say what happened and what to do, from the failure class the platform records
-  and its shared catalog, besides the platform's own message.
+- For **a failed run** and each failed step the page says what happened and what to do, from the failure class the
+  platform records and its shared catalog, besides the platform's own message.
 
 ### Observed data sets
 
@@ -120,7 +120,7 @@ a color only when a person should act:
 | State | When |
 | --- | --- |
 | `Listing failed`, `Schedule off`, `No point` | As named |
-| `Overdue` | The newest point is older than one and a half of the maker's interval |
+| `Overdue` | The newest point is older than one and a half times the maker's interval |
 | `Points removed early` | For one hour after the listing detects an increase; the total stays on the data set |
 
 ### Recovery points
@@ -137,10 +137,10 @@ the repositories hold. So a point stays listed after its Backup is gone and afte
 Per site, **Stored** is what the site holds for the copy, every chunk it needs in full, and **Only this point** what
 no other point of the data set there shares.
 
-**Downloads.** A person who may download the point (`get` on `recoverypoints/download` in its namespace) downloads
-each file, and all of them as one tar, at `.../points/<run>/download` (`?path=<file>` for one). The console streams it
-from the archive API in ranges with their sign-in, holding nothing, and checks it against the file's SHA-256. Anyone
-else reads which right they lack and, where `web.rightHolders` names it
+**Downloads.** A person who may download the point (`get` on `recoverypoints/download` in its namespace) can download
+each file, or all of them as one tar, at `.../points/<run>/download` (`?path=<file>` for one). The console streams
+each file from the archive API in ranges with the person's sign-in, holding nothing, and checks it against the file's
+SHA-256. Anyone else reads which right they lack and, where `web.rightHolders` names it
 (`get recoverypoints/download.archive.yoink-backup.org`), the group that holds it.
 
 **Restore from a point.** The page offers **Test a restore** and **Restore a separate copy** only when a registered
@@ -155,13 +155,13 @@ are cluster-scoped, so the namespace does not narrow the list.
 
 ## Live updates
 
-Every page follows the platform through one server-sent event stream (`GET /events`) scoped like the page. The stream
+Every page updates from one server-sent event stream (`GET /events`) scoped like the page. For the stream the console
 watches the DataSets, Restores, Backups and the Jobs of their steps in that scope, with the person's token, from the
 versions the page was read at.
 
 - Without the stream for 5 s the scope bar says "Live updates interrupted · retrying" and relative times stop
-  counting. On reconnect the page reads itself again.
-- A resource the person may not watch is not followed.
+  counting. On reconnect the page's script fetches the page again.
+- A resource the person may not watch is not watched.
 
 ## Start and stop runs
 
@@ -192,15 +192,16 @@ A chosen point is one of the data set's Backups or of the repositories. A form:
   in it;
 - takes your reason, which the run shows. The reason is marked required exactly where the platform requires one: a
   separate copy;
-- shows the same from the command line, kubectl and MCP, and opens the run once sent.
+- shows how to do the same from the command line, with kubectl and through MCP, and opens the run's page once sent.
 
 A restore's form does more:
 
 - It asks the cluster for every right the restore admission asks of its requester, not only for creating Restores:
   updating the data set's store for any restore, and creating a store of its kind in its namespace for a separate
-  copy. It stays locked and names the rights you lack when one is missing. Stopping a restore asks for the store's
-  update as well.
-- It names both restores with what each does and touches, so you can change from one to the other.
+  copy. It stays locked and names the rights you lack when one is missing. Stopping a restore needs the right to
+  update the store as well.
+- It names both kinds of restore (a restore test and a separate copy) with what each does and touches, so you can
+  change from one to the other.
 - It lists the data set's sealed points to choose from, each with when it was sealed, its size and how its last
   restore test in the cluster ended.
 - It carries the UID and generation of the displayed DataSet. On submission, the console asks Kubernetes to dry-run

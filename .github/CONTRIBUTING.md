@@ -3,7 +3,7 @@
 ## Overview
 
 Contributions are welcome: bug reports, fixes, procedures for more kinds of data, documentation. This page says how a
-change gets in. Read [GOVERNANCE.md](GOVERNANCE.md) for who decides, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
+change is merged. Read [GOVERNANCE.md](GOVERNANCE.md) for who decides, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
 which applies to every space of the project.
 
 ## Before you start
@@ -26,7 +26,7 @@ python3 scripts/check_public_tree.py # nothing of one operator's internals in th
 python3 scripts/check_licenses.py    # every module's licence is allowed
 ```
 
-The kind lab in [docs/quickstart.md](../docs/quickstart.md) runs the whole platform on your machine.
+With the kind lab of [docs/quickstart.md](../docs/quickstart.md) you run the whole platform on your workstation.
 
 ## Pull requests
 

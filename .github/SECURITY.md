@@ -3,7 +3,7 @@
 ## Overview
 
 Yoink! holds the keys to restore a platform's data, so a weakness in it can expose or destroy that data. Report a
-suspected vulnerability privately, so that it is fixed before it is known.
+suspected vulnerability privately, so that it is fixed before it is publicly known.
 
 ## Report a vulnerability
 
@@ -24,6 +24,6 @@ them; run a current build.
 
 ## Scope
 
-In scope is everything in this repository: the program, its images, the Helm chart and the shipped procedures. A
+In scope is everything in this repository: the program, its image, the Helm chart and the shipped procedures. A
 weakness in a hosting's own setup (its object storage, network or identity provider) is the hosting's; the hosting
 contract ([docs/hosting-contract.md](../docs/hosting-contract.md)) says what Yoink! expects of it.

@@ -7,7 +7,7 @@ recovery assets, the runtimes' images and the recovery bundle.
 
 | Task | Command |
 | --- | --- |
-| [Check a retained boot or runtime asset](#verify-retained-recovery-assets) | The offline verifier |
+| [Check a retained boot or runtime asset](#verify-retained-recovery-assets) | `yoink --offline verify-asset` |
 | [Stage a declared runtime's image in the cluster](#acquire-a-declared-runtime-before-capture) | `yoink materialize-runtime` |
 | [Check or stage a recovered image on a workstation](#verify-a-recovered-procedure-image) | `yoink --offline verify-runtime`, `stage-runtime` |
 | [Keep the program and the runtime images beside the backups](#publish-the-bundle) | `yoink bundle` |
@@ -15,7 +15,7 @@ recovery assets, the runtimes' images and the recovery bundle.
 
 ## Verify retained recovery assets
 
-Use the offline verifier to check the publisher and content of a retained boot or runtime asset against an
+Use `yoink --offline verify-asset` to check the publisher and content of a retained boot or runtime asset against an
 independently provisioned key ([recovery asset approvals](../recovery-asset-approval.md)).
 
 ## Acquire a declared runtime before capture
@@ -35,7 +35,7 @@ The Job needs:
 - private writable staging storage;
 - each retained OCI medium mounted read-only.
 
-What it does:
+What `materialize-runtime` does:
 
 1. It tries `spec.image.sources` in declaration order. `--source-timeout` bounds each acquisition and verification
    attempt.
@@ -43,7 +43,7 @@ What it does:
    config and every layer while it builds the output layout.
 3. At the retained bundle entry it tries the mounted media in their supplied order.
 4. It discards an incomplete source.
-5. It prints the first verified layout path to stdout and reports each attempted source on stderr.
+5. It prints the path of the first verified layout to stdout and reports each attempted source on stderr.
 
 The caller owns the output directory and retains its blobs with the recovery point. Use a TLS registry DNS name for
 addresses that crane would otherwise contact over plain HTTP. The Job stages bytes only: restore execution uses its
@@ -70,7 +70,7 @@ yoink --offline verify-runtime --layout ./recovered-image --digest sha256:<manif
 
 ### Stage the image for import
 
-Give the workstation the recovered layouts in preference order and a private scratch directory on the recovery machine:
+Give the command the recovered layouts in preference order and a private scratch directory on the workstation:
 
 ```shell
 yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-media/image \
@@ -81,10 +81,10 @@ yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-
    standard error and stops at the first complete copy.
 2. It prints the new OCI layout path. The layout contains only the pinned image and is independent of subsequent
    changes to the source media.
-3. Import from the returned path and remove it after the restore test. Use access-controlled scratch throughout the import.
+3. Import from the printed path and remove the layout after the restore test. Use access-controlled scratch throughout the import.
 
-For a guest that imports OCI archives, add `--format oci-archive`. The returned directory then contains a private
-`image.tar`, which you import by its pinned manifest digest. The binary writes each distinct blob directly into the
+For a guest that imports OCI archives, add `--format oci-archive`. The printed directory then contains a private
+`image.tar`, which you import by its pinned manifest digest. The command writes each distinct blob directly into the
 archive as it verifies the bytes, so scratch space only needs to hold the archive. A failed source leaves no archive.
 Guest boot media, native replay commands and target isolation are supplied separately.
 
@@ -152,20 +152,20 @@ its lock ends and the next run writes it again ([store backends](store-backends.
 **When the bundle Job runs.** The coordinator's leader starts it in the journal namespace:
 
 - whenever a runtime's image or `replaces`, the platform's image, this configuration or the set of images that
-  succeeded points froze changes;
+  succeeded Backups froze changes;
 - a day after the last success (`every`);
 - an hour after a failure (`retryAfter`).
 
-The Job installs the program into the tool image and runs `yoink bundle` with the cluster's runtimes, the platform's
-image (and `extraImages`), and every image a succeeded Backup froze (`Backup.status.runtimeImages`) as `--require`. It
-needs no ServiceAccount token. A finished bundle Job goes with its Pod an hour after it ended
+The Job installs the program into its container of the tool image and runs `yoink bundle` with the cluster's runtimes, the platform's
+image (and `extraImages`), and every image a succeeded Backup froze (`Backup.status.runtimeImages`) as `--require`. The Job
+needs no ServiceAccount token. A finished bundle Job is removed with its Pod an hour after it ended
 (`ttlSecondsAfterFinished`).
 
 **What the coordinator records.**
 
 | Where | What |
 | --- | --- |
-| The ConfigMap `yoink-recovery-bundle` of the journal (`state.json`) | Each run: the bundle's directory and SHA-256, its images, what was missing, and per data set the frozen images the stores lack. It keeps the record after the Job is gone |
+| The ConfigMap `yoink-recovery-bundle` of the journal (`state.json`) | Each run: the bundle's directory and SHA-256, its images, what was missing, and per data set the frozen images the stores lack. The record stays after the Job is gone |
 | The condition `RecoveryBundle` of each such DataSet | `False` (`ImagesMissing`) for confirmed missing images, which the DataSet's console page names. `Unknown` (`IncompleteBundleReport`) for a DataSet with no named match while the report lists only some missing images, until a complete report establishes coverage |
 
 | Metric | Meaning |
@@ -192,24 +192,24 @@ A run works in this order:
 1. It checks the manifest, config and each layer of every image in every store.
 2. It pulls an image if a store lacks any of its blobs or a blob's lock ends within `--relock-within` (default a
    year).
-3. It writes each missing or expiring blob using the store's current retention policy. An image goes up config and
-   layers first and its manifest last, every blob before the bundle's files.
+3. It writes each missing or expiring blob using the store's current retention policy. It uploads an image's config
+   and layers first and its manifest last, and every blob before the bundle's files.
 4. It writes a new bundle directory only when the binary or the images changed, or when the newest bundle's own lock
-   ends within that window. Otherwise it keeps the newest one.
+   ends within that window. Otherwise it keeps the newest bundle.
 5. It prints the bundle's `bundle.json` key and its SHA-256.
 
 An image no declared source supplies is left out and named, as is a required image no store holds. The run then fails
 after publishing the rest.
 
 **Further images.** Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the
-image of the platform itself. Its manifest is the digest the deployment pins, so a person who has only `sha256sum` and
+image of the platform itself. Its manifest's digest is the one the deployment pins, so a person who has only `sha256sum` and
 `tar` checks the binary against that pin (the manifest's SHA-256, then each layer's against the manifest) and extracts
 it. Repeat the same digest with another repository for a fallback source. `--image-platform` names their platform
 (default the running binary's Linux architecture).
 
 ### Get and verify the bundle without the platform
 
-The binary is the first thing a person needs and the only one they check without it.
+The binary is the first thing a person needs and the only thing they check without the program.
 
 1. Download the binary from a bundle store with the backend's own client (any S3 client, `az storage blob download` or
    `gcloud storage cp`) and the restore key.
@@ -232,6 +232,6 @@ yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle
 ```
 
 - `fetch-bundle` tries each store in turn until one supplies a bundle that verifies.
-- `--bundle bundles/<cluster>/<time>/` fetches an earlier bundle.
+- With `--bundle bundles/<cluster>/<time>/`, `fetch-bundle` fetches an earlier bundle.
 - Without `--digest` both commands verify the bundle's own consistency and print its digest to compare by hand.
-- A bundle in a newer format is checked as far as the program knows it, with a warning.
+- A bundle in a newer format is checked as far as the program understands the format, with a warning.

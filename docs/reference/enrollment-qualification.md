@@ -25,7 +25,7 @@ yoink preview-enrollment --cluster staging --context staging --policy postgres-p
 
 The in-cluster `yoink enrollment --cluster <installation-name>` reads every admin-owned v1alpha2
 BackupEnrollmentPolicy, discovers matching Kubernetes instances through the metadata API and registers eligible
-subjects as v1alpha2 DataSets. It reconciles every minute by default; `--once` runs one reconciliation. Install the
+subjects as v1alpha2 DataSets. It reconciles every minute by default, and once with `--once`. Install the
 procedure, enrollment and procedure-bound DataSet schemas first.
 
 Its service account needs:
@@ -36,8 +36,8 @@ Its service account needs:
 | `get` | the selected procedures and namespaces |
 | `list` | the selected subject resources |
 | `create` | DataSets in the target namespaces |
-| `update` | their status |
-| `list` | `backuptiers`, with a tier annotation |
+| `update` | the DataSets' status |
+| `list` | `backuptiers`, when a policy names a tier annotation |
 
 Kubernetes authorizes list requests to subject kinds even for metadata-only reads. Restrict those permissions to the
 selected kinds and namespaces.
@@ -51,8 +51,8 @@ chooses the subject's tier by a BackupTier's exact name. The first of these that
 2. its namespace's annotation,
 3. the policy's `tierAssignment`: `byCluster`, then `otherwise`.
 
-The administrators define the BackupTiers; an operator only chooses one. A changed annotation changes the DataSet's
-tier at the next pass.
+Platform admins define the BackupTiers; an app operator only chooses one. A changed annotation changes the DataSet's
+tier at the next reconciliation.
 
 ## What prevents a registration
 
@@ -63,13 +63,13 @@ tier at the next pass.
 | Conflicting policies, an occupied name, missing inputs, the replacement of a previously registered UID, a procedure that does not accept the subject | No automatic registration, or an enrollment finding |
 | A policy requires an explicit DataSet | The operator supplies the subject, local inputs and procedure. A procedure-bound DataSet can have a different name from its subject |
 
-`status.enrollment` records the decision, policy, tier and source UID where applicable. The registration controller
-starts no jobs. An executor must independently check current policy, resource identity, procedure and binding grants
+`status.enrollment` records the decision, policy, tier and source UID where applicable. `yoink enrollment`
+starts no Jobs. An executor must independently check current policy, resource identity, procedure and binding grants
 before acting.
 
 ## Coverage metrics and alerts
 
-Each pass, the coordinator's leader reads the same decisions as `preview-enrollment` and serves them:
+Each pass, the coordinator's leader computes the decisions `preview-enrollment` reports and serves them as metrics:
 
 | Metric | Meaning |
 | --- | --- |
@@ -78,10 +78,10 @@ Each pass, the coordinator's leader reads the same decisions as `preview-enrollm
 
 | State | Meaning |
 | --- | --- |
-| `Registered` | The subject has a DataSet the coordinator runs. No other state has one |
+| `Registered` | The subject has a DataSet the coordinator schedules. A subject in any other state has none |
 | `Disabled` | An opt-out |
 | `ObservedOnly` | An opt-out whose store has an External DataSet, so someone else's points of it are observed |
-| Any other, such as `WouldRegister` (no enrollment runner registers it) or `NameConflict` | No DataSet the coordinator runs: the alert below fires |
+| Any other, such as `WouldRegister` (no `yoink enrollment` registers the subject) or `NameConflict` | No DataSet the coordinator schedules: `YoinkSubjectUnprotected` fires after an hour |
 
 With `metrics.prometheusRules` the chart alerts with `YoinkSubjectUnprotected` when a subject stays in any state other
 than the first three for an hour, and with `YoinkEnrollmentCoverageStale` when the coverage is an hour old.

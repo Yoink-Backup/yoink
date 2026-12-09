@@ -2,12 +2,12 @@
 
 ## Overview
 
-A procedure describes how to back up, restore and restore-test one kind of store. This page explains what a procedure
-declares, lists the procedures this repository ships and shows how to write one for your own system. Read
+A procedure declares how to back up, restore and restore-test one kind of store. This page explains what a procedure
+declares, names the recipes this repository ships and outlines how to write a procedure for your own system. Read
 [Concepts](concepts.md#how-a-backup-is-made) first.
 
 No target is a second-class citizen: every procedure is data in custom resources, and the program knows no kind of
-store. The [recipes](recipes.md) this repository ships are procedures written exactly like yours, and nothing of
+store. The [recipes](recipes.md) this repository ships are declarations written exactly like yours, and nothing of
 Yoink! relies on them.
 
 ## What a procedure declares
@@ -19,19 +19,19 @@ Yoink! relies on them.
 | Credentials | [ClusterBackupGrant](resources/clusterbackupgrant.v1alpha2.md), [ClusterBindingFormat](resources/clusterbindingformat.v1alpha2.md) | Which Secret holds a subject's credential, which keys a step receives, and the variables and files they become |
 | Restore targets | [RecoveryService](resources/recoveryservice.v1alpha2.md), [RecoveryTargetProfile](resources/recoverytargetprofile.v1alpha2.md) and their cluster-scoped kinds | What a restore runs against: the recovery services, each one isolated Pod |
 
-A step runs in an image its target's own project publishes, unchanged: the upstream PostgreSQL image, an
-interpreter's image, pinned by digest. Yoink! builds no image for any target. Whatever a step needs beyond the
-upstream image, such as a script or a query, is a file the runtime declares.
+A step runs in an upstream image, unchanged and pinned by digest: the image the store's own project publishes, such as
+the PostgreSQL image, or an interpreter's image. Yoink! builds no image for any store. Whatever a step needs beyond
+the upstream image, such as a script or a query, is a file the runtime declares.
 
 ## Recipes
 
-The chart installs [recipes](recipes.md#recipes-in-this-repository) by default: procedures for PostgreSQL, object
-sets, cluster state and OpenTofu states, and the actions of the tools a [switchover](switchover.md) drives. Take one
-as a starting point, change it in your values, copy it or opt out of it.
+The chart installs the [recipes](recipes.md#recipes-in-this-repository) by default: procedures for PostgreSQL, object
+sets, cluster state and OpenTofu states, and the actions of the tools a [switchover](switchover.md) drives. Take a
+recipe as a starting point: change it in your values, copy it or opt out of it.
 
 ## Write your own
 
-The tutorial [Write a procedure](write-a-procedure.md) builds one piece by piece. In short:
+The tutorial [Write a procedure](write-a-procedure.md) shows one piece by piece. In short:
 
 1. Choose the upstream image that holds your store's own tools, and declare it as a runtime by its digest.
 2. Declare the files your steps need in the runtime's `files`.
@@ -46,7 +46,7 @@ The tutorial [Write a procedure](write-a-procedure.md) builds one piece by piece
     chunk with the next point ([Concepts](concepts.md#how-a-backup-is-made)).
 
 When a procedure needs something the resources cannot express, extend the resources so that every procedure can use
-it, and never the program for one target.
+it; never extend the program for one kind of store.
 
 ## Further reading
 

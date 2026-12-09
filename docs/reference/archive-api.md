@@ -3,8 +3,8 @@
 ## Overview
 
 The in-cluster command `yoink api` (`internal/archive/archiveserver`) serves the archive API, an aggregated Kubernetes
-API in the group `archive.yoink-backup.org/v1alpha1`. It keeps what the platform holds outside the cluster's state and
-lets people read it through the API server, so `kubectl`, the web console and the MCP server read with the person's own
+API in the group `archive.yoink-backup.org/v1alpha1`. The API keeps what the platform holds outside the cluster's
+state and serves it through the API server, so `kubectl`, the console and the MCP server read with the person's own
 identity and the cluster's access rules.
 
 | Kind | What it is | Verbs |
@@ -15,7 +15,7 @@ identity and the cluster's access rules.
 
 ## Who may do what
 
-1. The API server authenticates every caller and passes them on through its front proxy.
+1. The API server authenticates every caller and passes the request on through its front proxy.
 2. `yoink api` checks the proxy's client certificate.
 3. `yoink api` asks the API server with a SubjectAccessReview whether the caller may do what they ask.
 
@@ -24,7 +24,7 @@ A person reads StepLogs where they may read the namespace's Pod logs; the platfo
 ## StepLogs
 
 A StepLog is named `<run uid>.<step>.<pod>` and carries the labels `yoink-backup.org/run`, `step` and `attempt`. A
-list leaves the logs out; a get returns one with its log, at most 1 MiB, its beginning and its end.
+list leaves the logs out; a get returns one StepLog with at most 1 MiB of its log, the log's beginning and its end.
 
 Each StepLog is two objects in the cluster's log bucket:
 
@@ -33,38 +33,38 @@ logs/<namespace>/<run uid>/<step>/<pod>.json                 names and counts, w
 logs/<namespace>/<run uid>/<step>/<pod>.<StepLog UID>.age    the log itself, encrypted with age
 ```
 
-- The UID ties the ciphertext to the writer that published the metadata. Earlier archives use `.age` and remain
+- The UID ties the ciphertext to the writer that published the metadata. Logs archived by earlier versions are named `<pod>.age` and remain
   readable and removable.
-- Only `yoink api` holds the decryption identity. It derives it with HKDF-SHA-256 from a seed of at least 32 random
+- Only `yoink api` holds the decryption identity, which it derives with HKDF-SHA-256 from a seed of at least 32 random
   characters, which the hosting generates, so no key is made by hand.
 
 !!! note
-    After a rollback to an older archive server, reading text from newly written logs requires upgrading the server
+    After a rollback to an older `yoink api`, reading text from newly written logs requires upgrading `yoink api`
     again.
 
-A StepLog lives as long as its run:
+A StepLog is kept as long as its run:
 
-| What goes | What removes the StepLogs |
+| When | What removes the StepLogs |
 | --- | --- |
 | The coordinator prunes the run | The coordinator deletes the run's StepLogs, by the label `run` |
 | The run archive's two years pass | The log bucket's lifecycle expires whatever is left, so a log never outlives the time its run stays browsable |
-| The namespace is deleted | The namespace controller deletes them through the API (deletecollection) |
+| The namespace is deleted | The namespace controller deletes the namespace's StepLogs through the API (deletecollection) |
 
 ## Recovery points
 
 A `RecoveryPoint` is named `<data set>.<run>` and labelled with the data set's `yoink-backup.org/data-set` and the
-manifest's `kind`. It is read from the repositories, never stored: `yoink api` lists `<cluster>/<namespace>/` in the
+manifest's `kind`. A RecoveryPoint is read from the repositories, never stored: `yoink api` lists `<cluster>/<namespace>/` in the
 in-region and the remote repository (and each region's objects repository, for the points that reference stored
 objects) and reads each point's manifest, its clear catalog and its file list, never a part.
 
-| It carries | Detail |
+| A RecoveryPoint carries | Detail |
 | --- | --- |
 | The point's ID | Its manifest's SHA-256, what a Restore names |
 | Run, times, kind, tier, size and digest | From the manifest |
-| `logicalBytes` | What it captured |
-| `storedBytes` | What the repositories hold for it, the sum of its copies |
+| `logicalBytes` | What the point captured |
+| `storedBytes` | What the repositories hold for the point, the sum of its copies |
 | The registration and the Backup | The registration its catalog was frozen for, and the Backup that made it |
-| A copy per repository that holds it | The age reader's state (`Visible`, `MissingParts`, `Unverified`), the manifest's lock and the copy's `size` |
+| A copy per repository that holds it | The reader's state (`Visible`, `MissingParts`, `Unverified`), the manifest's lock and the copy's `size` |
 | Whether a DataSet of its name exists now | `yoink api` asks with its own ServiceAccount (`get` on `datasets`) |
 | The point's files | On a get only |
 
@@ -73,15 +73,16 @@ A copy's `size` has four fields:
 | Field | Bytes of |
 | --- | --- |
 | `ownBytes` | The copy's own objects |
-| `referencedBytes` | Every object it references, in full |
-| `storedBytes` | Both |
+| `referencedBytes` | Every object the copy references, in full |
+| `storedBytes` | The sum of both |
 | `uniqueBytes` | Its own objects and the referenced ones no other point of the data set at that site references. Absent while a manifest of the data set there cannot be read |
 
 A copy has no `size` where the site's objects repository is not listed for a point that references objects.
 
-A namespace's listing is kept 60 s in each replica; a get reads its point fresh. The repositories are read with an
-identity of their own, `backup-catalog-<cluster>`, which may only list and read them: the log bucket's key never reads
-a repository, and that identity never the log bucket ([storage permissions](storage-permissions.md)).
+Each replica keeps a namespace's listing for 60 s; a get reads its point fresh. `yoink api` reads the repositories
+with a separate identity, `backup-catalog-<cluster>`, which may only list and read them: the log bucket's key never
+reads a repository, and the catalog identity never reads the log bucket
+([storage permissions](storage-permissions.md)).
 
 ## Downloads
 
@@ -93,19 +94,19 @@ GET .../namespaces/<namespace>/recoverypoints/<data set>.<run>/download?path=/po
 
 | Part of the request | Meaning |
 | --- | --- |
-| `path` | One file as the file list names it. Without `path`: the tar of all its files (`point/<path>`, as a restore expands them) |
+| `path` | One file as the file list names it. Without `path`: the tar of all the point's files (`point/<path>`, as a restore expands them) |
 | `offset`, `length` | The range. One request reads at most 64 MiB, so a large file is read in ranges that each end within the API server's request timeout |
 | Answer headers `Yoink-Size`, `Yoink-Digest` | The whole length and the file's SHA-256 |
 
-**The right.** `get` on `recoverypoints/download` allows it. No built-in role aggregates it and `get` on
-`recoverypoints` does not include it: the chart's ClusterRole `yoink-point-downloader` grants it, bound by the hosting
-where a person or agent may download.
+**The right.** `get` on `recoverypoints/download` allows a download. No built-in role aggregates that right and `get`
+on `recoverypoints` does not include it: the chart's ClusterRole `yoink-point-downloader` grants it, and the hosting
+binds that role where a person or agent may download.
 
-**The path of a download.** `yoink api` holds no key:
+**The path of a download.** `yoink api` holds no key that decrypts a point:
 
 1. It hands the broker (`--broker <URL>`, with its projected token of audience `backup-broker` in
-   `--broker-token-file`) the person as the API server authenticated them.
-2. The broker, the only holder of the restore master, asks the cluster again with a SubjectAccessReview.
+   `--broker-token-file`) the person's identity as the API server authenticated it.
+2. The broker, the only holder of the restore master, asks the API server again with a SubjectAccessReview.
 3. The broker decrypts only the chunks of the range and records the download.
 
 Every download leaves three records:

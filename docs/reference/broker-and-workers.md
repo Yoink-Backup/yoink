@@ -10,32 +10,32 @@ holder of the cluster's writer key. The seal and fetch Jobs ask it for grants: p
 | Seal | `yoink worker seal` | `yoink-seal` |
 | Fetch | `yoink worker fetch` | `yoink-fetch` |
 
-`yoink install <path>` copies the program into a volume, so a step's tool image runs it.
+`yoink install <path>` copies the program into a volume, so a container of a step's tool image can run the program.
 
 ## How the broker knows its caller
 
 1. Each Job sends a projected token of the audience `backup-broker`.
 2. The broker checks the token with the API server (TokenReview). The namespace comes from the token.
-3. Only `yoink-seal` and `yoink-fetch` count, besides the coordinator's and the archive API's ServiceAccounts for the
-   three requests that name them.
+3. The broker accepts only `yoink-seal` and `yoink-fetch`, besides the coordinator's and the archive API's
+   ServiceAccounts for the three requests that name them.
 
-The broker keeps a token's review, a seal's verdict on its run and a fetch's on its point for 30 seconds (a refusal
-not at all), so a seal or a restore test that asks for many grants does not ask the API server for each.
+The broker keeps a token's review and its own verdict on a seal's run or a fetch's point for 30 seconds (a refusal not
+at all), so it does not ask the API server for each grant of a seal or a fetch that asks for many.
 
 ## Requests
 
 | Request | Caller | Answer |
 | --- | --- | --- |
 | `POST /v1/begin` | A seal of a `Backup` that finished its capture | The run's ID, the recipients (the escrow key and the namespace's), the part size and the namespace's chunker and object keys |
-| `POST /v1/upload` | A seal, only for a run of the last day | One presigned PUT of a part or the manifest under the data set's place in the in-region repository (a chunk in the objects repository). It signs `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5` |
-| `POST /v1/uploads` | A seal | The same grants for up to 64 objects of the run in one request, which the seal asks for its chunks a batch at a time |
-| `POST /v1/written` | A seal of its current run | Whether an object it uploaded exists with the given size and SHA-256 (the backend's stored checksum, or the object read back), and its version. For a create-only upload that answered 412 after an attempt whose answer was lost, which then counts as written |
-| `POST /v1/read` | A seal | Its data set's newest point, whose chunks it may reuse |
+| `POST /v1/upload` | A seal, only for a run of the last day | One presigned PUT of a part or the manifest under the data set's place in the in-region repository (a chunk in the objects repository). The broker signs `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5` |
+| `POST /v1/uploads` | A seal | The same grants for up to 64 objects of the run in one request. The seal asks for its chunks' grants a batch at a time |
+| `POST /v1/written` | A seal of its current run | Whether an object it uploaded exists with the given size and SHA-256 (the backend's stored checksum, or the object read back), and its version. The seal asks after a create-only upload was answered 412 following an attempt whose answer was lost; an object found this way counts as written |
+| `POST /v1/read` | A seal | Its data set's newest point, whose chunks the seal may reuse |
 | `POST /v1/read` | A fetch | The point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
-| `POST /v1/objects` | A fetch | A presigned GET per part of the chunks and objects that the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
+| `POST /v1/objects` | A fetch | For the point the fetch's open `Restore` names: a presigned GET, by version, per part of each chunk and object the point references in the objects repository (`--object-bucket`), and the namespace's key |
 | `POST /v1/catalog` | The coordinator's ServiceAccount only | A procedure point's frozen catalog, the declarations its restore steps run from, before anything is decrypted |
 | `POST /v1/chain` | The coordinator's ServiceAccount only | A chained data set's links around a point, read from the manifests alone ([procedure runs](procedure-runs.md)) |
-| `POST /v1/download` | The archive API's ServiceAccount only, on behalf of the person the API server authenticated | A range of at most 64 MiB of a point's file, or of the tar of all its files, in plaintext, once a SubjectAccessReview finds that the person may get `recoverypoints/download` of the point. Every download it serves is recorded as an Event on the DataSet ([downloads](archive-api.md#downloads)) |
+| `POST /v1/download` | The archive API's ServiceAccount only, on behalf of the person the API server authenticated | A range of at most 64 MiB of a point's file, or of the tar of all its files, in plaintext, once a SubjectAccessReview finds that the person may get `recoverypoints/download` of the point. The broker records every download it serves as an Event on the DataSet ([downloads](archive-api.md#downloads)) |
 
 The broker signs nothing for the second region.
 
@@ -77,8 +77,9 @@ spec:
 | `keysRef` | A Secret of the platform's namespace: the decryption keys of the mapped namespaces only |
 | `dataSets` | Each pair of the other cluster's data set and this cluster's data set it serves |
 
-A `Restore` in mode `into` names the import instead of a target. It restores the other cluster's point into its
-DataSet's own store, which must exist, be empty and be of a kind the procedure restores into (`spec.into`):
+A `Restore` in mode `into` names the import instead of a target. The other cluster's point is restored into the own
+store of the Restore's DataSet. That store must exist, be empty and be of a kind the procedure restores into
+(`spec.into`):
 
 ```yaml
 spec:
@@ -88,23 +89,23 @@ spec:
   import: {name: <switchover ID>, dataSet: <other cluster's namespace>/<data set>, point: sha256:<hex>}
 ```
 
-What happens to it:
+What happens to such a Restore:
 
-1. **The webhook** admits it only from a person who may update the store and may `use` the import (the verb `use` on
-   its `clusterbackupimports` object), for a pair the import lists, while it has not expired. It stamps the DataSet's
-   own store as the target. No final point is taken.
-2. **The coordinator** reads the point's catalog through the import and checks that it is the listed data set's of the
-   other cluster. It runs the point's frozen into steps for this cluster's data set: the catalog's DataSet becomes the
-   Restore's, and its declarations move to the Restore's namespace.
+1. **The webhook** admits the Restore only from a person who may update the store and may `use` the import (the verb
+   `use` on its `clusterbackupimports` object), for a pair the import lists, while the import has not expired. The
+   webhook stamps the DataSet's own store as the target. No final point is taken.
+2. **The coordinator** reads the point's catalog through the import and checks that the catalog is that of the listed
+   data set of the other cluster. It runs the point's frozen into steps for this cluster's data set: the catalog's
+   DataSet becomes the Restore's, and the catalog's declarations move to the Restore's namespace.
 3. **The broker** serves the Restore's fetch Job from the import's repositories, the first that holds the point,
-   exactly as it serves its own points: presigned reads signed with the import's reader credential, never its writer
-   key, and the namespace's key from the import.
+   exactly as it serves the cluster's own points: presigned reads, signed with the import's reader credential and
+   never with the cluster's writer key, and the namespace's key, taken from the import.
 
-The broker keeps no verdict on an import, so it refuses a read at once after the import expired, for a pair it does
-not list and once the import is gone.
+The broker keeps no verdict on an import, so it refuses a read at once when the import has expired, does not list the
+pair or is gone.
 
 | Detail | Value |
 | --- | --- |
-| The namespace of the imports' Secrets | `--import-namespace` (the chart passes its own); the broker's Role there reads Secrets |
+| The namespace of the imports' Secrets | `--import-namespace` (the chart passes its own); the broker's Role there allows reading Secrets |
 | The import's condition `Ready` | Set by the coordinator: `Serving`, or `False` with `Expired` or `Invalid` |
 | Cleanup | The switchover that made an import deletes it and its Secrets |

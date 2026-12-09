@@ -3,11 +3,11 @@
 ## Overview
 
 A recovery operator can check a retained launcher, library, kernel, guest filesystem, guest executor or procedure image
-manifest on a disconnected workstation. This page gives the command and the format of the approval it checks.
+manifest on a disconnected workstation. This page gives the command and the format of the approval the command checks.
 
 ## Verify an asset
 
-Supply the expected role and platform and one or more public keys from the recovery authority for that trust zone:
+Supply the expected role and platform and one or more public keys from the recovery authority of the trust zone:
 
 ```shell
 yoink --offline verify-asset --asset ./kernel --approval ./kernel.dsse.json \

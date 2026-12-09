@@ -2,10 +2,10 @@
 
 ## Overview
 
-This is the reference of the program's [commands](reference/commands.md), components and formats, one page per part. For what
-the parts are and how they fit, read [Concepts](concepts.md) first; for day-to-day tasks, [Operations](operations.md).
-The [resources](resources.md) pages list every field of every kind, and the
-[chart's values](../deploy/charts/yoink/values.yaml) every key of the chart.
+This page lists the reference pages of the program's [commands](reference/commands.md), components and formats, one
+page per part. For what the parts are and how they fit, read [Concepts](concepts.md) first; for day-to-day tasks, read
+[Operations](operations.md). The [resources](resources.md) pages list every field of every kind, and the
+[chart's values](../deploy/charts/yoink/values.yaml) file documents every key of the chart.
 
 | Page | Sections |
 | --- | --- |
@@ -30,16 +30,17 @@ The [resources](resources.md) pages list every field of every kind, and the
 
 ## Switch a cluster over
 
-`yoink --offline switchover` moves a cluster's state and data to another cluster, in `fresh` or `adopt` mode, from a
-`SwitchoverPlan` and its `SwitchoverAction`s: see [Cluster switchover](./switchover.md). Its API bindings (format
-`kubernetes-api`) are directories of the keys `server`, `token` and `ca.crt`, or of the one key `kubeconfig` whose user
-is an exec credential plugin, whose short-lived tokens the run renews for its whole length: see
+`yoink --offline switchover` moves a cluster's state and data to another cluster, in `fresh` or `adopt` mode, as a
+`SwitchoverPlan` and its `SwitchoverAction`s declare: see [Cluster switchover](./switchover.md). An API binding (format
+`kubernetes-api`) is a directory with the keys `server`, `token` and `ca.crt`, or with the one key `kubeconfig`, whose
+user is an exec credential plugin; the run takes fresh short-lived tokens from the plugin for its whole length: see
 [API bindings](./switchover.md#api-bindings).
 
 ## Public interface
 
-The command names, their arguments and exit codes and the formats of the backups' manifests that the program reads are the
-interface; an incompatible change needs a major version. Exit codes: 0 done (a warning included), 1 a
-step failed, 2 usage error. The repository's layout and manifest (format 1), the annotations the program sets and the
-[restore records](reference/procedure-runs.md#restore-records) (`restores.json.gz`) belong to the interface too, and so does the platform's API (`backup.yoink-backup.org`).
-Below 1.0 a minor version may drop a part of it once nothing needs it any more.
+The public interface is the command names, their arguments and exit codes, and the formats of the backups' manifests
+that the program reads; an incompatible change to it needs a major version. The exit codes are 0 (done, a warning
+included), 1 (a step failed) and 2 (usage error). The repository's layout and manifest (format 1), the annotations the
+program sets, the [restore records](reference/procedure-runs.md#restore-records) (`restores.json.gz`) and the
+platform's API (`backup.yoink-backup.org`) belong to the interface too. Below 1.0 a minor version may drop a part of
+the interface once nothing needs that part any more.

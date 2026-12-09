@@ -25,9 +25,9 @@ The workflow runs weekly, by hand (**Run workflow**), and on a pull request that
 `internal/gcs` or `internal/store` once a maintainer adds the label `real-services`. It is no required check. A job
 whose cloud lacks any of its repository variables passes with a notice and runs nothing.
 
-The jobs hold no stored key: each signs in with the job's GitHub OIDC token, which Azure workload identity federation
+The jobs hold no stored key: each signs in with its GitHub OIDC token, which Azure workload identity federation
 and Google Cloud Workload Identity Federation exchange for short-lived tokens. Both trust only the subject
-`repo:Yoink-Backup/yoink:environment:real-services`, the job's environment.
+`repo:Yoink-Backup/yoink:environment:real-services`, which names the jobs' environment.
 
 !!! warning
     A labelled pull request runs its own code with the clouds' access. Read the change before you add the label. Pull
@@ -61,8 +61,8 @@ Do this once, with the Azure CLI, in a subscription of the project's own:
       "audiences": ["api://AzureADTokenExchange"]}'
     ```
 
-3. Grant it a custom role on the storage account alone: the run creates its containers and their locked policies,
-   writes, reads, and tries to delete versions and set policies, which the lock must refuse:
+3. Grant the application a custom role on the storage account alone: the run creates its containers and their locked
+   policies, writes, reads, and tries to delete versions and set policies, which the lock must refuse:
 
     ```json
     {
@@ -97,8 +97,8 @@ Do this once, with the Azure CLI, in a subscription of the project's own:
 
 ## Google Cloud
 
-Do this once, with the gcloud CLI, in a project of its own: the run's role is granted on the project, since it creates
-its buckets.
+Do this once, with the gcloud CLI, in a project used for nothing else: the run's role is granted on the project, since
+the run creates its buckets.
 
 1. Enable the APIs and create the service account the workflow acts as:
 
@@ -123,8 +123,8 @@ its buckets.
     ```
 
 3. Grant the service account a custom role: the run creates its buckets and an HMAC key of the service account for
-   the driver, which it removes at its end, and tries to delete generations and shorten retentions, which the lock
-   must refuse:
+   the driver, which the run removes when it ends, and tries to delete generations and shorten retentions, which the
+   lock must refuse:
 
     ```shell
     gcloud iam roles create yoinkRealServices --project <project-id> --title "Yoink real-service CI" \
@@ -135,7 +135,7 @@ its buckets.
 
 !!! note
     The `gcs` driver signs with HMAC keys. An organisation policy `storage.restrictAuthTypes` that refuses HMAC keys
-    must leave the project out.
+    must exempt the project.
 
 ## Repository variables
 

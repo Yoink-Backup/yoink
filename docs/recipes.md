@@ -8,9 +8,9 @@ relies on a recipe. The program knows none of them; it reads the resources the c
 reads the ones you write, so a recipe has no standing that your own procedure lacks.
 
 Each recipe is a fragment of the chart's values, `deploy/charts/yoink/recipes/<name>.yaml`: entries of the sections
-of `procedureCatalog`, and optionally `requires`, the recipes it builds on. The scripts, SQL files and policy documents
-its runtimes carry live in `procedures/<name>/` with their tests; the recipe file embeds copies of them, and a test
-keeps the copies equal.
+of `procedureCatalog`, and optionally `requires`, the recipes whose entries it uses. The scripts, SQL files and policy
+documents its runtimes declare are kept in the recipe's directory below `procedures/` with their tests; the recipe
+file embeds copies of them, and a test fails when a copy differs.
 
 ## Recipes in this repository
 
@@ -34,7 +34,7 @@ share.
 
 ## How the chart installs them
 
-The chart installs every recipe that `recipes.<name>.enabled` names, and all of them are enabled by default. It merges
+The chart installs every recipe whose `recipes.<name>.enabled` is true, the default for all of them. The chart merges
 the enabled recipes' entries into one procedure catalog, merges your own `procedureCatalog` over it, and renders each
 entry as a resource named after its key:
 
@@ -68,10 +68,10 @@ recipes:
   switchover-dns: {enabled: false}
 ```
 
-A recipe's `requires` lists the recipes whose entries it uses, such as `opentofu-states`, whose restore runs in the
-runtime and target profile of `postgres`. The chart fails when an enabled recipe requires one that is disabled
-(`recipes.opentofu-states requires recipes.postgres, which is not enabled`), so opt out of the recipes that require it
-too, or keep it.
+A recipe's `requires` lists the recipes whose entries it uses: `opentofu-states` requires `postgres`, in whose runtime
+and target profile its restore runs. Rendering the chart fails when an enabled recipe requires a disabled one
+(`recipes.opentofu-states requires recipes.postgres, which is not enabled`), so opt out of a recipe together with
+every recipe that requires it, or keep it.
 
 ## Change a recipe's entries
 
@@ -88,13 +88,13 @@ procedureCatalog:
 ```
 
 A list is replaced whole: to change one step of an action, give the action's whole list of steps. A key you leave out
-keeps the recipe's value, so this cannot remove a key; copy the recipe instead (below).
+keeps the recipe's value, so an entry of yours cannot remove a key; to remove one, copy the recipe (below).
 
 An entry of another name is added beside the recipe's, as your own procedures, runtimes and actions are.
 
 ## Copy a recipe
 
-To start from a recipe and change it wholesale, disable it and copy the entries of its file into your values. Give
+To start from a recipe and change it wholesale, opt out of it and copy the entries of its file into your values. Give
 them names of your own, or keep the recipe's names where DataSets, enrollment policies or plans already name them.
 The copy is then yours: a chart upgrade no longer changes it, so you take new image digests and script fixes from the
 recipe file yourself.

@@ -23,7 +23,7 @@ The escrowed key goes in through a pipe from the hosting's escrow and is never s
 !!! note
     `--identity` reads a file, and `/dev/stdin` exists on Linux and macOS only. On Windows leave `--identity` out:
     the program then reads the escrowed key from its input, a line piped in the same way or, at a terminal, pasted
-    when asked, without echo. Set the provider key in the environment first, or it is asked for before.
+    when asked, without echo. Set the provider key in the environment first, or the program asks for it first.
 
 ## Get the program and the recovery bundle
 
@@ -43,7 +43,7 @@ yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<
 
 ## Name the stores
 
-Every command takes the stores in one of these ways, alone or together:
+Every command takes the stores in one or more of these ways:
 
 | Option | Use it when |
 | --- | --- |
@@ -56,7 +56,7 @@ Every command takes the stores in one of these ways, alone or together:
 
 Every `--bucket <region>/<bucket>` is read at its region's `--region-endpoint` through the region's driver, which
 `--driver <region>=<driver>` names as a BackupStore's `spec.backend.driver` does
-([store backends](store-backends.md)). The program knows no object storage of its own.
+([store backends](store-backends.md)). The program has no object storage endpoint built in.
 
 | Driver | Where the bucket lies |
 | --- | --- |
@@ -64,13 +64,13 @@ Every `--bucket <region>/<bucket>` is read at its region's `--region-endpoint` t
 | `azureBlob` | A container below its storage account's blob endpoint |
 | `gcs` | A bucket below the XML API's endpoint |
 
-A point's files lie as chunks in the objects repository of the copy's region. Name it with
+A point's files lie as chunks in the objects repository of the copy's region. Name that repository with
 `--object-bucket <region>/<bucket>` beside that region's `--bucket`, or as `objectBucket` of a store profile (also a
-signed inventory site's), on its endpoint and with its credentials. A restore without it fails at the first chunk.
+signed inventory site's), on its endpoint and with its credentials. A restore without one fails at the first chunk.
 
 ### Keys
 
-The key is used as it is. For the stores named with `--bucket`, it comes from the first of these that is set:
+The key is used as it is. For the stores named with `--bucket`, the key comes from the first of these that is set:
 
 | Order | Key | Environment |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ yoink --offline restore <namespace>/<data set> --bucket region-c/<bucket> --obje
 `restore` works in this order:
 
 1. It takes the newest complete backup at or before `--at`.
-2. It checks every part against the manifest before it decrypts it.
+2. It checks every part against the manifest before it decrypts the part.
 3. It asks for the escrowed key (or reads it from `--identity <file>`) and refuses a backup that is not encrypted to
    that key.
 4. It writes the plaintext (a procedure point's tar, `.tar`) and a copy of the manifest into the directory, readable
@@ -119,21 +119,21 @@ refuses the earlier engine's payload formats, which are retired with it.
 
 | Option | What changes |
 | --- | --- |
-| `--verify-only` instead of `--to <directory>` | Nothing decrypted is written. The reader checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index |
+| `--verify-only` instead of `--to <directory>` | Nothing decrypted is written. `restore` checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index |
 | `--run <run ID>` | Pins a specific point, for a retry or an exercise |
-| `--since <time>` | Writes every point from that time on (up to `--at`), oldest first, each as `restore` writes one. A range needs every requested repository listed |
+| `--since <time>` | Writes every point from that time on (up to `--at`), oldest first, each as `restore` writes one. A range needs a complete listing of every requested repository |
 
 **Deltas in a range.** When the data set's points are deltas (a procedure's `chain`), `--since` first checks from the
-manifests that each starts where the one before it ends, the first where the newest point before the range ends. It
-writes nothing on a gap or an overlap.
+manifests that each delta starts where the delta before it ends, and the first delta where the newest point before the
+range ends. `restore` writes nothing on a gap or an overlap.
 
 **Verify one site.** To qualify one site independently, select only its bucket or supply its `--data-site` with a
-signed point and inventory. A multi-site verification can draw parts from different sites. An application restore test
-additionally runs the procedure's restore and verification steps on an isolated target.
+signed point and inventory. A multi-site verification can draw parts from different sites. A restore test additionally
+runs the procedure's restore and verify steps on an isolated target.
 
 ### Restore from several sites
 
-Repeat `--bucket` and specify `--cluster`. The reader then:
+Repeat `--bucket` and specify `--cluster`. `restore` then:
 
 - selects the newest visible run across the listed sites;
 - reports a listing that fails as a gap, and requires an explicit cluster to avoid an ambiguous selection;
@@ -141,12 +141,12 @@ Repeat `--bucket` and specify `--cluster`. The reader then:
 - tries another copy of the same run if the selected payload fails verification at one site. A different run cannot
   satisfy the request.
 
-Check the reported region and bucket for the copy actually restored.
+The report names the region and bucket of the copy actually restored; check them.
 
 ## Replay the restored point
 
 `restore` writes the point's tar and its manifest. `--offline replay` then runs the point's frozen restore and verify
-steps into a target on this machine with podman or docker, each step in its runtime's image from the bundle
+steps against a target on the workstation with podman or docker, each step in its runtime's image from the bundle
 ([replay](replay.md)):
 
 ```shell
