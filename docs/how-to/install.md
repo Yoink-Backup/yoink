@@ -17,7 +17,8 @@ program onto your workstation. You follow it once per cluster, as a platform adm
 ## Steps
 
 1. Get the workstation program. It is the image's binary, and only the pipeline builds it
-   ([releasing](../releasing.md)). Copy `/yoink` out of the image of the snapshot you install, then check the copy:
+   ([releasing](../releasing.md)). Copy `/yoink` out of the image of the snapshot you install, check the copy,
+   then put it on your `PATH`:
 
     ```shell
     gh attestation verify ./yoink --owner Yoink-Backup
