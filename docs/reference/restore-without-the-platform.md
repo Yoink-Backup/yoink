@@ -4,7 +4,7 @@
 
 `yoink --offline` restores a point with nothing but the program, a provider key that may read the bucket (the restore
 identity's one-day key) and the escrowed key. It needs no cluster. This page is for the person who restores in a
-disaster or a drill.
+disaster or an exercise.
 
 ```shell
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # or leave them out and type them when asked, without echo
@@ -120,7 +120,7 @@ refuses the earlier engine's payload formats, which are retired with it.
 | Option | What changes |
 | --- | --- |
 | `--verify-only` instead of `--to <directory>` | Nothing decrypted is written. The reader checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index |
-| `--run <run ID>` | Pins a specific point, for a retry or a drill |
+| `--run <run ID>` | Pins a specific point, for a retry or an exercise |
 | `--since <time>` | Writes every point from that time on (up to `--at`), oldest first, each as `restore` writes one. A range needs every requested repository listed |
 
 **Deltas in a range.** When the data set's points are deltas (a procedure's `chain`), `--since` first checks from the

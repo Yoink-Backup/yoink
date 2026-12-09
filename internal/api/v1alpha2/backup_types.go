@@ -63,7 +63,7 @@ type BackupSpec struct {
 	// +optional
 	Schedule *BackupSchedule `json:"schedule,omitempty"`
 	// A change test's (trigger change-test): the content digest of the procedure (contentdigest) whose change the
-	// capture and the drill of its point prove, and the platform image every step of the capture runs with, which only
+	// capture and the restore test of its point prove, and the platform image every step of the capture runs with, which only
 	// the coordinator records when that digest changes. A Sealed point restores with the procedure frozen at its
 	// capture, so a change of it is tested by a fresh capture.
 	// +optional

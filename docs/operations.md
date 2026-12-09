@@ -270,7 +270,7 @@ yoink backup <namespace>/<data set> --cluster <cluster> --reason <why>
 yoink test <namespace>/<data set> --cluster <cluster> --reason <why>
 ```
 
-`test` runs a drill of the data set's newest sealed point.
+`test` runs a restore test of the data set's newest sealed point.
 
 ## Stop a run
 
@@ -293,7 +293,7 @@ Choose the mode by what must happen to the live data:
 | `into` | Move an app's data into another, empty store of its namespace: a `Restore` with `mode: into`, its `spec.target` and your reason, made with `kubectl` |
 | `recover` | Bring a lost or damaged store back to a point, overwriting what it holds, for kinds whose procedure declares it ([recover a store](#recover-a-store)) |
 
-Choose a point from the console's **Recovery points** or `kubectl get recoverypoints -n <namespace>`. A drill without
+Choose a point from the console's **Recovery points** or `kubectl get recoverypoints -n <namespace>`. A restore test (`--mode drill`) without
 `--point` tests the newest sealed point.
 
 ```shell
@@ -305,7 +305,7 @@ Reuse `--request-name` when you retry. Switching the app to the restored data is
 
 !!! warning
     A restore beside puts restored data where the namespace's apps can reach it. It is refused for kinds whose restore
-    runs the restored service itself (a secrets store, an identity provider); restore those as a drill.
+    runs the restored service itself (a secrets store, an identity provider); restore those in mode `drill`.
 
 ### Recover a store
 
@@ -325,7 +325,7 @@ Once you confirm:
    and the coordinator checks again before each recover step that they run no Pod.
 2. The coordinator takes a final point of what the store holds, so the recover can be undone. `--skip-final-point`
    takes none, for a store that holds nothing to keep, such as an empty volume after a rebuild.
-3. It restores the chosen point into a private target and verifies it there, as a drill does, and removes that target.
+3. It restores the chosen point into a private target and verifies it there, as a restore test does, and removes that target.
 4. Only then it runs the procedure's recover steps against the store.
 5. The command waits for the end and starts the workloads again once the recover passed.
 
@@ -390,7 +390,7 @@ Delete the CRDs only once no object of their kinds is needed: deleting a CRD del
 
 | What you see | Cause | What to do |
 | --- | --- | --- |
-| A drill fails with `TargetNotIsolated` | The network plugin does not enforce the isolation provider's policies, or a probe reached something | Fix the provider (`networkPolicy.provider`) or the plugin, never the check |
+| A restore test fails with `TargetNotIsolated` | The network plugin does not enforce the isolation provider's policies, or a probe reached something | Fix the provider (`networkPolicy.provider`) or the plugin, never the check |
 | A first backup ends `SubjectNotReady` (alert `YoinkBackupSubjectNotReady`) | The store never reported Ready before the slot passed | Make the store Ready; the next slot runs ([the subject's readiness](reference/copier-and-age-reader.md#the-subjects-readiness)) |
 | `status.refusedBackup` names `NamespaceHeld` | The namespace has the label `yoink-backup.org/hold` or is in a switchover's restore hold | Remove the label once the hold is over ([held namespaces](reference/copier-and-age-reader.md#held-namespaces)) |
 | `StorageQuotaExceeded`, state **Backups refused** | A storage quota with `enforcement: Refuse` is exceeded | Raise the quota or let points expire ([set storage quotas](#set-storage-quotas)) |

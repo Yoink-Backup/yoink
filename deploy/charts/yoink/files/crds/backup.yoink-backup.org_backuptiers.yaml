@@ -191,7 +191,7 @@ spec:
                 x-kubernetes-list-type: map
               restoreTests:
                 description: 'The scheduled restore tests: each rule restores the
-                  points it selects as a drill every so often.'
+                  points it selects in mode drill every so often.'
                 items:
                   properties:
                     copies:

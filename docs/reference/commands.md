@@ -20,9 +20,9 @@ With your kubeconfig and your sign-in:
   backup <namespace>/<data set> --cluster <cluster> [--reason <why>]
                                                    start the data set's backup now: a Backup of the procedure-bound data set
   test   <namespace>/<data set> --cluster <cluster> [--reason <why>]
-                                                   start the data set's restore test now: a drill of its newest sealed point
+                                                   start the data set's restore test now, of its newest sealed point
   restore <namespace>/<data set> --cluster <cluster> --mode drill|beside|recover [--point <sealed-id>] --request-name <name> [--reason <why>]
-                                                   submit a named procedure restore at the exact recovery point; a drill
+                                                   submit a named procedure restore at the exact recovery point; mode drill
                                                    without --point tests the newest sealed point, beside needs --reason;
                                                    recover overwrites the live store with the point: it prints what it
                                                    overwrites and loses, and runs only with --confirm <namespace>/<data set>

@@ -279,8 +279,8 @@ Then take a backup of an enrolled store and run a restore test of it:
 
 ```shell
 yoink backup <namespace>/<data set> --cluster <cluster> --reason "first backup"
-yoink restore <namespace>/<data set> --cluster <cluster> --mode drill --request-name first-drill --reason "first drill"
-kubectl -n <namespace> get restore first-drill -o yaml
+yoink restore <namespace>/<data set> --cluster <cluster> --mode drill --request-name first-test --reason "first restore test"
+kubectl -n <namespace> get restore first-test -o yaml
 ```
 
 The Restore's `status.isolation` shows each isolation check of its target.

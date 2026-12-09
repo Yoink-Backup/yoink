@@ -896,7 +896,7 @@ spec:
                   properties:
                     check:
                       description: |-
-                        "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen
+                        "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen
                         one, whose series carry type="replacement", apart from the restore tests'.
                       enum:
                       - replacement

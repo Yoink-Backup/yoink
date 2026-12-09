@@ -7,7 +7,7 @@ that reaches it in `spec.backend.driver`: `s3`, `azureBlob` or `gcs`. This page 
 backend, which S3-compatible backends qualify, and which key each driver takes.
 
 Every part of the platform uses only the drivers' common interface (`internal/store`): the broker, the copier, the
-reader, the drills, the archive API's catalog, the recovery bundle and `yoink --offline`. So the copies of one plan may
+reader, the restore tests, the archive API's catalog, the recovery bundle and `yoink --offline`. So the copies of one plan may
 lie on backends of different kinds, and the copier copies between any two drivers, streaming, with its bounded object
 workers.
 

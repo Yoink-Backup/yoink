@@ -129,15 +129,15 @@ and a shipped procedure backs it up. `kubectl -n shop get dataset <name> -o yaml
 ```shell
 yoink backup shop/<data set> --cluster lab --context kind-yoink-lab --reason "first backup"
 kubectl -n shop get backups -w
-yoink restore shop/<data set> --cluster lab --context kind-yoink-lab --mode drill --request-name first-drill --reason "first drill"
-kubectl -n shop get restore first-drill -o yaml
+yoink restore shop/<data set> --cluster lab --context kind-yoink-lab --mode drill --request-name first-test --reason "first restore test"
+kubectl -n shop get restore first-test -o yaml
 ```
 
 The Restore's `status.isolation` shows each isolation check of the target. `result: Isolated` means the target could
 reach no DNS server, no API server and no probed endpoint, and held no token, before anything was restored into it.
 
 !!! note
-    If the drill fails with `TargetNotIsolated`, the network plugin does not enforce the chosen provider's policies. That
+    If the restore test fails with `TargetNotIsolated`, the network plugin does not enforce the chosen provider's policies. That
     is the check working: fix the provider or the plugin, never the check.
 
 ## Restore without the cluster
@@ -151,9 +151,9 @@ yoink --offline restore shop/<data set> --region-endpoint region-b=https://<stor
   --bucket region-b/points-site-b --object-bucket region-b/objects-site-b --identity escrow.key --to ./restored
 ```
 
-## PostgreSQL cluster-loss drill
+## PostgreSQL cluster-loss exercise
 
-From a Linux/amd64 checkout, run this standalone drill with Go, kind, kubectl and Podman (or set `YOINK_ENGINE=docker`).
+From a Linux/amd64 checkout, run this standalone exercise with Go, kind, kubectl and Podman (or set `YOINK_ENGINE=docker`).
 It uses a fresh kubeconfig, a randomly named kind cluster and two local S3 test servers. It pulls the pinned public
 kind and procedure images. No installed Yoink release, cloud credentials or paid services are needed.
 

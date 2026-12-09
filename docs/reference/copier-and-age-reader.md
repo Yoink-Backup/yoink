@@ -156,9 +156,9 @@ The reader serves each data set's newest finished run of each type from the
 
 | `type` | The newest finished |
 | --- | --- |
-| `drill` | Restore test: a scheduled one or a person's drill |
+| `drill` | Restore test: a scheduled one or a person's |
 | `restore` | Restore a person asked for: a separate copy or an `into` |
-| `replacement` | Replacement check: a drill of an older point with the procedure that replaces its frozen one. It never counts as the data set's restore test |
+| `replacement` | Replacement check: a restore test of an older point with the procedure that replaces its frozen one. It never counts as the data set's restore test |
 
 | Metric | Meaning |
 | --- | --- |
@@ -298,7 +298,7 @@ gives that layout.
 | Command | Does |
 | --- | --- |
 | `yoink backup <namespace>/<data set> --cluster <cluster>` | Starts a backup now, as a `Backup` made with your sign-in |
-| `yoink test <namespace>/<data set> --cluster <cluster>` | Starts a restore test now, as a drill `Restore` made with your sign-in |
+| `yoink test <namespace>/<data set> --cluster <cluster>` | Starts a restore test now, as a `Restore` in mode `drill` made with your sign-in |
 | `yoink status --cluster <cluster>` | Prints a JSON inventory of registered DataSets and retained Restore requests. It reads with the permission to list those two resources |
 | `yoink status --cluster <cluster> --namespace payments` | Lists only the DataSets and Restores in that namespace, with the caller's identity, for operators with a namespace Role |
 

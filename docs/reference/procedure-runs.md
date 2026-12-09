@@ -11,7 +11,7 @@ it does with a `Backup` and a `Restore`, for whoever writes procedures, operates
 yoink coordinator --cluster <name> --journal <namespace> --image <repository@sha256:…> --isolation-probe <name>=<host>:<port>
 ```
 
-![A Backup freezes, captures and seals a point; a drill Restore fetches the point, starts a target, restores, verifies and writes a record](../figures/runs-life.svg)
+![A Backup freezes, captures and seals a point; a restore test fetches the point, starts a target, restores, verifies and writes a record](../figures/runs-life.svg)
 
 | Fact | Detail |
 | --- | --- |
@@ -143,9 +143,9 @@ needs room for `/work` and the small files steps write into `/point` themselves,
 | A Restore writes a store people use | An `into`, a `recover` and a `beside` (which writes a new store beside the live one, for people to use) never start writing a point found broken: their fetch reads every chunk of every artifact once and checks it against the point's index and each file against its SHA-256, keeping none of it (`worker fetch --verify-artifacts`), and only then serves the steps. A broken chunk fails the Restore as `VerifyMismatch` before its first step, and its target stays untouched. Such a Restore reads its artifacts from the repository once more than a drill |
 
 !!! note
-    A drill's steps start before their artifact was read whole: every byte they read was checked against the point's
-    index, and a point found broken in the middle of a stream fails the drill after its steps may have written part of
-    it into the drill's private target, which the drill removes.
+    A restore test's steps start before their artifact was read whole: every byte they read was checked against the point's
+    index, and a point found broken in the middle of a stream fails the test after its steps may have written part of
+    it into the test's private target, which the test removes.
 
 ### Buckets
 
@@ -262,9 +262,9 @@ oldest first.
 
 ## A Restore
 
-For every tier rule `restoreTests: [{every, select: [latest]}]` the scheduler creates one drill `Restore` per slot
+For every tier rule `restoreTests: [{every, select: [latest]}]` the scheduler creates one `Restore` in mode `drill` per slot
 for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission accepts
-drills from the coordinator's identity (`restore-admission --scheduler`). A person's drill runs the same way. The
+these from the coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same way. The
 modes `beside` and `recover` are described with [restore admission](procedure-restore-admission.md).
 
 1. **Catalog.** The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`, its own identity
@@ -431,13 +431,13 @@ also proves that it restores the points it takes over:
    data set the retained points (succeeded Backups) whose frozen generation or image the declaration replaces, as a
    restore would decide it. A runtime takes over only the points frozen with itself (its kind, namespace and name),
    never those of another runtime that shares the image.
-3. It starts a drill `Restore` of the oldest and of the newest of each replaced generation or image. The Restore's
+3. It starts a restore test of the oldest and of the newest of each replaced generation or image. The Restore's
    `spec.replacementCheck` holds the declaration's kind, namespace, name and generation, what it replaces and which
    point; the restore reviewer admits it from the coordinator only, never beside a tier rule.
 4. One check runs at a time in the cluster. A data set whose tier runs no restore tests (`restoreTests` empty) is
    skipped, as its tier decides.
 
-A point the check restored stays as it was: the drill restores into the isolated target as every restore test does.
+A point the check restored stays as it was: it restores into the isolated target as every restore test does.
 
 | Where | What it shows |
 | --- | --- |
@@ -463,36 +463,36 @@ check-deployment` refuses one that differs from what the build computes from the
 
 | DataSet labelled `yoink-backup.org/change-test: "true"` | What the coordinator starts when the digest changes |
 | --- | --- |
-| External points (the enrollment copies the label from the store onto the External DataSets it derives) | A drill `Restore` of the newest point |
-| Sealed points, registered | A `Backup` with the current procedure first, since a Sealed point restores with the procedure it was captured with, which a change does not reach. Once it succeeded, a drill of exactly the point it sealed, under the Backup's name |
-| Sealed points, also labelled `yoink-backup.org/change-test-recover: "true"`, whose procedure declares `recover` | The Backup, then a `Restore` in mode `recover` with `finalPoint: Skip` over the store instead of a drill. The label says the store is a disposable fixture |
+| External points (the enrollment copies the label from the store onto the External DataSets it derives) | A restore test of the newest point |
+| Sealed points, registered | A `Backup` with the current procedure first, since a Sealed point restores with the procedure it was captured with, which a change does not reach. Once it succeeded, a restore test of exactly the point it sealed, under the Backup's name |
+| Sealed points, also labelled `yoink-backup.org/change-test-recover: "true"`, whose procedure declares `recover` | The Backup, then a `Restore` in mode `recover` with `finalPoint: Skip` over the store instead of a restore test. The label says the store is a disposable fixture |
 
 What the runs of a change test have in common:
 
 - **Identity.** The coordinator creates them under its own identity, like the tiers' restore tests. They carry
   `spec.changeTest`: the digest and the platform image the steps run with. The restore reviewer admits it from the
-  coordinator only, in mode drill and beside no other record, and a recover only for a DataSet with the label.
-- **Names.** The drill's and capture's name carries the digest, so content that did not change starts nothing. Only
+  coordinator only, in mode `drill` and beside no other record, and a recover only for a DataSet with the label.
+- **Names.** The restore test's and capture's name carries the digest, so content that did not change starts nothing. Only
   the DataSets whose procedure's digest changed are tested, and a runtime or platform image that several procedures
   share changes all of theirs.
 - **The capture.** The Backup has the trigger `change-test` and the label `yoink-backup.org/scheduled: change-test`.
   It waits while another Backup of the DataSet runs, and while its namespace is held or a storage quota refuses
   captures, as the scheduler's Backups do (served as the result `held` or `refused` of stage `capture` until it
-  starts). It counts for the history like any other Backup, but is kept while its drill has not finished.
-- **The recover.** It carries the reason that names the change test. The drill runs first and then the recover
+  starts). It counts for the history like any other Backup, but is kept while its restore test has not finished.
+- **The recover.** It carries the reason that names the change test. The restore test runs first and then the recover
   steps, so a change of the recover steps is proven too. It holds and checks no stopped workload, since the
   fixture's app may run.
-- **A newer digest** stops the captures and drills of an older one that still run, through the normal stop (reason
+- **A newer digest** stops the captures and restore tests of an older one that still run, through the normal stop (reason
   `superseded by digest <digest>`), which releases their copies.
 - **Deadline.** Each step is bounded by the list deadline.
 - **Record.** Every Restore of External points records `status.procedureDigest` and `status.stepImage` before its
   first step.
 
-A change test passed when its drill succeeded; a failed capture fails it as a failed drill does.
+A change test passed when its restore test succeeded; a failed capture fails it as a failed restore test does.
 
-| A capture or drill failed | Retry |
+| A capture or restore test failed | Retry |
 | --- | --- |
-| With a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`) | Once more as `<name>-retry`, once per change test. A retried capture's drill takes the retry's name |
+| With a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`) | Once more as `<name>-retry`, once per change test. A retried capture's restore test takes the retry's name |
 | A capture, while its subject or a readiness ref was not Ready, whatever its class | Also once. The failed Backup records which one and why in `status.notReadyAtFailure`, by the rules of [the subject's readiness](copier-and-age-reader.md#the-subjects-readiness). The retry waits until all of them are Ready again (served as the result `subjectNotReady`), for at most the tier's `captureEvery` after the failure; then the change test stays failed and the coordinator logs that it is not retried |
 
 The leader serves:

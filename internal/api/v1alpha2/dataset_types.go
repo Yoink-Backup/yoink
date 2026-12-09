@@ -740,7 +740,7 @@ type DataSetExternalCopy struct {
 // DataSetRestore is one finished restore of the data set: a restore test, a restore a person asked for or a
 // replacement check.
 type DataSetRestore struct {
-	// "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen
+	// "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen
 	// one, whose series carry type="replacement", apart from the restore tests'.
 	// +kubebuilder:validation:Enum="replacement"
 	// +optional

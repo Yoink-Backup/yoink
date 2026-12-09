@@ -6,7 +6,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // that reaches nothing, which it verifies and removes; beside, into a new copy next to the live data; into, into
 // another existing, empty store of the namespace after a final point of the data set, or with spec.import a point of
 // another cluster's data set into this data set's own store; recover, over the data set's own store after a final
-// point and a drill of the chosen point. The coordinator's scheduler creates the drills of the tier's restore tests;
+// point and a restore test of the chosen point. The coordinator's scheduler creates the tier's restore tests;
 // a person creates the others with their own token, so that the cluster's access rules decide and its audit log names
 // them. Its status shows the restore's steps and its outcome.
 //
@@ -247,7 +247,7 @@ type RestoreRecoveryPointRef struct {
 }
 
 // ChangeTest names the content digest a change test proves and the platform image its steps run with: a Restore's
-// drill, and for a DataSet of Sealed points the Backup whose fresh point the drill restores.
+// restore test, and for a DataSet of Sealed points the Backup whose fresh point that test restores.
 type ChangeTest struct {
 	// The procedure's content digest the coordinator computed when it started the test.
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`

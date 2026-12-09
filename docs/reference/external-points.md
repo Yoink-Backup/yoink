@@ -476,7 +476,7 @@ Admission refuses:
 
 ### Request a Restore
 
-A `Restore` of an External DataSet names the point by its maker's ID and runs as a drill or beside the store:
+A `Restore` of an External DataSet names the point by its maker's ID and runs as a restore test (mode `drill`) or beside the store:
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2
@@ -512,7 +512,7 @@ The coordinator runs one Job per action in the namespace for external points:
    and is then closed or released like a reported one. A listing started an hour after the restore steps ended that
    holds no such copy shows that none was made.
 6. **Close or release.**
-    - A drill releases always, also after a failure or a stop: one Job per attempt, a new one every minute while the
+    - A restore test releases always, also after a failure or a stop: one Job per attempt, a new one every minute while the
       copy is not shown reachable only privately and every 10 minutes otherwise, until one succeeds.
     - Every attempt inspects the copy first, so one whose inspect cannot show this run's copy fails without calling
       the tool.
@@ -586,10 +586,10 @@ metadata: {name: <tier>}
 spec:
   externalPoints:
     restoreTests:
-      - {every: 7d, select: [latest]}   # a drill of the newest listed point, once per slot
+      - {every: 7d, select: [latest]}   # a restore test of the newest listed point, once per slot
 ```
 
-The scheduler creates one drill per rule and slot, of the DataSet's `status.external.newestPoint`, and records the
+The scheduler creates one restore test per rule and slot, of the DataSet's `status.external.newestPoint`, and records the
 next one in the DataSet's `status.nextRestoreTest`. The tier's own `restoreTests` never apply to external points.
 For a copy that stays, request a Restore with `mode: beside` and a reason.
 

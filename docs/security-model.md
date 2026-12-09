@@ -85,7 +85,7 @@ A check that reached a host, found a token, could not tell or left no readable r
 
 !!! note
     The check is what makes the network policy verifiable: if your network plugin does not enforce the chosen
-    provider's policies, every drill fails with `TargetNotIsolated` instead of restoring into a reachable target.
+    provider's policies, every restore test fails with `TargetNotIsolated` instead of restoring into a reachable target.
 
 ## Admission and authorization
 

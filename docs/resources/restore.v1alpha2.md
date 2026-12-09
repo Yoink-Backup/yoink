@@ -4,7 +4,7 @@
 
 ## Overview
 
-A request to restore a recovery point of a data set of this namespace, in one mode: drill, into a throwaway target that reaches nothing, which it verifies and removes; beside, into a new copy next to the live data; into, into another existing, empty store of the namespace after a final point of the data set, or with spec.import a point of another cluster's data set into this data set's own store; recover, over the data set's own store after a final point and a drill of the chosen point. The coordinator's scheduler creates the drills of the tier's restore tests; a person creates the others with their own token, so that the cluster's access rules decide and its audit log names them. Its status shows the restore's steps and its outcome.
+A request to restore a recovery point of a data set of this namespace, in one mode: drill, into a throwaway target that reaches nothing, which it verifies and removes; beside, into a new copy next to the live data; into, into another existing, empty store of the namespace after a final point of the data set, or with spec.import a point of another cluster's data set into this data set's own store; recover, over the data set's own store after a final point and a restore test of the chosen point. The coordinator's scheduler creates the tier's restore tests; a person creates the others with their own token, so that the cluster's access rules decide and its audit log names them. Its status shows the restore's steps and its outcome.
 
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `Restore`

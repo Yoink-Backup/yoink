@@ -250,7 +250,7 @@ With `--follow`:
 
 The protected coordinator must prepare verified point bytes and bind the correct read-only mounts and the isolated
 target to that same launch. The stored Restore selects the point and records the original authorization. Scheduled
-drills and captures use the coordinator's separate scheduling authority.
+restore tests and captures use the coordinator's separate scheduling authority.
 
 ### The dispatcher's permissions
 

@@ -81,7 +81,7 @@ yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-
    standard error and stops at the first complete copy.
 2. It prints the new OCI layout path. The layout contains only the pinned image and is independent of subsequent
    changes to the source media.
-3. Import from the returned path and remove it after the drill. Use access-controlled scratch throughout the import.
+3. Import from the returned path and remove it after the restore test. Use access-controlled scratch throughout the import.
 
 For a guest that imports OCI archives, add `--format oci-archive`. The returned directory then contains a private
 `image.tar`, which you import by its pinned manifest digest. The binary writes each distinct blob directly into the

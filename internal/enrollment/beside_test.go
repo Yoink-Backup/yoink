@@ -89,7 +89,7 @@ func TestARefusedBesideNamesTheProcedureAndWhy(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatal("not a BesideRefusedError")
 	}
-	for _, part := range []string{"BackupProcedure secrets-raft-v1", "beside restores only kinds whose data is inert without its app", "as a drill or a switch"} {
+	for _, part := range []string{"BackupProcedure secrets-raft-v1", "beside restores only kinds whose data is inert without its app", "as a restore test or a switch"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("%q lacks %q", err, part)
 		}

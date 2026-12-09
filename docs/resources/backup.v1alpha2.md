@@ -20,7 +20,7 @@ The request: the data set, what started the run, who asked for it and why, and a
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `spec.changeTest` | object | A change test's (trigger change-test): the content digest of the procedure (contentdigest) whose change the capture and the drill of its point prove, and the platform image every step of the capture runs with, which only the coordinator records when that digest changes. A Sealed point restores with the procedure frozen at its capture, so a change of it is tested by a fresh capture. |
+| `spec.changeTest` | object | A change test's (trigger change-test): the content digest of the procedure (contentdigest) whose change the capture and the restore test of its point prove, and the platform image every step of the capture runs with, which only the coordinator records when that digest changes. A Sealed point restores with the procedure frozen at its capture, so a change of it is tested by a fresh capture. |
 | `spec.changeTest.digest` | string | The procedure's content digest the coordinator computed when it started the test. Required. |
 | `spec.changeTest.stepImage` | string | The platform image, a repository pinned by its sha256 digest, whose program the run's steps run with: the coordinator's change-test image (its flag --change-test-platform-image), else its own. Required. |
 | `spec.dataSetRef` | object | The DataSet of this namespace whose registered procedure the run captures. Required. |

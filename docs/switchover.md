@@ -181,7 +181,7 @@ spec:
       steps:
         - name: nothing-to-switch
           type: confirm
-          message: A drill moves no traffic. Confirm to go on to the checks.
+          message: This run moves no traffic. Confirm to go on to the checks.
     verify:
       steps:
         - name: shop-answers

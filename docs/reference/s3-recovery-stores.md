@@ -140,7 +140,7 @@ cutover have their own authorization and execution paths.
 ### Test one site's copy
 
 Add `--data-site <inventory site ID>` to a restore with a signed point or signed set and a signed recovery inventory.
-Use the immutable point selected by the drill.
+Use the immutable point selected by the restore test.
 
 - The reader opens only the named site's credential profile.
 - All manifests, encrypted payloads and referenced bucket parts must be readable there. A missing dependency fails the
@@ -273,7 +273,7 @@ What the plan does not cover:
 - The command plans work and provides no proof of a successful restore. It checks the selected site's point data.
 - A scheduler must retain the original cutoff, output, inputs and failures, and separately record actual site access,
   native replay, application checks and cleanup.
-- An application drill also needs the approved execution kit, native restore, application verification and disposal
+- An application restore test also needs the approved execution kit, native restore, application verification and disposal
   evidence. Kit media supplied with `--kit-media` are separate from the data-site selection.
 
 ## Audit retained object versions
@@ -322,7 +322,7 @@ clock. Retain dated results from each required site independently.
 ## Temporary access to archived versions
 
 Use the generic S3 `archive-recall` command for an explicitly selected archive site. It reads a signed list of the
-exact object versions needed by a point or coordinated set. Ordinary restores and scheduled online drills do not
+exact object versions needed by a point or coordinated set. Ordinary restores and scheduled online restore tests do not
 request recall. Leave an archive site unassigned until its region and a locked-version recall have been qualified.
 
 ```sh

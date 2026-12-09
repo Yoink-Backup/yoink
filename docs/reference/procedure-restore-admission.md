@@ -33,9 +33,9 @@ it, and the dispatcher releases its steps only while the current DataSet is of i
 | Refused | Message or rule |
 | --- | --- |
 | The store or the DataSet does not exist | `the store <kind>/<name> does not exist in <namespace>; recreate it to restore this point` (or it names the missing DataSet), so a client offers the restore once both exist again |
-| `beside` of a procedure without `beside` | `<procedure kind> <name> does not declare beside: beside restores only kinds whose data is inert without its app; restore this kind as a drill or a switch` |
+| `beside` of a procedure without `beside` | `<procedure kind> <name> does not declare beside: beside restores only kinds whose data is inert without its app; restore this kind as a restore test or a switch` |
 | `beside` from a requester who may not `create` the data set's kind in its namespace | The coordinator creates the new store with its own account, so the requester needs that right besides updating the store |
-| `recover` of a procedure without `recover` | `<procedure kind> <name> does not declare recover: its points restore only as a drill, beside or into another store` |
+| `recover` of a procedure without `recover` | `<procedure kind> <name> does not declare recover: its points restore only as a restore test, beside or into another store` |
 | `recover` of External points | External points never recover |
 
 !!! note
@@ -47,7 +47,7 @@ it, and the dispatcher releases its steps only while the current DataSet is of i
 
 A restore `beside` puts a copy next to the live data, where the namespace's apps may reach it. That is safe only for a
 kind whose data is inert without its app (a PostgreSQL database, a bucket, a state file). A kind whose restore runs
-the restored service itself (a secrets store, an identity provider, a source code host) restores only as a drill, into
+the restored service itself (a secrets store, an identity provider, a source code host) restores only as a restore test, into
 a target proven unreachable, or by a switch of the store's owner. So a procedure declares how:
 
 ```yaml
@@ -135,7 +135,7 @@ neither a target nor an import, of a DataSet whose procedure declares `recover`.
 1. It records the description with the point's time in `status.overwrites`, before anything runs.
 2. It takes a final point of the subject with a Backup of its own, unless the Restore skips it (`status.finalBackup`,
    `status.finalPoint`).
-3. Step `drill`: it restores the chosen point into its private target and verifies it there, as a drill does, and
+3. Step `drill`: it restores the chosen point into its private target and verifies it there, as a restore test does, and
    removes that target.
 4. Before each recover step, it checks the stopped workloads. While one asks for or runs a Pod, the Restore fails as
    `SubjectNotReady`.
@@ -175,7 +175,7 @@ registers both webhooks (`ValidatingWebhookConfiguration` and `MutatingWebhookCo
 | `--cert <file>`, `--key <file>` | The mounted serving certificate and key, read again at each connection so a rotated certificate needs no restart (required) |
 | `--listen <address>` | The HTTPS address (default `:8443`) |
 | `--bind-requests` | Also serve `POST /bind-restore` and require a binding on every new Restore |
-| `--scheduler <user name>` | The coordinator's user name, whose drills of a tier rule, a replacement check or a change test it admits without an access review; nobody else may record those |
+| `--scheduler <user name>` | The coordinator's user name, whose restore tests of a tier rule, a replacement check or a change test it admits without an access review; nobody else may record those |
 | `--stop-delay <duration>` | How long it keeps taking requests, its readiness failing, after it is told to stop and before it drains |
 
 | Endpoint | Webhook | What it does |

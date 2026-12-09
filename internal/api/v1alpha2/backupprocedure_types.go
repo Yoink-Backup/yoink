@@ -115,7 +115,7 @@ type BackupProcedureSpec struct {
 	// coordinator creates a new store of the subject's kind beside the subject and restores the point into it with
 	// the into steps (actions.into, through intoBindings from the target, which is the new store). Only data that
 	// is inert without its app, such as a database, a bucket or a state file, is safe there; absent means refused,
-	// and a kind whose restore needs its own service to run is restored as a drill or a switch.
+	// and a kind whose restore needs its own service to run is restored as a restore test or a switch.
 	// +optional
 	Beside *BackupProcedureBeside `json:"beside,omitempty"`
 	// What a capture step binds: the subject (subjectRef) or one of the DataSet's inputs (inputs.<name>), through a grant
@@ -155,7 +155,7 @@ type BackupProcedureSpec struct {
 	RestoredCount *BackupProcedureRestoredCount `json:"restoredCount,omitempty"`
 	// How a Restore in mode recover restores a chosen point into the data set's own subject, overwriting what it holds:
 	// the recovery of a store whose data was lost or damaged. A recover first takes a final point of the subject, so the
-	// overwrite can be undone, then restores the chosen point into a throwaway target as a drill does, and only when
+	// overwrite can be undone, then restores the chosen point into a throwaway target as a restore test does, and only when
 	// that passed runs the recover steps (actions.recover) against the live subject through recoverBindings. Absent
 	// means refused.
 	// +optional
@@ -616,7 +616,7 @@ type ProcedureActions struct {
 	// +optional
 	Into []ProcedureIntoStep `json:"into,omitempty"`
 	// A recover's steps (spec.recover): they write a fetched point into the data set's own live subject through
-	// recoverBindings, and check it there, after the point passed its drill. Each is a command.
+	// recoverBindings, and check it there, after the point passed its restore test. Each is a command.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic

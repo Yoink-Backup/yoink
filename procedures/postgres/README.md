@@ -177,7 +177,7 @@ Then:
 | `procedure_test.go` | Both procedures step by step as their Jobs run them: each step in its runtime's image, as the step's user on a read-only root file system, against a source server and the recovery service's server | With `YOINK_PROCEDURE_IMAGES=1` |
 | `e2e_test.go` | A real point, sealed and read back by the offline restore, replays with `yoink --offline replay` into the recovery service and into an existing server | With `YOINK_PROCEDURE_IMAGES=1` |
 | `tutorial_test.go` | Every YAML block of [Write a procedure](../../docs/write-a-procedure.md) is part of this recipe as it is | Always |
-| `cluster_loss_test.go` | The [PostgreSQL cluster-loss drill](../../docs/quickstart.md#postgresql-cluster-loss-drill) | With `YOINK_KIND_LAB=1` |
+| `cluster_loss_test.go` | The [PostgreSQL cluster-loss exercise](../../docs/quickstart.md#postgresql-cluster-loss-exercise) | With `YOINK_KIND_LAB=1` |
 
 ```shell
 pytest tests/test_postgres_bootstrap.py tests/test_postgres_compare.py
