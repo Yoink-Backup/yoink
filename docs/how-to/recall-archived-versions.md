@@ -55,7 +55,7 @@ restores and scheduled online restore tests never request a recall.
 | `archive recall request window closed` | The time is past the batch's `requestBefore` | Ask the recall authority for a new batch |
 | `recall site origin, bucket or region differs from signed inventory` | The inventory's site is not the store that the batch names | Use the inventory and the batch that refer to the same store |
 | A line with the state `denied` | The provider key may not read the version or request its recall | Use a key that is authorized for S3 RestoreObject |
-| A line with the state `missing` | The site does not hold the version | Recover the point from another site |
+| A line with the state `missing` | The site does not hold the version | None at this site: a recall cannot supply the version |
 
 ## Related
 

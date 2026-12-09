@@ -5,7 +5,7 @@ that evidence ends. It is for the people who answer an auditor: it names the con
 
 ## What the platform enforces
 
-Three properties hold for every backup, whoever operates the cluster:
+Three properties of the platform bear on these rules:
 
 - **Locked.** Yoink! refuses a store whose lock is weaker than compliance mode: the backend itself locks every backup
   from its write until its retention ends, so no key, not even an administrator's, can delete the backup or shorten

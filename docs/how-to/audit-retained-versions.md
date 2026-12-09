@@ -28,7 +28,7 @@ at the dates your retention evidence requires. The audit works on sites of the `
     The command prints one JSON line for each version, with the point, the site, both input digests, the object's
     index, the observed state and the observation times.
 
-2. Check the exit code. It is 0 when every version is verified. Otherwise read the lines: a version that stays
+2. Check the exit code. It is 0 when the audit has no finding. Otherwise read the lines: a version that stays
    unverified names the lookup that failed, and a finding names its state
    ([observations](../reference/s3-recovery-stores.md#version-audits)).
 

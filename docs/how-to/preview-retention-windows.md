@@ -30,7 +30,7 @@ a placement relies on it. The command reads two files and contacts nothing.
     each retention window, the copy with its site and store class.
 
 3. Check the exit code. If it is 1, a window conflicts with a point's disposal ceiling or elapsed before the point
-   was sealed; the JSON marks each such window.
+   was sealed; the JSON marks each such window with `ceilingConflict` or `missedBeforeSeal`.
 
 The command calculates from the files you give it and authenticates neither. Before a placement writes, an issuer
 must authenticate the journal's completeness and the policies' provenance, and a placement controller must verify

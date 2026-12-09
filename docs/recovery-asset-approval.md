@@ -2,19 +2,29 @@
 
 ## Overview
 
-A recovery operator can check a retained launcher, library, kernel, guest filesystem, guest executor or procedure image
-manifest on a disconnected workstation. This page gives the command and the format of the approval the command checks.
+A recovery asset approval is a signed statement that one retained file (a launcher, a library, a kernel, a guest
+filesystem, a guest executor or a procedure image manifest) is the file a recovery authority approved for a role and
+a platform. `yoink --offline verify-asset` checks a file against its approval on a disconnected workstation. This page
+gives the command, the approval's format and what an approval establishes. It is for the person who issues approvals
+or checks assets with them; [verify recovery assets](how-to/verify-recovery-assets.md) has the steps.
 
-## Verify an asset
+## Synopsis
 
-Supply the expected role and platform and one or more public keys from the recovery authority of the trust zone:
-
-```shell
-yoink --offline verify-asset --asset ./kernel --approval ./kernel.dsse.json \
-  --role kernel --platform linux/amd64 --trusted-key /escrow/runtime-publisher.pem
+```text
+yoink --offline verify-asset --asset <file> --approval <envelope> --role <role> --platform <os/arch> --trusted-key <PEM>
 ```
 
-The command reads and checks one file and reports its digest.
+| Flag | Value |
+| --- | --- |
+| `--asset <file>` | The local retained asset, a regular file |
+| `--approval <envelope>` | The asset's approval |
+| `--role <role>` | The expected role, one of the roles below |
+| `--platform <os/arch>` | The expected OS and architecture |
+| `--trusted-key <PEM>` (repeatable) | A public key of the recovery authority of the trust zone, provisioned independently of the asset |
+
+The command reads and checks one file and reports its digest. It accepts the file when the approval carries a valid
+signature of a trusted key, the approval's role and platform are the expected ones, and the file has the approved
+size and SHA-256.
 
 !!! warning
     The asset bundle cannot designate its own trusted keys.
@@ -34,20 +44,20 @@ The payload's fields:
 
 | Field | Meaning |
 | --- | --- |
-| role | One of `launcher`, `launcher-library`, `kernel`, `guest-rootfs`, `guest-executor`, `oci-manifest` |
-| platform | OS and architecture, including any declared variant |
-| digest | Literal `sha256:` followed by the lowercase SHA-256 of the entire asset |
-| size | Asset length in bytes |
+| `role` | One of `launcher`, `launcher-library`, `kernel`, `guest-rootfs`, `guest-executor`, `oci-manifest` |
+| `platform` | OS and architecture, including any declared variant |
+| `digest` | Literal `sha256:` followed by the lowercase SHA-256 of the entire asset |
+| `size` | Asset length in bytes |
 
 ## Trusted keys
 
-Use a PKIX public key in PEM format for each independently trusted issuer. One valid signature from the supplied keys
-suffices.
+A trusted key is a PKIX public key in PEM format, one for each independently trusted issuer. One valid signature from
+the supplied keys suffices.
 
-| Situation | What to do |
+| Situation | The trusted set |
 | --- | --- |
-| A planned rotation | Provision the public keys that recovery should still trust |
-| A compromised key | Withdraw it from the trusted set supplied to the verifier |
+| A planned rotation | Holds every public key that recovery should still trust |
+| A compromised key | No longer holds that key |
 
 A signing key for capture records or storage attestations belongs to a different trust set.
 
