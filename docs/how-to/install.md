@@ -21,7 +21,7 @@ program onto your workstation. You follow it once per cluster, as a platform adm
 
     ```shell
     gh attestation verify ./yoink --owner Yoink-Backup
-    yoink version
+    ./yoink version
     ```
 
     `gh` confirms the attestation. `yoink version` prints the program's version, the system it was built for and the

@@ -17,8 +17,8 @@ thing you need and the only thing you check without the program.
 1. Download the newest `bundle.json` of the cluster and the binary it names from a bundle store:
 
     ```shell
-    aws s3 cp s3://<bundle bucket>/bundles/<cluster>/ . --recursive --exclude '*' --include '*/bundle.json'   # pick the newest
-    digest=$(jq -r .binary.digest bundle.json)
+    aws s3 cp s3://<bundle bucket>/bundles/<cluster>/ . --recursive --exclude '*' --include '*/bundle.json'   # one <time>/bundle.json per bundle
+    digest=$(jq -r .binary.digest <newest time>/bundle.json)
     aws s3 cp "s3://<bundle bucket>/blobs/sha256/${digest#sha256:}" yoink
     ```
 
@@ -34,7 +34,7 @@ thing you need and the only thing you check without the program.
 3. Fetch the whole bundle into an empty directory with that binary:
 
     ```shell
-    yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<recorded bundle.json digest> \
+    ./yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<recorded bundle.json digest> \
       --bucket region-b/<bundle bucket> --region-endpoint region-b=https://s3.region-b.example.com
     ```
 
@@ -44,7 +44,7 @@ thing you need and the only thing you check without the program.
 4. Verify the bundle's binary and every image:
 
     ```shell
-    yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle.json digest>
+    ./yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle.json digest>
     ```
 
     You see `verified bundle sha256:<digest> of cluster <cluster>` with the binary and the number of images, and one

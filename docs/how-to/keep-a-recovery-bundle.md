@@ -58,7 +58,7 @@ If your hosting does not use the chart, run `yoink bundle` yourself, in an image
 key in the environment:
 
 ```shell
-yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region-b/<bundle bucket> \
+yoink bundle --cluster <cluster> --bucket region-a/<bundle bucket> --bucket region-b/<bundle bucket> \
   --region-endpoint region-a=https://s3.region-a.example.com --region-endpoint region-b=https://s3.region-b.example.com \
   --stage-in /work [--runtimes runtimes.json] [--require <digest>=<platform>]... [--summary summary.json]
 ```
