@@ -87,5 +87,5 @@ type RecoverRefusedError struct {
 }
 
 func (e RecoverRefusedError) Error() string {
-	return fmt.Sprintf("%s %s does not declare recover: its points restore only as a drill, beside or into another store", e.Procedure.Kind, e.Procedure.Name)
+	return fmt.Sprintf("%s %s does not declare recover: its points restore only as a restore test, beside or into another store", e.Procedure.Kind, e.Procedure.Name)
 }

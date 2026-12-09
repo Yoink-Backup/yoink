@@ -22,7 +22,7 @@ The bucket: the driver and endpoint that reach it, the keys that write, verify a
 | --- | --- | --- |
 | `spec.access` | object | The bindings of the identities that write, verify and restore the store; the program reads each identity's keys from its key directory. Required. |
 | `spec.access.restoreBindingRef` | string | The binding of the key that reads the store for a restore. Required. |
-| `spec.access.verifierBindingRef` | string | The binding of the key that reads the store to verify it (the age reader's). Required. |
+| `spec.access.verifierBindingRef` | string | The binding of the key that reads the store to verify it (the reader's). Required. |
 | `spec.access.writerBindingRef` | string | The binding of the key that writes the store (the broker's or the copier's). Required. |
 | `spec.backend` | object | Which driver reaches the bucket and where. Required. |
 | `spec.backend.addressing` | string | How the s3 driver addresses the bucket: by path or by host name. One of `path`, `virtualHosted`. |
@@ -37,8 +37,8 @@ The bucket: the driver and endpoint that reach it, the keys that write, verify a
 | `spec.immutability` | object | The bucket's lock: versioning and a compliance-mode default retention, without legal holds. Required. |
 | `spec.immutability.bucketDefault` | object | The bucket's default retention. Required. |
 | `spec.immutability.bucketDefault.days` | integer | How many days each object stays locked from its write. Required. |
-| `spec.immutability.legalHold` | string | OFF: no object is under a legal hold, which the age reader checks. Required. One of `OFF`. |
+| `spec.immutability.legalHold` | string | OFF: no object is under a legal hold, which the reader checks. Required. One of `OFF`. |
 | `spec.immutability.mechanism` | string | The backend's lock of every new object for the bucket's days: S3 Object Lock's default retention, a container's locked default policy of Azure's version-level immutability, or Google Cloud Storage's object retention, which every write sets. Required. One of `s3ObjectLock`, `azureVersionImmutability`, `gcsObjectRetention`. |
 | `spec.immutability.mode` | string | COMPLIANCE: no key, an administrator's included, may delete a locked object or shorten its lock. Required. One of `COMPLIANCE`. |
-| `spec.immutability.verify` | string | EveryObjectVersion: the age reader checks the lock of every new object version. Required. One of `EveryObjectVersion`. |
+| `spec.immutability.verify` | string | EveryObjectVersion: the reader checks the lock of every new object version. Required. One of `EveryObjectVersion`. |
 | `spec.immutability.versioning` | string | Enabled: the bucket keeps every version of an object. Required. One of `Enabled`. |

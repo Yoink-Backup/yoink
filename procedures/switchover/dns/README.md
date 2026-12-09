@@ -2,10 +2,10 @@
 
 ## Overview
 
-The recipe `switchover-dns` declares actions that wait for DNS answers and move one record. It is an example to
-change, not a part of Yoink!: the program knows none of these actions.
+The recipe `switchover-dns` declares actions that wait for DNS answers and replace one record set. The recipe is an
+example to change, not a part of Yoink!: the program knows none of these actions.
 [Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -35,13 +35,13 @@ The recipe declares the binding format `dns-tsig`: a TSIG key (RFC 8945) for dyn
 
 | Action | Parameter | Default | Meaning |
 | --- | --- | --- | --- |
-| `dns-await` | `name`, `type` | required, `A` | The name and type to ask: `A`, `AAAA`, `CNAME` or `TXT`; another type than `CNAME` follows CNAMEs |
+| `dns-await` | `name`, `type` | required, `A` | The name and type to ask: `A`, `AAAA`, `CNAME` or `TXT`; a query for another type than `CNAME` follows CNAMEs |
 | | `expect` | required | The values every resolver must answer, all of them and no other |
 | | `resolvers` | required | `<address>[:<port>]` of each resolver |
 | | `timeout` | `10m` | How long to wait |
 | `dns-alias` | `server` | required | `<address>[:<port>]` of the zone's primary |
 | | `zone`, `name`, `type` | required, required, `CNAME` | The record set to replace; `type` is `A`, `AAAA`, `CNAME` or `TXT` |
-| | `value`, `ttl` | required, `"300"` | Its one new value and its TTL in seconds |
+| | `value`, `ttl` | required, `"300"` | The record set's one new value and its TTL in seconds |
 
 Run both where the servers are reachable, with `network: default` in the plan step, or `where: target` for resolvers
 inside a cluster.
@@ -49,7 +49,7 @@ inside a cluster.
 ## Example
 
 Two steps of the end-to-end test's plan ([`e2e/testdata/fresh/plan.yaml`](../e2e/testdata/fresh/plan.yaml)): the
-first moves the shop's alias to the target's name in `activate`, the second checks the answer in `verify`.
+first points the shop's alias at the target's name in `activate`, the second checks the answer in `verify`.
 
 ```yaml
 - name: shop-alias
@@ -73,7 +73,7 @@ The plan declares the key as `{name: dnsKey, formatRef: dns-tsig}` under `bindin
 | --- | --- |
 | No controller of either cluster publishes it and no configuration repository declares it, such as an alias that the owner of the traffic switch points at one cluster's name in a `fresh` cutover | With `dns-alias` |
 | A repository declares it | Through that repository, with `git-commit-and-wait` |
-| external-dns publishes it | It belongs to the cluster that runs external-dns |
+| external-dns publishes it | Not with `dns-alias`: the record belongs to the cluster that runs external-dns |
 
 ## How `dns-alias` avoids lost updates
 

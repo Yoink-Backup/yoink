@@ -3,8 +3,8 @@
 ## Overview
 
 This page tells maintainers what the project publishes, where, and how to check it. The project publishes snapshot
-builds of its `main` branch and has no releases yet. Every push to `main` runs every check
-(`.github/workflows/ci.yml`) and then publishes, once per commit (`.github/workflows/publish.yml`):
+builds of its `main` branch and has no releases yet. On every push to `main` one workflow runs the checks
+(`.github/workflows/ci.yml`) and another publishes, once per commit (`.github/workflows/publish.yml`):
 
 | What | Where |
 | --- | --- |
@@ -14,8 +14,8 @@ builds of its `main` branch and has no releases yet. Every push to `main` runs e
 | The build's provenance | The image's attestations |
 | The binaries of every platform, their `SHA256SUMS` and the modules' notices (`scripts/check_licenses.py`) | The workflow run's artifact `yoink-0.0.0-main.g<short commit>`, kept 90 days |
 
-The short commit is the first seven hex digits of the commit. A snapshot is no version: the program reports it as
-`0.0.0-main.g<short commit>`.
+The short commit is the first seven hex digits of the commit. A snapshot is no release: the program reports its version
+as `0.0.0-main.g<short commit>`.
 
 ## Use a snapshot
 
@@ -31,18 +31,18 @@ gh attestation verify oci://ghcr.io/yoink-backup/yoink:main-<short commit> --own
 gh attestation verify ./yoink --owner Yoink-Backup
 ```
 
-Only the pipeline builds: no binary is built on a workstation for use or kept in Git.
+Only a pipeline builds: no binary is built on a workstation for use or kept in Git.
 
-The build is reproducible, so a hosting's own pipeline that builds the image from the same commit holds the same bytes
-as the snapshot:
+The build is reproducible, so a hosting's own pipeline that builds the image from the same commit produces the same
+bytes as the snapshot holds:
 
 - no cgo, no build paths, no VCS stamp;
 - the Go of the Dockerfile's pinned image;
 - a version that names the commit: a build that is no release is `0.0.0-main.g<short commit>` wherever it is built.
 
-Every pull request's check `the binary is reproducible` (`scripts/check_reproducible.py`) builds the commit twice in
-other places and compares both with the image's `/yoink`. Every snapshot attests its binaries' provenance, which is
-what the last command above checks.
+Every pull request's check `the binary is reproducible` (`scripts/check_reproducible.py`) builds the commit twice, in
+two checkouts at different paths, and compares both builds with the image's `/yoink`. The provenance of every
+snapshot's binaries is attested, which is what the last command above checks.
 
 ## Versions
 
@@ -52,7 +52,7 @@ than it reads and goes on, and it reads every format it ever wrote.
 
 ## The changelog
 
-Every merge request that changes what the program does adds its entry as a fragment: one file
+Every pull request that changes what the program does adds its entry as a fragment: one file
 `changelog.d/<short-slug>.md`, named for the change, that holds one bullet line in the style of `CHANGELOG.md`. For
 example, `changelog.d/account-menu-height.md`:
 
@@ -62,14 +62,14 @@ example, `changelog.d/account-menu-height.md`:
 
 | Rule | Why |
 | --- | --- |
-| A merge request never edits `CHANGELOG.md` | Merge requests that run side by side do not conflict there after each squash merge |
-| The fragment is named as above and holds nothing but one line that starts with `- ` | `check-release` fails a merge request otherwise |
-| Only the release merge request changes `CHANGELOG.md` | `scripts/changelog.py` moves the fragments into it and deletes them |
+| A pull request never edits `CHANGELOG.md` | Pull requests that are open at the same time do not conflict there after each squash merge |
+| The fragment is named as above and holds nothing but one line that starts with `- ` | `check-release` fails a pull request otherwise |
+| Only the release pull request changes `CHANGELOG.md` | `scripts/changelog.py` moves the fragments into it and deletes them |
 
 ## The website
 
-The website <https://yoink-backup.github.io/> is the repository's own Markdown. It shows `main`, like the snapshot
-builds.
+The website <https://yoink-backup.github.io/> is built from the repository's own Markdown on `main`, the branch of the
+snapshot builds.
 
 | Part | What |
 | --- | --- |
@@ -79,8 +79,8 @@ builds.
 | Checks | The build fails on a link that leads nowhere, a page the navigation lacks or a file a page would load from another host. Every pull request builds it (job `site`) |
 | Publishing | The repository `Yoink-Backup/yoink-backup.github.io` holds no page: its workflow checks out `main` of this repository, runs the same build and publishes the result |
 
-The website publishes every hour, and at once when the workflow `publish` here asks it to after a push to `main`. That
-takes the secret `WEBSITE_DISPATCH_TOKEN` in this repository: a fine-grained token for
+The website's workflow publishes every hour, and at once when the workflow `publish` here asks it to after a push to
+`main`. Asking takes the secret `WEBSITE_DISPATCH_TOKEN` in this repository: a fine-grained token for
 `Yoink-Backup/yoink-backup.github.io` alone with the permission "Contents: read and write", which a repository
 dispatch needs. Without the secret the job does nothing.
 
@@ -88,7 +88,7 @@ dispatch needs. Without the secret the job does nothing.
 
 A hosting may also build the program in its own GitLab pipeline, for example to build only from its own mirrors.
 The project's CI/CD configuration file names the hosting's file, which includes this repository's `.gitlab-ci.yml` at
-the pipeline's commit. So the repository names no hosting, and the hosting changes its part without a merge request
+the pipeline's commit. So the repository names no hosting, and the hosting changes its part without a pull request
 here. The hosting's file provides:
 
 | What | Used by |
@@ -111,8 +111,8 @@ The repository's scripts for such jobs take everything hosting-specific from the
 
 ## What is public
 
-Treat every binary as public: copies live on workstations and offline media, outside the hosting's control, so assume it
-is disassembled.
+Treat every binary as public: copies are kept on workstations and offline media, outside the hosting's control, so
+assume that each is disassembled.
 
 A binary holds nothing that must stay inside the hosting:
 

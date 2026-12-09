@@ -1,0 +1,428 @@
+# Switchover plans and runs
+
+This page lists what a `SwitchoverPlan`'s steps do, the forms of its bindings, the states of a run and its steps, what
+a resumed run does, and the exit codes of `yoink --offline switchover`. It is for the person who writes, reviews or
+runs a plan and needs an exact fact. [How a switchover works](../switchover.md) explains the design, and the
+[how-to guides](../how-to/switchover/write-a-plan.md) give the steps.
+
+The schemas are generated: [SwitchoverPlan](../resources/switchoverplan.v1alpha2.md) lists every field of a plan,
+[SwitchoverAction](../resources/switchoveraction.v1alpha2.md) every field of an action, and
+[Switchover](../resources/switchover.v1alpha2.md) every field of a run's record. All three kinds are cluster-scoped,
+in `backup.yoink-backup.org/v1alpha2`.
+
+## Commands
+
+[Commands](commands.md) has the synopsis of each command.
+
+| Command | What it does |
+| --- | --- |
+| `switchover plan` | Checks the plan and prints the review document; changes nothing |
+| `switchover run` | Runs the phases `provision`, `restore`, `precheck`, `freeze`, `activate` and `verify` in order, up to `--until` |
+| `switchover status` | Prints the journal of the run in `--in` |
+| `switchover rollback` | Runs each action's `undo`, newest first, then the plan's `rollback` steps |
+| `switchover retire` | Runs the plan's `retire` steps |
+| `switchover discard` | Runs a `fresh` plan's `discard` steps |
+| `switchover abandon` | Gives back the run's Leases and closes the run; runs no step |
+
+`run`, `rollback`, `retire` and `discard` take the same options:
+
+| Option | What it does |
+| --- | --- |
+| `--plan <file>` | A file of the plan, its actions, runtimes and binding formats (repeatable) |
+| `--in <dir>` | The run's private directory on an encrypted disk: empty for a new run, the run's to resume |
+| `--until <phase>` | The last phase `run` runs (default `verify`) |
+| `--bind <binding>=<dir>` | A binding's directory of key files (repeatable) |
+| `--confirm <phase>.<step>=<phrase>` | A confirmation given ahead, for a run another tool drives (repeatable) |
+| `--resolve <phase>.<step>=done\|redo` | Tells the run whether an interrupted step took effect, when the run cannot find out itself |
+| `--bundle <OCI layout>` | A recovery bundle's OCI layout, tried for the steps' images before any registry (repeatable, in order) |
+| `--engine podman\|docker` | The container engine; by default podman when it is on the `PATH`, else docker |
+| `--worker <file>` | The Linux `yoink` binary that the procedure steps run; on Linux, this program by default |
+| `--catalog <file>` | The current declarations (JSON or YAML): the procedures' extra actions and replacements |
+| `--identity <file>` | The escrowed key the points are fetched with; without the option the program asks for the key |
+| `--point <namespace>/<data set>=<point>.tar` | A point restored before (`--offline restore`), taken instead of fetching it (repeatable) |
+| `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); with `""` the run takes no Lease |
+| `--accept-plan-change` | Takes a plan that changed in steps the run has not done ([A changed plan](#a-changed-plan)) |
+
+`abandon` also takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catalog`, `--worker` and
+`--engine` as above, and two options of its own:
+
+| Option of `plan` | What it does |
+| --- | --- |
+| `--json` | Prints the review document as JSON |
+| `--point <point>.tar` | The point of the objects' data set that the review classifies, instead of the newest one; `--point none` classifies no point |
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command did what it was asked to: `plan` found no problem; `run` succeeded or stopped at `--until`; `rollback`, `retire`, `discard` or `abandon` closed their part of the run; `status` printed the journal |
+| 1 | `plan` found a problem that keeps the plan from running. A step failed, a signal interrupted the run, a confirmation was not given, or the command refused the plan, the run or a cluster. `status` found no journal |
+| 2 | The command line is wrong: an unknown command or option, or a missing `--plan` or `--in` |
+
+## Phases
+
+A plan's `spec.phases` holds the steps of `provision`, `restore`, `precheck`, `freeze`, `activate`, `verify`,
+`rollback`, `retire` and `discard`. [Phases](../switchover.md#the-phases) says what each is for and which command runs
+it.
+
+## Step types
+
+| Type | What runs |
+| --- | --- |
+| `action` | A `SwitchoverAction` in its runtime, with the step's parameters (`with`) and bindings (`bind`) |
+| `procedure` | An action of a point's frozen procedure (`restore`, `verify` or an extra action such as `compare`), with parameters set for the step (`set`, each a list of arguments as the procedure declares it) |
+| `data` | A restore of each mapped data set's point into the target's store |
+| `backup` | Backups on request in the source, awaited until they are sealed and copied |
+| `confirm` | Nothing: the run waits until a person confirms |
+
+### Action steps
+
+An action step runs in its runtime's image with a read-only root, every capability dropped but the runtime's, and no
+network unless the step names one.
+
+| Path in the step | What it holds |
+| --- | --- |
+| The runtime's mount path | The runtime's files, read-only |
+| `/work` | The step's work directory |
+| `/work/out` | Its outputs |
+| `/work/record.json` | Its record for the undo |
+| `/tmp` | A private directory |
+| `/bindings/<name>` | Each binding's keys, with its format's environment variables |
+
+| Output | Where it goes |
+| --- | --- |
+| Plain | Into the journal |
+| Binding | It becomes the plan binding that names it as `from` |
+| Secret | It stays in the program's memory only and is removed from the disk |
+
+An action step with `where: target` or `where: source` runs as a Pod in the namespace the step names, in that cluster,
+started with the person's binding.
+
+| Part of the Pod | Where it comes from |
+| --- | --- |
+| Image | The runtime's, from its registry |
+| The runtime's files | A ConfigMap of the run |
+| Bindings | A Secret of the run |
+| Security context | The platform's |
+| `/work`, `/tmp` | Empty |
+
+The Pod's output goes to the step's log; such an action declares no file outputs. The run removes the Pod, the
+ConfigMap and the Secret when the Pod has ended.
+
+### Procedure steps
+
+A `procedure` step runs an action of a point's frozen procedure (or the current declaration that replaces it, from
+`--catalog`), as `yoink --offline replay --action` does: `restore`, `verify` or an extra action such as `compare`,
+`freeze`, `release` or `reconcile`.
+
+| Part of the step | How it works |
+| --- | --- |
+| `point` | `latest`, `final` (the point the run's final backup took) or a run's ID |
+| Fetching the point | Once per run, with the offline restore from the plan's repositories, as for `--offline restore`: the escrowed key from `--identity` or asked for, the object storage key from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| `--point <namespace>/<data set>=<point>.tar` | Takes a point restored before instead |
+| `bind` | Maps the procedure's bindings (such as `targetWriter`) to the plan's, so the procedure's steps act on the bound cluster |
+| Network | A step that binds a cluster joins the engine's default network unless the step names another; a step that binds nothing reaches no network |
+
+A restore that wrote nothing of its point, as its procedure's `restoredCount` output reports it (the cluster-state
+procedure's `restored`), leaves the step `Succeeded` with the reason `RestoredNothing`. The step's progress line,
+`switchover status` and the run's last lines name the reason:
+
+```text
+restore.objects: succeeded, restored nothing: restore-1 reported 0 objects
+```
+
+With `requireRestored: true` the step fails instead.
+
+### Data steps
+
+A `data` step restores each pair of `spec.data.map` it selects (all by default) from the source's point into the
+target's store, through the target's own platform. This program restores data via the cluster only (`via: cluster`).
+The step binds `reader` and `master`. It works in this order:
+
+1. **Find the points.** From the workstation, it finds each pair's point in the plan's repositories: the newest
+   complete one, the run's final point (`final`, which a `backup` step with `final: true` took), the point of a run,
+   or a point by its ID. It reads them with the workstation's credential from `AWS_ACCESS_KEY_ID` and
+   `AWS_SECRET_ACCESS_KEY`, as the run's procedure steps fetch their points, and with the `reader` binding (keys
+   `access_key` and `secret_key`) only when the environment carries no credential.
+2. **Create the import.** With the target's API binding, the person's own, it creates a `ClusterBackupImport` that
+   lists the pairs and lasts just under a day, with two Secrets in the platform's namespace: the reader credential,
+   and the decryption keys of the source namespaces the pairs name, derived from the `master` binding (key `master`,
+   the source's restore master). No other namespace's key leaves the workstation.
+3. **Restore.** It creates a `Restore` with `mode: into` and `import` for each pair and waits until each has ended.
+   Restore admission admits such a Restore only for a person who may update the target store and use the import. The
+   Restores stay as the run's records. A failed Restore fails the step after every pair ran.
+4. **Clean up.** When the step ends, whatever its outcome, it removes the import and its Secrets.
+
+The target holds the reader credential while the step runs. The `reader` binding serves the import in the target
+cluster; the workstation's own reads use the environment's credential.
+
+A resumed step makes the import and its Secrets again and finds its Restores by the names the run gave them:
+
+| A Restore of that name | The resumed step |
+| --- | --- |
+| The run's, succeeded or still running | Keeps it |
+| The run's, failed or stopped | Removes it and makes it anew, since a Restore never runs twice |
+| Made by another run or a person | Fails, and leaves the Restore untouched |
+
+### Backup steps
+
+A `backup` step creates a `Backup` in the source for each of the step's data sets, with the plan's source API binding,
+as `yoink backup` does, and waits until each is sealed.
+
+- The step records the points. With `final: true` they are the run's final points, which later steps take as
+  `point: final`.
+- A resumed step finds its Backups again by the names the run gave them.
+
+### Confirm steps
+
+A `confirm` step runs nothing and waits for a [confirmation](#confirmations).
+
+## Step fields
+
+[SwitchoverPlan](../resources/switchoverplan.v1alpha2.md) lists every field of a step. These fields change how the run
+treats a step:
+
+| Field | Values | What it does |
+| --- | --- | --- |
+| `when` | `sourceReachable`, `sourceUnreachable`; unset: always | Runs the step only while the source's API answers, or only while it does not, and skips it otherwise |
+| `confirm` | `before`, `after` | Adds a confirmation before or after the step |
+| `onFailure` | `stop` (default), `continue` | `stop` ends the run at the failed step; `continue` records the failure and goes on with the next step |
+| `timeout` | A duration | The step's deadline. Unset: one hour for an action step and for each step of a procedure step's procedure, two hours for a backup step, six hours for each Restore of a data step |
+| `where` | `workstation` (default), `target`, `source` | Where an action step runs: on the workstation, or as a Pod in that cluster, in the step's `namespace` |
+| `network` | `none` (default for an action step), `default`, an engine network's name | The engine network the step joins |
+| `requireRestored` | `true` | A procedure step fails when its restore wrote nothing |
+| `removesTarget` | `true` | A discard step only: marks the step that deletes the target cluster as a whole ([The check that a target is gone](#the-check-that-a-target-is-gone)) |
+| `goneWhen` | An action with `with` and `bind` | A `removesTarget` step only: the check that proves the target gone |
+
+## Bindings
+
+A plan's `spec.bindings` declare each binding with the `ClusterBindingFormat` of its keys. A binding's keys come
+from a directory given with `--bind <binding>=<dir>`, or from the output of an earlier action step that the binding
+names as `from`.
+
+- `required: false` only shows a binding as optional in the review. The run asks for a binding only when a step uses
+  it.
+- A binding that came from a secret output is gone once the program exits; a resumed run takes it from `--bind`.
+
+### Forms of a Kubernetes API binding
+
+A binding of the format `kubernetes-api`, such as the plan's `source.apiBinding` and `target.apiBinding`, is a
+directory in one of two forms:
+
+```text
+<dir>/server       https://api.<cluster>.example.com:6443
+<dir>/token        a bearer token that lasts the whole run
+<dir>/ca.crt       the API server's CA (PEM), optional
+
+<dir>/kubeconfig   a kubeconfig whose current context's user is an exec credential plugin
+```
+
+| Form | Suits | Rules |
+| --- | --- | --- |
+| Static | A service account token that outlives the run | An action that stores the token elsewhere, such as `argo-register-cluster`'s `cluster` binding, needs this form with a lasting token and refuses one that expires |
+| Kubeconfig | A person's own sign-in, whose tokens may last minutes while a run lasts hours | See below |
+
+The kubeconfig's user is a `client.authentication.k8s.io/v1` (or `v1beta1`) exec plugin, such as an OIDC login.
+
+- The plugin runs on the workstation with its arguments and environment, non-interactively and with no standard
+  input. Its messages (a sign-in URL, a device code) appear marked as the plugin's.
+- A plugin that signs in through a browser or a device code works. The run refuses a plugin whose `interactiveMode`
+  is `Always`.
+- The kubeconfig names its files (the CA, the plugin) by absolute path, or embeds the CA as
+  `certificate-authority-data`.
+- The plugin hands out tokens, not client certificates.
+
+[How the run renews an API binding's token](../switchover.md#how-the-run-renews-an-api-bindings-token) says how the
+run and its steps get the plugin's tokens.
+
+## The `objects` settings
+
+The plan's `objects` name the data set whose procedure restores the objects. That procedure receives the plan's object
+settings through the parameters that `objects.parameters` names. A step's `set` overrides those settings, and a
+setting whose parameter is not named reaches no step.
+
+| `objects.parameters` | The procedure's parameter receives |
+| --- | --- |
+| `policy` | The policy documents, each a path as the step sees it |
+| `mode` | The plan's mode |
+| `unmatched` | What happens to an object no class takes (`fail` by default) |
+| `run` | The run's ID |
+
+`objects.check` names the procedure's extra action that classifies a point, and the file in `/work` to which that
+action writes its report: a JSON object whose `unmatched` lists the objects no class takes and whose `failed` maps an
+object to why it does not restore.
+
+`objects.policy` lists the object restore's policy documents in merge order. The first matching class and identity
+rule decides. An entry is one of:
+
+- a path inside the procedure's runtime, beginning with `/`, such as `/procedure/policy-argo-cd.json`;
+- a file beside the plan;
+- a document inline.
+
+The run hands a file beside the plan or an inline document to the step as `/work/policies/<n>.json` (n its place in
+the list), so a point that froze an older procedure merges the documents in the plan's order too.
+
+## Problems the review reports
+
+`switchover plan` names each problem that keeps the plan from running:
+
+- an action, runtime or binding format the files do not declare;
+- a step that binds too little, or a binding of another format;
+- a parameter the action lacks or of the wrong type, or a value the parameter's `enum` does not take (for a list,
+  each item);
+- a binding used before the step that provides it;
+- a mode's rule broken: a `fresh` plan gives the target a cluster name of its own and has no `freeze` steps, an
+  `adopt` plan gives the target the source's cluster name;
+- a condition a waited-for kind never sets;
+- a point the review cannot fetch;
+- an object no policy class takes under `unmatched: fail`;
+- a transform that failed, under any `unmatched` setting;
+- with `--bind`, a cluster whose Yoink! does not accept what this program writes there.
+
+An action that waits on a condition names the parameters of the resource and the condition in its `waits` (as
+`wait-condition` does), and the review refuses a condition the resource's kind never sets.
+
+| The review knows a kind from | The conditions it accepts for that kind |
+| --- | --- |
+| A CRD with the annotation `backup.yoink-backup.org/condition-types` (the platform's CRDs carry it) | Only the condition types the annotation lists |
+| A CRD without the annotation whose status has `conditions` | Any condition |
+| A CRD whose status has no `conditions` | No condition |
+| No CRD | Any condition: the kind is not checked |
+
+The review reads a `CustomResourceDefinition` among the `--plan` files, else the platform's own CRDs.
+
+!!! note
+    A DataSet sets no `Ready` condition: a wait on a DataSet uses `field` on its
+    `status.enrollment.state=Registered`, and a wait on a Backup its `status.phase`.
+
+## The journal
+
+`switchover.json` in the `--in` directory records every step, attempt, exit code, output and confirmation.
+
+```text
+<private dir>/switchover.json                    the journal
+<private dir>/logs/<phase>-<nn>-<step>.log       a step's output (<nn> its place in the phase, from 01)
+<private dir>/logs/<phase>-<nn>-<step>-check.log its action's check
+<private dir>/logs/<phase>-<nn>-<step>-undo.log  its action's undo
+```
+
+| Entry of the journal | What it records |
+| --- | --- |
+| `checks` | Per command, each cluster the command checked, leased without a platform check, or skipped, with the reason. The command prints the clusters it leased without a check and those it skipped |
+| `builds` | Each Yoink! build (the program's version) that ran the run's commands, with the time that build first ran one. One entry means one build ran the whole run. A command of another build than the last recorded one says so |
+| `targetGone` | The output of a `goneWhen` check that proved the target gone |
+| `earlierPlan`, of a step | The digest of the plan a finished step ran under, when a `discard` or `rollback` took a change of that step |
+
+### States
+
+| State | Of | Meaning |
+| --- | --- | --- |
+| `Pending`, `Running` | step, phase, run | Not started; at work |
+| `Succeeded` | step, phase, run | Done. A restore that wrote nothing carries the reason `RestoredNothing` |
+| `Failed` | step, phase, run | It failed. A failed step ends the run there unless its `onFailure` is `continue` |
+| `Interrupted` | step, phase, run | A signal (Ctrl-C or SIGTERM) stopped it; the run resumes with the same `--in` |
+| `Skipped` | step | Its `when` did not hold |
+| `Undone` | step | A rollback ran its action's `undo` |
+| `Stopped` | run | It ended at `--until`, before `verify` |
+| `RolledBack`, `Discarded`, `Abandoned` | run | Closed by that command; the run does not run again |
+| `Retired` | record | The run retired its source |
+
+### What a resumed run does with a step
+
+| The step | On resume |
+| --- | --- |
+| Succeeded or was skipped | Never runs again |
+| Failed | Runs again |
+| Waited for a confirmation | Asks again |
+| Was interrupted, its action has a `check` | Runs the `check`: exit 0 means done, any other exit runs the step again |
+| Was interrupted, no `check`, the action is `idempotent` | Runs again |
+| Was interrupted, neither | The run stops until `--resolve <phase>.<step>=done` or `=redo` says what happened |
+| A procedure, data or backup step that was interrupted | Runs again: the object restore skips what exists, and a data or backup step finds its Restores or Backups by the names the run gave them |
+
+### A changed plan
+
+The journal pins the plan's digest. The digest covers what the run executes:
+
+- the plan;
+- the actions its steps name (a `removesTarget` step's `goneWhen` included) with their runtimes (image and inline
+  scripts);
+- its bindings' formats;
+- the content of its policy documents beside the plan or inline. A document named by a path inside the procedure's
+  runtime belongs to the point, whose ID pins it. The run hands its steps the policy documents as it read them with
+  the plan.
+
+An action, runtime or format no step names is not part of the digest. The journal also pins each step's digest, and
+`--accept-plan-change` takes a plan that changed only in what the run has not done:
+
+| What changed | With `--accept-plan-change` |
+| --- | --- |
+| A phase the run has not started | Taken |
+| A pending, failed or interrupted step of a started phase | Taken; a failed or interrupted step may have acted in part and runs again |
+| A failed or interrupted action with an undo, in a phase `run` takes | Refused: a rollback undoes it as it ran |
+| A failed or interrupted step of `retire`, `rollback` or `discard` | Taken: no rollback undoes these steps |
+| A step that is running, or a new order of the steps that ran | Refused |
+| A step that succeeded or was skipped | Refused by `run` and `retire`; taken by `rollback` and `discard`, which run none of the run's steps again |
+| A step whose undo a rollback would run | Refused by `rollback`, which would run the changed undo |
+| Any step of a started phase, when an older program wrote the journal (no step digests) | Refused |
+
+A `discard` or `rollback` that took a change of a finished step, such as a fix of an action's code that a discard step
+needs after an earlier step used the action, records each such step with the digest of the plan it ran under
+(`earlierPlan`). `switchover status` names each such step, and `run` refuses the run from then on. `abandon` takes
+the plan of the run's name as it is now.
+
+## Confirmations
+
+At a confirmation the run prints the message and the outputs the step names in `show`, and waits for the phrase: the
+run's ID unless the step sets another in `phrase`. The journal records who confirmed and when. There are three kinds:
+
+- a `confirm` step;
+- a step's `confirm: before` or `confirm: after`;
+- the built-in points before the first step of `freeze`, `retire` and `discard`.
+
+`--confirm <phase>.<step>=<phrase>` gives a confirmation ahead; the run refuses a phrase that is not the step's.
+
+## The check that a target is gone
+
+A discard step with `removesTarget: true` deletes the target cluster as a whole. Once that step is done, the discard
+does not give the target's Lease back, and a resumed discard does not take one. The step's `goneWhen` names an action
+whose run command exits 0 only on the hosting's positive answer that the cluster does not exist:
+
+| The target's API | The check | The discard |
+| --- | --- | --- |
+| Answers | Never runs | Checks and leases the target as every command does |
+| Does not answer | Exits 0 | Records the check's output as the proof in the journal (`targetGone`), goes on without the target's platform check and Lease, and runs the step |
+| Does not answer | Exits otherwise | Fails, as it does without a check |
+
+## The restore hold
+
+The chart value `switchover.holdNamespaces` of the target cluster lists the held namespaces. With a list that is not
+empty, the chart renders three objects named `yoink-restore-hold`: the `ValidatingAdmissionPolicy` (the static file
+`deploy/charts/yoink/files/policies/restore-hold.yaml`), its `ValidatingAdmissionPolicyBinding`, and its parameter
+object, a `ConfigMap` in the release's namespace. With an empty list, the normal setting, the chart renders none of
+the three, and the cluster admits every workload. Without the parameter object, or with an empty `namespaces` in it,
+the policy holds nothing.
+
+In exactly the held namespaces:
+
+| Request | Outcome |
+| --- | --- |
+| Create or change a `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `Job` or `CronJob` | Refused, unless the requester is the coordinator's ServiceAccount (`system:serviceaccount:<release namespace>:yoink-coordinator`), which creates every Job of a Restore, an import's included. The job controller and the garbage collector may update the coordinator's Jobs too |
+| Create a `Pod` | Refused, unless it runs as one of the coordinator's accounts: `yoink-step`, `yoink-prepare`, `yoink-seal`, `yoink-fetch` or `yoink-target` |
+| Delete | Allowed |
+| A scheduled Backup or a restore test | The scheduler starts none there ([Held namespaces](copier-and-age-reader.md#held-namespaces)), so no run's Pods meet the hold |
+| A Restore's own Jobs, the data step's included | Run as before |
+
+A refusal names the hold and how to release it.
+
+The hold admits a store server, a workload that a DataSet's `storeServers` declares, only when both halves agree: the
+hold lists it under its data set (`switchover.holdStoreServers`, each entry
+`<namespace>/<data set>/<kind>/<name>`), and its pod template carries the label
+`yoink-backup.org/store-server: <data set>`.
+
+- The same applies to its ReplicaSet (by the Deployment that owns it) and its Pods (by their StatefulSet or their
+  ReplicaSet's Deployment), which take the label from the template.
+- Every other workload of the namespace stays held: an app's writer, a new workload, one with the label that nothing
+  lists, and a listed one without the label. A refusal says which half is missing.
+
+[Why a fresh target's writers are held](../switchover.md#why-a-fresh-targets-writers-are-held) explains the design, and
+[Hold a fresh target's writers](../how-to/switchover/hold-writers.md) gives the steps.

@@ -4,27 +4,32 @@
 
 `yoink web` serves the console: the pages that show backups, restores and recovery points, the same status as JSON,
 the forms and API that start and stop runs, and an MCP server. Every request acts with the signed-in person's own
-Kubernetes credential, so the cluster's RBAC and admission decide what they see and do.
+Kubernetes credential, so the cluster's RBAC and admission decide what they see and do. This page lists the console's
+flags, pages, URLs, API, MCP tools and the rights each view needs, for whoever deploys the console, links to it or
+calls it from a program. [Run the console](../how-to/run-the-console.md) shows how to deploy it.
 
-| Form | Command | Serves |
+| Console | Command | Serves |
 | --- | --- | --- |
 | A cluster's console | `yoink web --cluster <name>` | The local cluster's status at `/`, the same view as JSON at `GET /api/v1/status`, and the cluster's MCP server at `POST /mcp` |
 | A fleet console | `yoink web --fleet /etc/yoink/clusters.json` | Every cluster's status in one place, each cluster under `/clusters/<name>/`, and each cluster's MCP server at `POST /clusters/<cluster>/mcp` |
 
-## Run the console
+## Flags and chart values
 
-### Sign-in and the cluster's API
+| Flag | Chart value | Meaning |
+| --- | --- | --- |
+| `--cluster <name>` | `cluster.name` | Serves that cluster's console |
+| `--fleet <file>` | `web.fleet.enabled`, `web.fleet.clusters` | Serves a fleet console from [the fleet inventory](#the-fleet-inventory) |
+| `--kube-ca <file>` | The chart mounts the cluster's `kube-root-ca.crt` ConfigMap there | The public CA bundle of the local Kubernetes API (default `/etc/yoink/kubernetes/ca.crt`) |
+| `--enable-jobs` | `web.enableJobs` | Turns on `POST /api/v1/jobs` and the MCP tools that start and stop runs. Without it the console only reads |
+| `--job-origin <https origin>` | `web.jobOrigin`, the console's external origin; needs `--enable-jobs` | Turns on the browser forms at `POST /jobs`, which must come from exactly that `Origin` |
+| `--right-holders <file>` | `web.rightHolders`, which the chart mounts at the default path | The map of [who holds a right](#the-forms) (default `/etc/yoink-rights/holders.json`) |
 
-- Each request needs the person's Kubernetes-audience bearer token in the Authorization header. Kubernetes
-  authenticates the token and authorizes the reads.
-- The browser route needs an internal ingress that signs the person in and supplies their token.
-- The server connects directly over TLS to the local Kubernetes Service IP and port, using the public CA bundle
-  mounted at `--kube-ca` (default `/etc/yoink/kubernetes/ca.crt`). Mount the cluster's `kube-root-ca.crt` ConfigMap
-  there and disable ServiceAccount token automounting.
+The chart deploys the console into a namespace of its own with `web.namespace` and disables ServiceAccount token
+automounting.
 
 ### The fleet inventory
 
-The inventory is a JSON array with one object per cluster. It is public connection data supplied by the platform.
+The inventory is a JSON array with one object per cluster. It is public connection data supplied by the hosting.
 
 | Field | Value |
 | --- | --- |
@@ -34,8 +39,19 @@ The inventory is a JSON array with one object per cluster. It is public connecti
 | `kubeContext` | The chart fills it in from `web.fleet.kubeContextFormat` where the entry sets none |
 | `logExplore` | Optional, such as `{"origin":"https://grafana.example.org","dataSource":"loki"}`; the chart fills it in from `web.fleet.logExplore` where the entry sets none |
 
-The chart writes the inventory from `web.fleet.clusters` (`web.fleet.enabled`) and runs the console in a namespace of
-its own with `web.namespace`.
+The chart renders the inventory from `web.fleet.clusters` (`web.fleet.enabled`).
+
+## Sign-in and the cluster's API
+
+- Each request needs the person's Kubernetes-audience bearer token in the Authorization header. Kubernetes
+  authenticates the token and authorizes the reads.
+- The browser route needs an internal ingress that signs the person in and supplies their token.
+- The server connects directly over TLS to the local Kubernetes Service IP and port, using the public CA bundle
+  mounted at `--kube-ca`.
+- Every request that starts or stops a run is made with the person's identity, so the cluster's RBAC and admission
+  decide it.
+
+## A fleet console
 
 - Each request uses the signed-in operator's credential against the selected APIs.
 - Cluster and namespace filters apply to both the HTML and `GET /api/v1/status`.
@@ -44,30 +60,10 @@ its own with `web.namespace`.
   recovery points, exports and action forms.
 - With actions enabled, a submission goes only to that cluster's API and must pass its usual authorization and
   admission checks. The fleet root accepts no job submissions.
-- Use a separate recovery environment and the offline CLI when the central console is unavailable.
 
 **Log links.** With `logExplore` set, the Runs page links to archived worker outcomes in that cluster and namespace,
 and each run links to its pod logs over its execution window. Grafana applies the operator's sign-in and its own log
 retention. The console sends no credentials to Grafana.
-
-### Rights the console reads with
-
-| To see | The person needs |
-| --- | --- |
-| Data sets and restores | `datasets` and `restores` |
-| Backups and tiers | `get`, `list` and `watch` on `backups` and `get` on `backuptiers`; without them the console shows the Backups as not readable |
-| A run's Jobs, Pods and logs | The target API authorizes each read with the person's own token. A Job's environment is never shown |
-| A kept log after its Pods are gone | The right to read Pod logs in the namespace (a StepLog of the [archive API](archive-api.md)) |
-| Events of a run or a data set | `list` on `events` in that namespace (`SelfSubjectAccessReview`); anyone else reads one sentence saying that the steps or the data set's status carry the same facts |
-| Recovery points | `list` on the archive API's `recoverypoints` |
-| A point's files as a download | `get` on `recoverypoints/download` in its namespace |
-| Switchovers | `list` on `switchovers` (or `get` on one) |
-| Sizes and quotas | Nothing further: they come from the DataSets' `status.storage` |
-
-Operators with namespace-only access can open a known namespace from the access prompt. Where a right is missing, an
-API does not answer or a cluster does not serve a kind, the page says so instead of showing an empty list. Where the
-platform records a fact nowhere (the frozen definition, a step's log after its Pod is gone), the page says so in one
-sentence.
 
 ## Pages
 
@@ -108,8 +104,8 @@ see on them.
   failed. Sizes last measured over three hours ago are marked as not current.
 - **Finished restores** come from the [records](procedure-runs.md#restore-records) the DataSet's status keeps after
   their Restores are deleted.
-- **A failed run** and each failed step say what happened and what to do, from the failure class the platform records
-  and its shared catalog, besides the platform's own message.
+- For **a failed run** and each failed step the page says what happened and what to do, from the failure class the
+  platform records and its shared catalog, besides the platform's own message.
 
 ### Observed data sets
 
@@ -120,7 +116,7 @@ a color only when a person should act:
 | State | When |
 | --- | --- |
 | `Listing failed`, `Schedule off`, `No point` | As named |
-| `Overdue` | The newest point is older than one and a half of the maker's interval |
+| `Overdue` | The newest point is older than one and a half times the maker's interval |
 | `Points removed early` | For one hour after the listing detects an increase; the total stays on the data set |
 
 ### Recovery points
@@ -130,17 +126,17 @@ the repositories hold. So a point stays listed after its Backup is gone and afte
 
 | Copy state | Meaning |
 | --- | --- |
-| Complete, parts missing, not checked | The age reader's state of the copy |
+| Complete, parts missing, not checked | The reader's state of the copy |
 | Missing | The plan of the point's tier names a site without a copy |
 | Unplanned | A copy lies at a site no plan names |
 
 Per site, **Stored** is what the site holds for the copy, every chunk it needs in full, and **Only this point** what
 no other point of the data set there shares.
 
-**Downloads.** A person who may download the point (`get` on `recoverypoints/download` in its namespace) downloads
-each file, and all of them as one tar, at `.../points/<run>/download` (`?path=<file>` for one). The console streams it
-from the archive API in ranges with their sign-in, holding nothing, and checks it against the file's SHA-256. Anyone
-else reads which right they lack and, where `web.rightHolders` names it
+**Downloads.** A person who may download the point (`get` on `recoverypoints/download` in its namespace) can download
+each file, or all of them as one tar, at `.../points/<run>/download` (`?path=<file>` for one). The console streams
+each file from the archive API in ranges with the person's sign-in, holding nothing, and checks it against the file's
+SHA-256. Anyone else reads which right they lack and, where `web.rightHolders` names it
 (`get recoverypoints/download.archive.yoink-backup.org`), the group that holds it.
 
 **Restore from a point.** The page offers **Test a restore** and **Restore a separate copy** only when a registered
@@ -155,26 +151,20 @@ are cluster-scoped, so the namespace does not narrow the list.
 
 ## Live updates
 
-Every page follows the platform through one server-sent event stream (`GET /events`) scoped like the page. The stream
+Every page updates from one server-sent event stream (`GET /events`) scoped like the page. For the stream the console
 watches the DataSets, Restores, Backups and the Jobs of their steps in that scope, with the person's token, from the
 versions the page was read at.
 
 - Without the stream for 5 s the scope bar says "Live updates interrupted · retrying" and relative times stop
-  counting. On reconnect the page reads itself again.
-- A resource the person may not watch is not followed.
+  counting. On reconnect the page's script fetches the page again.
+- A resource the person may not watch is not watched.
 
 ## Start and stop runs
 
-The console only reads unless write actions are turned on:
+The console only reads unless write actions are turned on with `--enable-jobs` and `--job-origin`
+([flags](#flags-and-chart-values)). A procedure-bound data set's backup is a `Backup` with `trigger: request` created
+with the person's identity. Stop sets the run's `spec.stop`; the run's page then says who stopped it and why.
 
-| Flag | Chart value | Turns on |
-| --- | --- | --- |
-| `--enable-jobs` | `web.enableJobs` | `POST /api/v1/jobs` and the MCP tools that start and stop runs |
-| `--job-origin <https origin>` | `web.jobOrigin`, the console's external origin; needs `--enable-jobs` | The browser forms at `POST /jobs`, which must come from exactly that `Origin` |
-
-Every request is made with the person's identity, so the cluster's RBAC and admission decide it. A procedure-bound
-data set's backup is a `Backup` with `trigger: request` created with your identity. Stop sets the run's `spec.stop`;
-the run's page then says who stopped it and why.
 
 ### The forms
 
@@ -192,15 +182,16 @@ A chosen point is one of the data set's Backups or of the repositories. A form:
   in it;
 - takes your reason, which the run shows. The reason is marked required exactly where the platform requires one: a
   separate copy;
-- shows the same from the command line, kubectl and MCP, and opens the run once sent.
+- shows how to do the same from the command line, with kubectl and through MCP, and opens the run's page once sent.
 
 A restore's form does more:
 
 - It asks the cluster for every right the restore admission asks of its requester, not only for creating Restores:
   updating the data set's store for any restore, and creating a store of its kind in its namespace for a separate
-  copy. It stays locked and names the rights you lack when one is missing. Stopping a restore asks for the store's
-  update as well.
-- It names both restores with what each does and touches, so you can change from one to the other.
+  copy. It stays locked and names the rights you lack when one is missing. Stopping a restore needs the right to
+  update the store as well.
+- It names both kinds of restore (a restore test and a separate copy) with what each does and touches, so you can
+  change from one to the other.
 - It lists the data set's sealed points to choose from, each with when it was sealed, its size and how its last
   restore test in the cluster ended.
 - It carries the UID and generation of the displayed DataSet. On submission, the console asks Kubernetes to dry-run
@@ -259,3 +250,21 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 - Restore history lists retained Restore requests with their steps and times.
 - Scheduled test history covers the latest test reported on each DataSet; earlier ones are in the data set's
   [restore records](procedure-runs.md#restore-records).
+## Rights the console reads with
+
+| To see | The person needs |
+| --- | --- |
+| Data sets and restores | `datasets` and `restores` |
+| Backups and tiers | `get`, `list` and `watch` on `backups` and `get` on `backuptiers`; without them the console shows the Backups as not readable |
+| A run's Jobs, Pods and logs | The target API authorizes each read with the person's own token. A Job's environment is never shown |
+| A kept log after its Pods are gone | The right to read Pod logs in the namespace (a StepLog of the [archive API](archive-api.md)) |
+| Events of a run or a data set | `list` on `events` in that namespace (`SelfSubjectAccessReview`); anyone else reads one sentence saying that the steps or the data set's status carry the same facts |
+| Recovery points | `list` on the archive API's `recoverypoints` |
+| A point's files as a download | `get` on `recoverypoints/download` in its namespace |
+| Switchovers | `list` on `switchovers` (or `get` on one) |
+| Sizes and quotas | Nothing further: they come from the DataSets' `status.storage` |
+
+Operators with namespace-only access can open a known namespace from the access prompt. Where a right is missing, an
+API does not answer or a cluster does not serve a kind, the page says so instead of showing an empty list. Where the
+platform records a fact nowhere (the frozen definition, a step's log after its Pod is gone), the page says so in one
+sentence.

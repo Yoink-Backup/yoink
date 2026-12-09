@@ -1,55 +1,58 @@
 # Procedures
 
-## Overview
+This page explains what a procedure is and why Yoink! keeps every procedure as data in custom resources instead of
+code in the program. It is for platform admins who decide how a kind of store is backed up, and for anyone who wants
+to know what the program does and does not know about a database or an object store.
+[Concepts](concepts.md#how-a-backup-is-made) shows where a procedure sits in a backup.
 
-A procedure describes how to back up, restore and restore-test one kind of store. This page explains what a procedure
-declares, lists the procedures this repository ships and shows how to write one for your own system. Read
-[Concepts](concepts.md#how-a-backup-is-made) first.
+## Why a procedure is data
 
-No target is a second-class citizen: every procedure is data in custom resources, and the program knows no kind of
-store. The [recipes](recipes.md) this repository ships are procedures written exactly like yours, and nothing of
-Yoink! relies on them.
+A procedure declares how to back up, restore and restore-test one kind of store. No target is a second-class citizen:
+every procedure is data in custom resources, and the program knows no kind of store. It has no PostgreSQL, no object
+store and no search engine built in, and no special case for any of them.
+
+Two things follow:
+
+- **A shipped procedure and yours work exactly alike.** The [recipes](recipes.md) this repository ships are
+  declarations written exactly like yours, and nothing of Yoink! relies on them. No kind of store is easier to back
+  up, restore or restore-test because it is built in.
+- **Yoink! builds no image for any store.** A step runs in an upstream image, unchanged and pinned by digest: the
+  image the store's own project publishes, such as the PostgreSQL image, or an interpreter's image. Building an image
+  for one kind of store would make that kind special, and keeping a custom image per store and version current is not
+  sustainable. Whatever a step needs beyond the upstream image, such as a script or a query, is a file the runtime
+  declares.
+
+The same rule governs how the mechanism grows. When a procedure needs something the resources cannot express, the
+resources are extended so that every procedure can use it; the program is never extended for one kind of store.
 
 ## What a procedure declares
 
 | Part | Resource | Declares |
 | --- | --- | --- |
-| Steps | [BackupProcedure](resources/backupprocedure.v1alpha2.md), [ClusterBackupProcedure](resources/clusterbackupprocedure.v1alpha2.md) | The `capture`, `restore` and `verify` steps, optional `prepare` steps and extra actions, each a command in one runtime |
-| Runtimes | [BackupRuntime](resources/backupruntime.v1alpha2.md), [ClusterBackupRuntime](resources/clusterbackupruntime.v1alpha2.md) | A container image pinned by digest, with the files a step needs declared inline |
-| Credentials | [ClusterBackupGrant](resources/clusterbackupgrant.v1alpha2.md), [ClusterBindingFormat](resources/clusterbindingformat.v1alpha2.md) | Which Secret holds a subject's credential, which keys a step receives, and the variables and files they become |
+| Steps | [BackupProcedure](resources/backupprocedure.v1alpha2.md), [ClusterBackupProcedure](resources/clusterbackupprocedure.v1alpha2.md) | The `capture`, `restore` and `verify` steps, optional `prepare` steps and optional extra actions on a point (`actions.extra.<name>`, run by a person's replay), each step a command in one runtime; whether a restore `beside` the live data is safe; and which failures its tool's error output reveals |
+| Runtimes | [BackupRuntime](resources/backupruntime.v1alpha2.md), [ClusterBackupRuntime](resources/clusterbackupruntime.v1alpha2.md) | The image a step runs in: a container image pinned by digest, with the files a step needs declared inline (`files`) |
+| Credentials | [ClusterBackupGrant](resources/clusterbackupgrant.v1alpha2.md), [ClusterBindingFormat](resources/clusterbindingformat.v1alpha2.md) | Per subject kind, which Secret of the namespace holds the credential and which keys a step receives; and the environment variables and files those keys become |
 | Restore targets | [RecoveryService](resources/recoveryservice.v1alpha2.md), [RecoveryTargetProfile](resources/recoverytargetprofile.v1alpha2.md) and their cluster-scoped kinds | What a restore runs against: the recovery services, each one isolated Pod |
 
-A step runs in an image its target's own project publishes, unchanged: the upstream PostgreSQL image, an
-interpreter's image, pinned by digest. Yoink! builds no image for any target. Whatever a step needs beyond the
-upstream image, such as a script or a query, is a file the runtime declares.
+The division keeps each concern in one place. A step is only a command, so the same step runs in a cluster's Job and
+in a replay on a workstation. A step never names a Secret: the grant and the binding format do, so a procedure
+carries no credential. A restore test never touches the live store: it runs the `restore` and `verify` steps against
+the target profile's recovery services, which reach nothing.
 
 ## Recipes
 
-The chart installs [recipes](recipes.md#recipes-in-this-repository) by default: procedures for PostgreSQL, object
-sets, cluster state and OpenTofu states, and the actions of the tools a [switchover](switchover.md) drives. Take one
-as a starting point, change it in your values, copy it or opt out of it.
+The chart installs the [recipes](recipes.md#recipes-in-this-repository) by default: procedures for PostgreSQL, object
+sets, cluster state and OpenTofu states, and the actions of the tools a [switchover](switchover.md) drives. A recipe
+is a starting point, not a part of the program: [Change a recipe](how-to/change-a-recipe.md) describes how to change
+one in your values, copy it or opt out of it.
 
-## Write your own
+## Your own procedure
 
-The tutorial [Write a procedure](write-a-procedure.md) builds one piece by piece. In short:
-
-1. Choose the upstream image that holds your store's own tools, and declare it as a runtime by its digest.
-2. Declare the files your steps need in the runtime's `files`.
-3. Write the `capture` steps. They write the point's files; steps hand each other files in `/work`.
-4. Write the `restore` and `verify` steps. A restore test runs them against the target profile's recovery services,
-   which reach nothing.
-5. Declare the grant and the binding format through which the steps get the store's credential.
-6. Test the procedure step by step in its runtimes' images, as `procedures/postgres/procedure_test.go` does.
-
-!!! warning
-    Write dumps and archives uncompressed. The platform compresses each chunk itself, and a compressed file shares no
-    chunk with the next point ([Concepts](concepts.md#how-a-backup-is-made)).
-
-When a procedure needs something the resources cannot express, extend the resources so that every procedure can use
-it, and never the program for one target.
+The tutorial [Write a procedure](write-a-procedure.md) builds one piece by piece, from the runtime to a test of each
+step in its image.
 
 ## Further reading
 
-- [Concepts](concepts.md): the resources and how they fit
-- [Resources](resources.md): every field of every kind
-- [Coordinate procedure runs](reference/procedure-runs.md): how the coordinator runs a procedure's steps
+- [Concepts](concepts.md): the resources and how they fit.
+- [Resources](resources.md): every field of every kind.
+- [Procedure runs](reference/procedure-runs.md): how the coordinator runs a procedure's steps.

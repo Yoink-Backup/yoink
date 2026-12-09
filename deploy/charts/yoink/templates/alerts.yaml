@@ -66,7 +66,7 @@ spec:
 ---
 # External points: what someone else makes, which the platform only lists. A failed listing blinds every alert on its
 # data sets' age, so it has an alert of its own with the policy as source; yoink_external_dataset_info joins a data
-# set to its policy, so an alert on a data set's age can stand back while the listing fails (docs/operations.md).
+# set to its policy, so an alert on a data set's age can stand back while the listing fails (docs/how-to/observe-external-points.md).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:

@@ -57,7 +57,7 @@ spec:
                     type: string
                   verifierBindingRef:
                     description: The binding of the key that reads the store to verify
-                      it (the age reader's).
+                      it (the reader's).
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -175,7 +175,7 @@ spec:
                     type: object
                   legalHold:
                     description: 'OFF: no object is under a legal hold, which the
-                      age reader checks.'
+                      reader checks.'
                     enum:
                     - "OFF"
                     type: string
@@ -196,8 +196,8 @@ spec:
                     - COMPLIANCE
                     type: string
                   verify:
-                    description: 'EveryObjectVersion: the age reader checks the lock
-                      of every new object version.'
+                    description: 'EveryObjectVersion: the reader checks the lock of
+                      every new object version.'
                     enum:
                     - EveryObjectVersion
                     type: string

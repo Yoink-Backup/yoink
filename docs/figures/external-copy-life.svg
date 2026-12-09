@@ -62,6 +62,6 @@
     <text x="791" y="196">private</text>
   </g>
   <g font-size="12" fill="#566075">
-    <text x="16" y="306">A drill releases its copy always, also after a failure or a stop. A found copy is closed or released like a reported one.</text>
+    <text x="16" y="306">A restore test releases its copy always, also after a failure or a stop. A found copy is closed or released like a reported one.</text>
   </g>
 </svg>

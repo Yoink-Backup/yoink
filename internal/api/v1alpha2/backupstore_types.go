@@ -57,7 +57,7 @@ type BackupStoreAccess struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	RestoreBindingRef string `json:"restoreBindingRef,omitempty"`
-	// The binding of the key that reads the store to verify it (the age reader's).
+	// The binding of the key that reads the store to verify it (the reader's).
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -129,7 +129,7 @@ type BackupStoreImmutability struct {
 	// The bucket's default retention.
 	// +required
 	BucketDefault BackupStoreImmutabilityBucketDefault `json:"bucketDefault"`
-	// OFF: no object is under a legal hold, which the age reader checks.
+	// OFF: no object is under a legal hold, which the reader checks.
 	// +kubebuilder:validation:Enum="OFF"
 	// +required
 	LegalHold string `json:"legalHold,omitempty"`
@@ -143,7 +143,7 @@ type BackupStoreImmutability struct {
 	// +kubebuilder:validation:Enum="COMPLIANCE"
 	// +required
 	Mode string `json:"mode,omitempty"`
-	// EveryObjectVersion: the age reader checks the lock of every new object version.
+	// EveryObjectVersion: the reader checks the lock of every new object version.
 	// +kubebuilder:validation:Enum="EveryObjectVersion"
 	// +required
 	Verify string `json:"verify,omitempty"`

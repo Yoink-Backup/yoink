@@ -53,7 +53,7 @@ The data set's subject and procedure, the further objects its steps bind and its
 | `spec.source.objectPrefix.backend.region` | string | The region the s3 driver signs requests for. |
 | `spec.source.objectPrefix.expectedEvery` | string | How often a new object is expected: the data set's interval, which its age is judged against. Required. |
 | `spec.source.objectPrefix.prefix` | string | The prefix the objects lie under. It may name the time's parts in UTC: %Y the year, %m the month, %d the day, %H the hour, and %% a percent sign. The reader lists the prefix of the current time and, where that holds no object, the one of the period before (the hour, day, month or year, whichever is the finest part named). Required. |
-| `spec.source.objectPrefix.siteRef` | string | The BackupSite whose key the age reader lists the bucket with, and the location the data set's series carry. Required. |
+| `spec.source.objectPrefix.siteRef` | string | The BackupSite whose key the reader lists the bucket with, and the location the data set's series carry. Required. |
 | `spec.storeServers` | list of object | The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds their namespace, so that a Restore into finds the store serving: each one's pod template carries the label yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's switchover.holdStoreServers). Every other workload of a held namespace stays held. |
 | `spec.storeServers[].kind` | string | Deployment or StatefulSet. Required. One of `Deployment`, `StatefulSet`. |
 | `spec.storeServers[].name` | string | The workload's name. Required. |
@@ -123,7 +123,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.lastBackup.run` | string | the backup's run, as in the bucket |
 | `status.lastBackup.size` | integer (int64) | the backup's payload in bytes |
 | `status.lastBackup.started` | string (date-time) | When it started. |
-| `status.locations` | list of object | What the age reader found of the data set in each location; no object key. |
+| `status.locations` | list of object | What the reader found of the data set in each location; no object key. |
 | `status.locations[].latestPoint` | object | Presence of the newest published run's required parts in this site's current listing. |
 | `status.locations[].latestPoint.run` | string | The run, by its time in UTC as yyyymmddthhmmssz. Required. |
 | `status.locations[].latestPoint.state` | string | How the run's copy stands in the listing. Visible: the listing holds every part its manifest names, at its size, and every part of each object it references. MissingParts: the manifest names a part the listing lacks or holds at another size. Unverified: the manifest could not be read, or how many parts a referenced object has is unknown or disputed. Required. One of `Visible`, `MissingParts`, `Unverified`. |
@@ -155,7 +155,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.refusedRestoreTest.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.refusedRestoreTest.slot` | string (date-time) | The slot the refused run was due at. Required. |
 | `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
-| `status.restores[].check` | string | "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen one, whose series carry type="replacement", apart from the restore tests'. One of `replacement`. |
+| `status.restores[].check` | string | "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen one, whose series carry type="replacement", apart from the restore tests'. One of `replacement`. |
 | `status.restores[].copy` | string | The copy the restore made: a separate copy's new store, or an external point's copy at its maker's. |
 | `status.restores[].dataAgeSeconds` | integer (int64) | How old the restored data was when the restore was requested, from the point's time. |
 | `status.restores[].exposedSeconds` | integer (int64) | How long an external point's copy admitted addresses beyond the allowed ones, all stretches summed. |
@@ -173,7 +173,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.skippedSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
 | `status.skippedSlot.blockedBy` | string | The Backup whose unfinished run holds the slot up. Required. |
 | `status.skippedSlot.slot` | string (date-time) | The slot's time. Required. |
-| `status.storage` | object | What the repositories hold of the data set and the quota that binds it, as the coordinator reads them from the age reader's measurements. |
+| `status.storage` | object | What the repositories hold of the data set and the quota that binds it, as the coordinator reads them from the reader's measurements. |
 | `status.storage.captureRefused` | string | Why the platform refuses the data set's new captures now: the exceeded quotas whose enforcement is Refuse. |
 | `status.storage.locations` | list of object | The bytes per place: a site and one of its repositories. |
 | `status.storage.locations[].class` | string | Whose the bytes are. Sealed: the platform's own repositories', which quotas count. External: points the platform observes but did not make, which count toward no quota. One of `Sealed`, `External`. Default: `"Sealed"`. |

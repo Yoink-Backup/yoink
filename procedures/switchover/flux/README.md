@@ -2,10 +2,10 @@
 
 ## Overview
 
-The recipe `switchover-flux` declares actions that read Flux's Kustomizations and their sources. It is an example to
-change, not a part of Yoink!: the program knows none of these actions.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+The recipe `switchover-flux` declares actions that read Flux's Kustomizations and their sources. The recipe is an
+example to change, not a part of Yoink!: the program knows none of these actions. [Switchover actions](../README.md)
+covers what all switchover recipes share: how actions are declared, their conventions, how to install and change a
+recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -14,8 +14,8 @@ conventions, how to install and change a recipe, and its tests.
 | Requires | The recipe [`kubernetes-api`](../../kubernetes-api/README.md) |
 | Unit tests | `tests/test_switchover_flux.py` |
 
-Neither action writes: the hold itself is the policy's `spec.suspend` and its release, and changes go through Git
-(`git-commit-and-wait`).
+Neither action writes to the cluster: the hold is the `spec.suspend` that the cluster-state policy's `hold` sets and
+the cluster-state procedure's `release` lifts, and changes go through Git (`git-commit-and-wait`).
 
 ## Actions
 
@@ -31,7 +31,7 @@ Both are `idempotent` and take the binding `api` (`kubernetes-api`).
 | Action | Parameter | Default | Meaning |
 | --- | --- | --- | --- |
 | both | `namespace` | `flux-system` | The Kustomizations' namespace |
-| | `kustomizations`, `selector` | `[]`, `""` | Kustomizations by name or label selector; every one of the namespace when both are empty |
+| | `kustomizations`, `selector` | `[]`, `""` | Kustomizations by name or label selector; every Kustomization of the namespace when both are empty |
 | `flux-await-ready` | `revision` | `""` | A commit that `status.lastAppliedRevision` must hold |
 | | `timeout` | `10m` | How long to wait |
 | `flux-diff-gate` | `stampLabel` | `yoink-backup.org/switchover` | The label the restore stamps the objects it creates with |
@@ -63,9 +63,9 @@ The gate's summary lists what blocks it under `blocked` and everything else unde
 
 ## The diff gate
 
-Flux has no diff of its own in the cluster, so the gate works from what Flux will act on: the inventory in
+Flux records no diff in the cluster, so the gate works from what Flux acts on: the inventory in
 `status.inventory`, the Kustomization's `prune` and `force`, and the revision of its source. For each inventory entry
-it decides what reconciling the released Kustomization would do:
+the gate decides what reconciling the released Kustomization would do:
 
 | Situation | Flux would |
 | --- | --- |
@@ -81,6 +81,6 @@ A Kustomization restored in `adopt` mode has no status, so its inventory is empt
 reconcile and adopts the restored objects with server-side apply. The gate then passes for it.
 
 !!! warning
-    The gate cannot see what a pending revision changes: it blocks every protected object while one is pending. Review
+    The gate cannot see what a pending revision changes: every protected object blocks it while one is pending. Review
     the commits between the two revisions, and run the gate again once the source and the Kustomization agree, or
     confirm the plan's step after the review.

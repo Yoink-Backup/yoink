@@ -126,7 +126,7 @@ func ReasonRequired(mode string) bool {
 }
 
 // StartRun starts a backup ("backup") or a restore test ("restore-test") of a procedure-bound data set
-// (<namespace>/<data set>) now, with the caller's identity: a requested Backup, or a drill of its newest sealed point,
+// (<namespace>/<data set>) now, with the caller's identity: a requested Backup, or a restore test of its newest sealed point,
 // both with the person's reason. ErrNotProcedure: the data set is none.
 func (e *Env) StartRun(ctx context.Context, target, kind, reason string) (Started, error) {
 	namespace, dataSet, ok := strings.Cut(target, "/")

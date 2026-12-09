@@ -37,7 +37,7 @@ What the tier chooses: how often a data set is backed up, the plan that places i
 | `spec.requiredDomainsByAge` | list of object | How many failure domains must hold a point up to an age. The program does not read it: the reader judges every point against the plan's requiredIndependentDomains. |
 | `spec.requiredDomainsByAge[].min` | integer | The fewest failure domains that hold the point. Required. |
 | `spec.requiredDomainsByAge[].through` | string | The age up to which min holds. Required. |
-| `spec.restoreTests` | list of object | The scheduled restore tests: each rule restores the points it selects as a drill every so often. Required. |
+| `spec.restoreTests` | list of object | The scheduled restore tests: each rule restores the points it selects in mode drill every so often. Required. |
 | `spec.restoreTests[].copies` | string | onlineOnly: the test reads a copy at an online site. Required. One of `onlineOnly`. |
 | `spec.restoreTests[].every` | string | How often the rule runs: a number and m, h or d, such as 7d. Required. |
 | `spec.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest retained, or both. Required. |

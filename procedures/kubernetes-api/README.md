@@ -3,8 +3,9 @@
 ## Overview
 
 The recipe `kubernetes-api` declares how a step signs in to a Kubernetes API server: the binding format
-`kubernetes-api`. It backs up nothing itself: the recipes that reach a cluster build on it. It is an example of a
-binding format, as every [recipe](../../docs/recipes.md) is an example, and the program knows nothing of it.
+`kubernetes-api`. It declares no procedure: the recipes whose steps reach a cluster build on it. The recipe is an
+example of a binding format, as every [recipe](../../docs/recipes.md) is an example, and the program knows nothing of
+it.
 
 | Definition | Where |
 | --- | --- |
@@ -22,7 +23,7 @@ It embeds no script: the scripts that read the binding belong to the recipes tha
 
 ## What it does
 
-The recipe has no phases and no steps. A step that binds the format finds the binding's keys as files of
+The recipe declares no phases and no steps. A step that binds the format finds the binding's keys as files of
 `/bindings/<binding>`:
 
 | Key | Holds |
@@ -37,15 +38,15 @@ Where the keys come from depends on who runs the step:
 | Who runs the step | Where the keys come from |
 | --- | --- |
 | A backup's capture | `token` and `ca.crt` from a grant with an `apiServerToken`, as the recipe `cluster-state`'s grant `cluster-state-reader` gives them. The procedure names the server itself (its parameter `server`) |
-| A restore test | All three from its recovery service's output, as the recipe `cluster-state`'s throwaway API server `empty-kubernetes-api` offers them |
-| A switchover or a replay | The directory you give with `--bind <binding>=<dir>`: the three files, or a `kubeconfig` whose user is an exec credential plugin, from which the program hands the step a token it renews, with `expires` beside it ([API bindings](../../docs/switchover.md#api-bindings)) |
+| A restore test | `server`, `token` and `ca.crt` from its recovery service's output, as the recipe `cluster-state`'s throwaway API server `empty-kubernetes-api` offers them |
+| A switchover or a replay | The directory you give with `--bind <binding>=<dir>`: the three files, or a `kubeconfig` whose user is an exec credential plugin, from which the program hands the step a token it renews, with `expires` beside it ([Forms of a Kubernetes API binding](../../docs/reference/switchover-plans.md#forms-of-a-kubernetes-api-binding)) |
 
 The scripts that read the binding are `cluster_state.py --credentials <dir>` and the switchover actions' shared
 [`kube.py`](../switchover/kubernetes/kube.py).
 
 ## Install
 
-The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)). It
+The chart installs the recipe by default ([install the chart](../../docs/how-to/install.md)). It
 requires no other recipe.
 
 To opt out, set `recipes.kubernetes-api.enabled: false` together with every recipe that requires it. The chart fails
@@ -55,8 +56,8 @@ copy a recipe.
 ## Its declaration
 
 The recipe file declares one entry of `procedureCatalog`, a
-[ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md). It has a `description` and nothing
-else: no variables (`env`) and no other paths.
+[ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md). The format has a `description` and
+nothing else: no variables (`env`) and no other paths.
 
 ```yaml
 procedureCatalog:

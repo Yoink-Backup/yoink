@@ -2,11 +2,11 @@
 
 ## Overview
 
-The recipe `opentofu-states` backs up the OpenTofu states a GitLab project keeps (GitLab's HTTP state backend): every
-state's latest version, with an index of their serials, sizes and SHA-256. Use it when your OpenTofu or Terraform
-states live in GitLab and you want them in your backups' points beside the infrastructure they describe.
+The recipe `opentofu-states` declares how to back up the OpenTofu states a GitLab project keeps (GitLab's HTTP state
+backend): every state's latest version, with an index of their serials, sizes and SHA-256. Use it when GitLab keeps
+your OpenTofu or Terraform states and you want them in your backups' points beside the infrastructure they describe.
 
-It is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change
+The recipe is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change
 ([Recipes](../../docs/recipes.md)). It requires the recipe [`postgres`](../postgres/README.md), in whose runtime
 `postgres-17` its restore runs.
 
@@ -42,7 +42,7 @@ step reads no artifact.
 
 ## Install
 
-The chart installs the recipe by default, with the recipe `postgres` ([install the chart](../../docs/operations.md#install-and-upgrade)).
+The chart installs the recipe by default, with the recipe `postgres` ([install the chart](../../docs/how-to/install.md)).
 
 Opt out with `recipes.opentofu-states.enabled: false`. [Recipes](../../docs/recipes.md) explains how entries of your
 values merge over the recipe's and how to copy it.
@@ -76,9 +76,9 @@ The recipe file declares these entries of `procedureCatalog`:
 
 | Entry | Kind | What it declares |
 | --- | --- | --- |
-| `opentofu-states` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image by digest with `tofu_states.py` at `/procedure`, in which the capture step and the scripts' steps run |
+| `opentofu-states` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image by digest with `tofu_states.py` at `/procedure`, in which the steps that run `tofu_states.py` run |
 | `gitlab-api-token` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | The key `token` of the Secret `<subject>-gitlab-token`: a project token with the scope `read_api`, which lists and reads the states and changes nothing |
-| `gitlab-api-token` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Hands that key to the capture as `GITLAB_TOKEN` |
+| `gitlab-api-token` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Maps that key to the capture step's variable `GITLAB_TOKEN` |
 | `opentofu-states-v1` | [ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md) | The procedure above. Its parameter `source` holds `capture`'s arguments: `--url`, `--project` and optionally `--exclude` |
 
 The restore and verify steps that run `psql` name the runtime `postgres-17` and bind `targetWriter` and `targetReader`
@@ -132,8 +132,8 @@ recipe file too.
 
 ## Restore into the live project
 
-`tofu_states.py` also writes a point's states back into a live project. No action of the recipe runs these
-subcommands: they are there for a procedure, an extra action or a switchover action of your own.
+`tofu_states.py` also has subcommands that write a point's states back into a live project and check the project. No
+action of the recipe runs them: they are there for a procedure, an extra action or a switchover action of your own.
 
 All three take `capture`'s `--url`, `--project` and `--exclude` and a `GITLAB_TOKEN`. `push` and `verify-live` read a
 point's `states` archive from standard input.
@@ -141,8 +141,8 @@ point's `states` archive from standard input.
 | Subcommand | Token | What it does |
 | --- | --- | --- |
 | `push [--outputs <directory>] [--scratch <directory>] [--files-lost]` | One that may change the project's states | Pushes the point's states, as captured, under GitLab's state lock |
-| `empty [--baseline <state>...] [--point]` | `read_api` | Fails, naming every such state, when the project lists a state beyond the baseline and the excluded ones. It reads and writes no state |
-| `verify-live [--pushed <file>]` | `read_api` | Fails, naming every such state, unless the project holds each of the point's states with its SHA-256, or at a higher serial of the same lineage. A state that `--pushed` (push's `pushed-states`) names must hold the point's SHA-256 |
+| `empty [--baseline <state>...] [--point]` | `read_api` | Fails when the project lists a state beyond the baseline and the excluded ones, and names every such state. It reads and writes no state |
+| `verify-live [--pushed <file>]` | `read_api` | Fails unless the project holds each of the point's states with its SHA-256, or at a higher serial of the same lineage, and names every state that is not so held. A state that `--pushed` (push's `pushed-states`) names must hold the point's SHA-256 |
 
 ### What push does with each state
 
@@ -153,7 +153,7 @@ point's `states` archive from standard input.
 | Not at all, or at a lower serial of the same lineage | Pushes the point's bytes |
 | At a higher serial | Skips it: the higher serial wins |
 | At the same serial with the same bytes | Skips it |
-| At the same serial with other bytes, in another lineage, or under another's lock | Fails before it writes anything, naming every such state |
+| At the same serial with other bytes, in another lineage, or under another's lock | Fails before it writes anything, and names every such state |
 
 1. It locks every state it writes through GitLab's state lock and prints the lock IDs to standard error, for a
    force-unlock after a killed step.
@@ -164,7 +164,8 @@ point's `states` archive from standard input.
 
 ### After a switchover restored the GitLab database
 
-A switchover that restored the GitLab database into a new object store lists the point's states without their files.
+After a switchover that restored the GitLab database into a new object store, the project lists the point's states
+without their files.
 Two options cover that:
 
 | Option | Effect |

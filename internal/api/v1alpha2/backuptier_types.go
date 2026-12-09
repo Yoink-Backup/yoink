@@ -57,7 +57,7 @@ type BackupTierSpec struct {
 	// +listMapKey=through
 	// +optional
 	RequiredDomainsByAge []BackupTierRequiredDomainsByAgeItem `json:"requiredDomainsByAge,omitempty"`
-	// The scheduled restore tests: each rule restores the points it selects as a drill every so often.
+	// The scheduled restore tests: each rule restores the points it selects in mode drill every so often.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +required

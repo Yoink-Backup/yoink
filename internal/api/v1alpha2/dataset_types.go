@@ -121,7 +121,7 @@ type DataSetSource struct {
 }
 
 // DataSetSourceObjectPrefix observes the objects under a prefix of a bucket: the data set's newest point is the newest
-// object there. The age reader lists the prefix with its own key of the named site, which the bucket's owner admits
+// object there. The reader lists the prefix with its own key of the named site, which the bucket's owner admits
 // for listing; it reads no object.
 type DataSetSourceObjectPrefix struct {
 	// The bucket and how to reach it.
@@ -139,7 +139,7 @@ type DataSetSourceObjectPrefix struct {
 	// +kubebuilder:validation:Pattern=`^([^%]|%[YmdH%])+$`
 	// +required
 	Prefix string `json:"prefix,omitempty"`
-	// The BackupSite whose key the age reader lists the bucket with, and the location the data set's series carry.
+	// The BackupSite whose key the reader lists the bucket with, and the location the data set's series carry.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -252,7 +252,7 @@ type DataSetStatus struct {
 	// The data set's newest backup Job as the controller saw it; never data, keys or tool output.
 	// +optional
 	LastBackup *DataSetLastBackup `json:"lastBackup,omitempty"`
-	// What the age reader found of the data set in each location; no object key.
+	// What the reader found of the data set in each location; no object key.
 	// +listType=map
 	// +listMapKey=name
 	// +optional
@@ -288,7 +288,7 @@ type DataSetStatus struct {
 	// +optional
 	SkippedSlot *DataSetSkippedSlot `json:"skippedSlot,omitempty"`
 	// What the repositories hold of the data set and the quota that binds it, as the coordinator reads them from the
-	// age reader's measurements.
+	// reader's measurements.
 	// +optional
 	Storage *DataSetStorage `json:"storage,omitempty"`
 	// When the coordinator first saw the subject report Ready (its Ready condition's lastTransitionTime, else when it
@@ -740,7 +740,7 @@ type DataSetExternalCopy struct {
 // DataSetRestore is one finished restore of the data set: a restore test, a restore a person asked for or a
 // replacement check.
 type DataSetRestore struct {
-	// "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen
+	// "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen
 	// one, whose series carry type="replacement", apart from the restore tests'.
 	// +kubebuilder:validation:Enum="replacement"
 	// +optional

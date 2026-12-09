@@ -1,4 +1,5 @@
-// Package switchover_test holds the docs/switchover.md guide's complete plan to what the chart ships.
+// Package switchover_test holds the complete plan of the guide docs/how-to/switchover/write-a-plan.md to what the chart
+// ships.
 package switchover_test
 
 import (
@@ -18,7 +19,7 @@ func block(t *testing.T, text, heading string) string {
 	_, rest, fenced := strings.Cut(section, "```yaml\n")
 	body, _, closed := strings.Cut(rest, "```")
 	if !ok || !fenced || !closed {
-		t.Fatalf("docs/switchover.md has no yaml block below %q", heading)
+		t.Fatalf("docs/how-to/switchover/write-a-plan.md has no yaml block below %q", heading)
 	}
 	return body
 }
@@ -26,7 +27,7 @@ func block(t *testing.T, text, heading string) string {
 // The guide's complete plan runs with the recipes the chart ships and the declarations the guide itself gives for what
 // a hosting brings: nothing the example names is left for the reader to guess.
 func TestTheGuidesCompletePlanRunsWithTheShippedRecipes(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "switchover.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "how-to", "switchover", "write-a-plan.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

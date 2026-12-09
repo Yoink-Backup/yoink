@@ -2,9 +2,10 @@
 
 ## Overview
 
-The recipe `cluster-state` backs up the cluster itself: every Kubernetes object the API server stores, Secrets
-included, as one point of one DataSet, encrypted, locked, copied and restore-tested like every other point. Platform
-admins use it so that a cluster can be rebuilt after a disaster. It brings back what Git lacks:
+The recipe `cluster-state` declares how to back up the cluster itself: every Kubernetes object the API server stores,
+Secrets included, as one point of one DataSet, encrypted, locked, copied and restore-tested like every other point.
+Platform admins use it so that a cluster can be rebuilt after a disaster. A restore of such a point brings back what
+Git lacks:
 
 - generated passwords and keys that exist only as Secrets;
 - certificates already issued;
@@ -43,10 +44,10 @@ A person replays the extra actions, or a switchover plan names them.
 
 ![The restore step creates the point's objects in a throwaway API server, and the verify step checks them there](../../docs/figures/recipes-cluster-state-restore-test.svg)
 
-The restore test creates every object of the newest point in a throwaway API server without network access, then
-checks each one there. It proves that the point is complete, that its objects are accepted by
-their definitions in the order below, and that owners and dependents link up again. It runs no workload and reaches
-no real system: restoring a cluster for real is a person's replay ([Restore a cluster](#restore-a-cluster)).
+The restore test creates every object of the tested point in a throwaway API server without network access, then
+checks each one there. The test proves that the point is complete, that its objects are accepted by their definitions
+in the order below, and that owners and dependents link up again. It runs no workload and reaches no real system:
+restoring a cluster for real is a person's replay ([Restore a cluster](#restore-a-cluster)).
 
 ### The order of a restore
 
@@ -78,23 +79,24 @@ dependent.
 
 ## Install
 
-The chart installs the recipe by default, with the recipe `kubernetes-api`. It backs up nothing until you give it a
+The chart installs the recipe by default, with the recipe `kubernetes-api`. Nothing is backed up until you apply a
 subject and a DataSet:
 
 1. Choose the namespace that holds the DataSet. Its points hold every Secret of the cluster, encrypted to the escrow
    and to this namespace's key, so choose one only platform admins can use.
-2. Replace `<namespace>` in the ClusterRoleBinding of [`subject.yaml`](./subject.yaml), then apply it there:
+2. Replace `<namespace>` in the ClusterRoleBinding of [`subject.yaml`](./subject.yaml), then apply the file in that
+   namespace:
 
    ```shell
    kubectl apply -n <namespace> -f procedures/cluster-state/subject.yaml
    ```
 
-   It holds the ServiceAccount `cluster-state-reader`, whose annotation consents to the grant, a ClusterRole that
-   reads every object and changes nothing, its binding, and the DataSet `cluster-state` with the procedure
-   `cluster-state-v1`.
+   The file holds the ServiceAccount `cluster-state-reader`, whose annotation consents to the grant, a ClusterRole
+   that allows reading every object and changing none, the role's binding, and the DataSet `cluster-state` with the
+   procedure `cluster-state-v1`.
 
 3. List the account in the chart's `coordinator.apiServerTokenAccounts`, so that the coordinator may request its
-   token. Without it the coordinator requests none:
+   token. Without that entry the coordinator requests none:
 
    ```shell
    helm upgrade yoink oci://ghcr.io/yoink-backup/charts/yoink --reuse-values \
@@ -108,8 +110,8 @@ To opt out of the recipe, set `recipes.cluster-state.enabled: false` ([Recipes](
 
 !!! note
     The capture reads with paginated, consistent lists (500 objects a page, no `resourceVersion`), which current API
-    servers serve from their watch cache, at most ten requests a second. It never lists with `resourceVersion=0`,
-    which makes the API server answer a whole resource at once.
+    servers serve from their watch cache, and sends at most ten requests a second. It never lists with
+    `resourceVersion=0`, which makes the API server answer a whole resource at once.
 
 ## Its declaration
 
@@ -139,7 +141,7 @@ The recipe file declares these entries of `procedureCatalog`:
 
 | Entry | Kind | What it declares |
 | --- | --- | --- |
-| `cluster-state-reader` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | For a ServiceAccount subject, an `apiServerToken`: a token of that account for the API server, which the coordinator requests for one step and binds to it. It is the one way a step signs in to the cluster ([Coordinate procedure runs](../../docs/reference/procedure-runs.md)) |
+| `cluster-state-reader` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | For a ServiceAccount subject, an `apiServerToken`: a token of that account for the API server, which the coordinator requests for one step and binds to that step. An `apiServerToken` is the one way a step signs in to the cluster ([Coordinate procedure runs](../../docs/reference/procedure-runs.md)) |
 | `cluster-state` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image with `cluster_state.py` and the policy documents at `/procedure` |
 | `cluster-state-apiserver`, `cluster-state-etcd` | ClusterBackupRuntime | The Kubernetes project's images of the test target. The API server's needs the capability `NET_BIND_SERVICE`, which its program carries as a file capability |
 | `empty-kubernetes-api` | [ClusterRecoveryService](../../docs/resources/clusterrecoveryservice.v1alpha2.md) | `kube-apiserver` with no controllers, so no garbage collection and no workloads, and its `etcd` in the same Pod on `127.0.0.1` only. A certificate and a token are generated for each Restore. Its output `api` offers `server`, `token` and `ca.crt` |
@@ -164,14 +166,15 @@ switchover plan's `procedure` step (`set`) sets them for one run.
 | `checks` | `[]` | The verify's further checks (`--expect-cold`, `--stamp-check`) |
 | `expect` | `[--expect, disjoint]` | What `compare` expects of the external names |
 
-`policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy
-<file>...`, `--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to them without
-knowing the script ([Cluster switchover](../../docs/switchover.md#procedure-steps)). The others hold the options with
+`policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy <file>...`,
+`--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to them without naming the
+script's options ([The `objects` settings](../../docs/reference/switchover-plans.md#the-objects-settings)). The others hold the options with
 their values.
 
 The runtime carries each document of [`policies/`](./policies) as `/procedure/policy-<name>.json`: `argo-cd`, `base`,
-`cert-manager`, `crossplane`, `external-secrets`, `flux`, `helm` and `kubernetes`. Add the ones your cluster runs,
-and a document of your own for what only your cluster knows. Yours comes first, so that its rules win:
+`cert-manager`, `crossplane`, `external-secrets`, `flux`, `helm` and `kubernetes`. Add the documents of the tools
+your cluster runs, and a document of your own for what is particular to your cluster. Put yours first, so that its
+rules win:
 
 ```yaml
 procedureCatalog:
@@ -192,7 +195,7 @@ procedureCatalog:
 ```
 
 - The runtime's `files.items` is a map, so your document joins the recipe's files.
-- `policy` is a list, so yours replaces the recipe's whole.
+- `policy` is a list, so your list replaces the recipe's whole list.
 - Choose the `kube-apiserver` image of your clusters' minor version or a newer one in
   `sharedRuntimes.cluster-state-apiserver`.
 
@@ -224,14 +227,14 @@ After a disaster, build the new cluster and let it run its base components. Then
      --set 'mode=["fresh"]' --set 'unmatched=["fail"]'
    ```
 
-   It writes the report to `classify.json` in the replay's work directory (`work/` of the directory `report.json`
-   names). The same `--set` values choose the mode of a replayed restore.
+   The action writes its report to `classify.json` in the replay's work directory (`work/` of the directory
+   `report.json` names). The same `--set` values choose the mode of a replayed restore.
 2. Replay the newest point against the new cluster's API server with `yoink --offline replay`. The target binding
    `targetWriter` is a directory holding the keys `server`, `token` and `ca.crt` of an account that may create every
    object. The restore skips what the new cluster already has.
 3. Restore the stores' data through their own DataSets.
 4. Check the cluster. Then run `cluster_state.py unpause` with the same policy arguments, from the point's runtime,
-   against the same API server. It takes back exactly what the restore added.
+   against the same API server. `unpause` takes back exactly what the restore added.
 
 To restore only some namespaces, pass `--namespace <name>` once per namespace. The restore then takes their objects,
 their Namespace objects and the custom resource definitions of the kinds they hold.
@@ -267,16 +270,17 @@ what its point left out and adds it to its report.
 | App operators, for their own namespace | The annotation `yoink-backup.org/cluster-state-exclude` on the namespace | Lists resources (`<group>/<resource>`) or single objects (`<group>/<resource>/<name>`), separated by commas. The core group is `core`: `core/configmaps,core/secrets/cache-token` |
 | | The label `yoink-backup.org/cluster-state-exclude: "true"` on an object | Leaves out that one object |
 
-An app operator's exclusion never reaches beyond the namespace, the Namespace object itself, or anything the platform
-force-includes.
+An app operator's exclusion never applies outside the namespace, to the Namespace object itself, or to anything the
+platform force-includes.
 
 ## Policy documents
 
-A policy document (format `cluster-state-policy/v1`, JSON) sorts every object of a point into one class and says, per
-mode, which classes a restore takes. It also says how a restore keeps controllers from acting on what it creates.
+A policy document (format `cluster-state-policy/v1`, JSON) declares the rules that sort a point's objects into
+classes and says, per mode, which classes a restore takes. It also says how a restore keeps controllers from acting on
+what the restore creates.
 
-The procedure merges the documents of its parameter `policy` in the order given. `cluster_state.py` takes each as
-`--policy <file>`, or a document inline as `--policy-json <document>`, interleaved as you like.
+`cluster_state.py` merges the documents of the procedure's parameter `policy` in the order given. It takes each as
+`--policy <file>`, or a document inline as `--policy-json <document>`, and you may mix both forms.
 
 ### Modes
 
@@ -290,7 +294,7 @@ the Namespace objects and custom resource definitions that the objects it takes 
 
 The shipped documents stop controllers in `adopt` mode like this:
 
-| Document | What it does |
+| Document | What a restore does under it |
 | --- | --- |
 | `crossplane.json` | Sets `crossplane.io/paused: "true"` on the resources of the categories `managed`, `composite` and `claim`. Restored with their `crossplane.io/external-name`, they attach to the existing cloud resources instead of creating new ones |
 | `argo-cd.json` | Holds the automated sync of Argo CD's Applications and ApplicationSets: the field is left out until unpause. Their tracking annotations stay, so Argo CD adopts the restored objects |
@@ -306,7 +310,7 @@ The shipped documents stop controllers in `adopt` mode like this:
 | `carried` | Exists only in the cluster and nothing makes it again, such as a key an app generated |
 | `ephemeral` | Records transient source-cluster state, such as a membership heartbeat that the application writes again on startup |
 
-An object takes the class of the first rule that matches, in document order. One that no rule matches is unmatched:
+An object takes the class of the first rule that matches, in document order. An object no rule matches is unmatched:
 `--unmatched fail` stops restore and reconcile before either writes anything and reports the unmatched objects, `skip`
 leaves them out and `carry` (the default) takes them.
 
@@ -414,14 +418,14 @@ a value.
 
 ## Freeze and release
 
-An adopt restore records every change it makes so that no controller acts on an object (a pause, a hold, a dormant
-workload) on the object itself, in the annotation `yoink-backup.org/switchover-frozen`, with the value before. The
-same changes can be made to a live cluster and taken back exactly.
+An adopt restore changes objects so that no controller acts on them: a pause, a hold, a dormant workload. It records
+each change on the object itself, in the annotation `yoink-backup.org/switchover-frozen`, with the value before the
+change. The same changes can be made to a live cluster and taken back exactly.
 
 | Command | What it does |
 | --- | --- |
 | `cluster_state.py freeze --record <file>` | Changes the live cluster: every hold first, so that the configuration manager does not undo the rest, then dormant workloads, then pauses. Each object's changes are recorded on the object and in the record file before the next, so an interrupted freeze is released exactly. `--only <wave>` freezes only what the named release waves take back. Running it again changes only what is not frozen yet |
-| `cluster_state.py release` | Takes the changes back in the reverse order: pauses, dormant workloads, holds last. `--wave <name>` takes back those of the named waves, without it all of them. It reads what to take back from the objects, so it needs neither the point nor, unless you want only the objects a freeze changed, its record |
+| `cluster_state.py release` | Takes the changes back in the reverse order: pauses, dormant workloads, holds last. `--wave <name>` takes back those of the named waves, without it all of them. It reads what to take back from the objects, so it needs neither the point nor, unless you want only the objects a freeze changed, the freeze's record |
 | `cluster_state.py verify --expect-cold` | Checks that every restored object is paused, held and dormant as the policy wants |
 | `cluster_state.py verify --stamp-check` | Checks that every created object keeps its stamp and that no field manager but the procedure's own (`yoink-cluster-state`) wrote it |
 
@@ -430,7 +434,7 @@ verify's further checks as the parameter `checks`.
 
 ## Compare and reconcile
 
-The procedure declares both as extra actions. `compare` takes the parameter `expect`.
+The procedure declares `compare` and `reconcile` as extra actions. `compare` takes the parameter `expect`.
 
 `cluster_state.py compare --expect disjoint|subset` compares the external names of the point's objects with those of a
 live cluster's:
@@ -458,8 +462,8 @@ the run's ID:
 ## An empty restore
 
 The restore writes how many objects it created or found to `/work/restored`, the procedure's `restoredCount` output,
-and so does verify. A mode can take none of the point's objects, as a fresh restore whose objects are all declared,
-derived, bound or the cluster's identity. Then:
+and so does verify. A mode can take none of the point's objects, as in a fresh restore of a point whose objects
+are all declared, derived, bound or the cluster's identity. Then:
 
 | Who | Says |
 | --- | --- |

@@ -1,28 +1,30 @@
-# The copier and the age reader
+# The copier and the reader
 
 ## Overview
 
 `yoink copier` writes every copy of a point beyond the capture copy, and `yoink reader` checks every copy and serves
-the metrics on the backups' age, locks, copies, restore tests and sizes. This page is their reference. It also covers
+the metrics on the backups' age, locks, copies, restore tests and sizes. This page lists what the two read, do and
+serve, for whoever operates the platform, writes a placement or builds alerts on the reader's metrics. It also covers
 what the scheduler holds back: held namespaces and a first backup that waits for its subject.
 
-## The placement they follow
+## The placement they read
 
-Both follow the administrator's placement (`internal/placement`). They read it from the API server on every pass, so a
-changed plan needs no restart:
+Both work from the administrator's placement (`internal/placement`), which they read from the API server on every
+pass, so a changed plan needs no restart:
 
 ```text
 BackupTier  →  BackupPlan  →  copies, each a BackupSite and a store class  →  BackupStore (a bucket with its lock)
 ```
 
-- A plan's one copy that reads from `capture` lies at the cluster's capture site, where the worker writes it. Every
-  other copy reads from earlier copies of the plan.
-- A plan the runtime cannot follow fails only the tiers that name it: a missing site or store, no objects store at a
+- The one copy of a plan whose source is `capture` lies at the cluster's capture site, where the worker writes it.
+  The copier writes every other copy from earlier copies of the plan.
+- A plan that cannot be carried out fails only the tiers that name it: a missing site or store, no objects store at a
   copy's site, a retention longer than a store's lock.
-- Their ServiceAccounts need `get` and `list` on `backuptiers`, `backupplans`, `backupsites`, `backupstores` and
-  `retentionstrategies`.
+- The copier's and the reader's ServiceAccounts need `get` and `list` on `backuptiers`, `backupplans`, `backupsites`,
+  `backupstores` and `retentionstrategies`.
 
-The chart renders the cluster's part in `platform.json` (`internal/config`). A key it does not know fails the load.
+The chart renders the cluster's part in `platform.json` (`internal/config`). A key the program does not know fails the
+load.
 
 | Key | Meaning |
 | --- | --- |
@@ -32,47 +34,48 @@ The chart renders the cluster's part in `platform.json` (`internal/config`). A k
 | `objectsClass` | The store class of the objects that points reference |
 | `copyBudgetSeconds` | The copier's: how much later than its source a copy may arrive |
 
-Check a plan before you apply it. This reads the placement from a file of the cluster's rendered manifests instead,
-prints the work it plans per site and writes nothing. It fails when a plan cannot be followed:
+`yoink copier --check-placement <manifests>` checks a plan before it is applied. The command reads the placement
+from a file of the cluster's rendered manifests instead of the API server, prints the work it plans per site and
+writes nothing. It fails when a plan cannot be carried out:
 
-```shell
+```text
 yoink copier --check-placement <manifests>
 ```
 
 ## The copier
 
 `yoink copier` (`internal/copier`, a CronJob) writes every copy of a point that its tier's plan names beyond the
-capture copy: unchanged, with its own key of the copy's site, its checksum and `If-None-Match: *`.
+capture copy: unchanged, with the copier's own key for the copy's site, the object's checksum and `If-None-Match: *`.
 
 ### How a point is copied
 
-1. The copier routes a point by the tier its manifest names, without case. A tier that is gone takes the cluster's
-   default tier and counts as unplanned.
-2. It copies a point only once its manifest is at a source, and reads it from the first of the copy's sources that
-   holds it complete.
+1. The copier routes a point by the tier its manifest names, ignoring case. A point whose tier is gone takes the
+   cluster's default tier and counts as unplanned.
+2. It copies a point only once the point's manifest is at a source, and reads the point from the first of the copy's
+   sources that holds it complete.
 3. It writes the point's parts first.
 4. For shared bucket objects it then writes every part of each object the point references into the copy's site's
    objects store. The manifest gives the encrypted part count for each opaque object ID.
 5. It writes the manifest last.
 
-The records at the capture site go to every record copy of the plans. A copy that fails holds back only the copies
-that read from it alone.
+The copier writes the records at the capture site to every record copy of the plans. A copy that fails holds back only
+the copies that read from it alone.
 
-**Part counts.** An older manifest that names only IDs can use counts from another source manifest of the same DataSet
-that reuses those IDs. Without a recorded count the replica stays pending: a listing alone cannot distinguish a
-complete object from one that lost its final part. Published historical points remain readable through their
-encrypted indexes.
+**Part counts.** For an older manifest that names only IDs, the copier takes the counts from another source manifest of
+the same DataSet that reuses those IDs. Without a recorded count the copy stays pending: a listing alone cannot
+distinguish a complete object from one that lost its final part. Published historical points remain readable through
+their encrypted indexes.
 
 ### Locks and write-once
 
-- **No lock headers.** The copy's bucket locks it with its default COMPLIANCE retention from the copier's write, and
-  the reader checks that lock as at the capture site.
-- **No lock is checked or changed.** A copy's lock starts with the copier's write, so it never ends before its
-  source's. A run references only copies within the reuse window, which the objects store's 60 days outlast by the
-  run's retention ([which chunks a seal stores](repository.md#which-chunks-a-seal-stores)).
-- **Nothing is deleted or replaced.** A write that finds its key taken (412, such as by a pass that ended at its
-  deadline) checks the object in the bucket's listing. It counts as written when it has the same size and MD5 (its
-  ETag), and fails naming both checksums when it holds other bytes.
+- **The copier sends no lock headers.** The copy's bucket locks each object with its default COMPLIANCE retention from
+  the copier's write, and the reader checks that lock as at the capture site.
+- **The copier checks and changes no lock.** A copy's lock starts with the copier's write, so the copy's lock never
+  ends before its source's. A run references only copies within the reuse window, which the objects store's 60 days
+  outlast by the run's retention ([which chunks a seal stores](repository.md#which-chunks-a-seal-stores)).
+- **The copier deletes and replaces nothing.** After a write that finds its key taken (412, such as by a pass that
+  ended at its deadline), the copier checks the object in the bucket's listing. The object counts as written when it
+  has the same size and MD5 (its ETag). The write fails, naming both checksums, when the object holds other bytes.
 
 ### When a plan changes
 
@@ -88,20 +91,21 @@ encrypted indexes.
 | `--copy-workers` | `copier.copyWorkers`, default 32 | How many stored objects a pass streams at once into their copies. A single stream between regions moves a few MB/s, so many at once fill the link |
 | `--budget` | `copier.passSeconds`, below the Job's hour | How long the pass may start work |
 
-- A copy holds no object whole but sends it as it reads it, under the SHA-256 its source stored it with, which the
-  second store verifies. When the source keeps none, the copier reads the object once more for it.
-- Each part of the pass (each plan copy and the records) gets an equal share of the time left when it starts, so a
-  backlog in one does not keep the others from their copies.
-- While time is left, the pass goes round the parts that deferred work again, each with a share of what is left, so
-  the time a part did not need goes to the backlogs.
-- What a part does not start counts as deferred, not failed, and the next pass takes it.
+- The copier holds no object whole: it sends an object as it reads it, under the SHA-256 the source stored with the
+  object, which the receiving store verifies. When the source keeps no SHA-256, the copier reads the object once more
+  to compute one.
+- Each task of the pass (each plan copy, and the records) gets an equal share of the time left when it starts, so a
+  backlog in one task does not keep the others from their copies.
+- While time is left, the pass goes round the tasks that deferred work again, each with a share of what is left, so
+  the time a task did not need goes to the backlogs.
+- What a task does not start counts as deferred, not failed, and the next pass takes it.
 
 Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed and deferred,
 and how many seconds it took.
 
 ### Buckets of other writers
 
-The copier only copies points. A bucket of another writer, such as a log archive or a search engine's snapshot
+The copier copies no bucket of another writer. Such a bucket, like a log archive or a search engine's snapshot
 repository, is backed up like every store: as a DataSet whose procedure captures it, with restore tests of its own.
 
 `--offline restore` still restores the points the copier of earlier versions made of such buckets:
@@ -111,10 +115,10 @@ repository, is backed up like every store: as a DataSet whose procedure captures
 | `archive-bucket` | Its tar, each entry one version with its source version ID in the PAX record `YOINK.source-version`, counted against its manifest (`--verify-only` counts without writing) |
 | `snapshot-repository` | Its files, like a bucket point |
 
-## The age reader
+## The reader
 
 `yoink reader` (`internal/reader`) serves its metrics from the stored backups and writes nothing. It finds the stores
-through the placement. The chart's rules alert on them ([operations](../operations.md#watch-runs)).
+through the placement. The chart's rules alert on these metrics ([alerts](alerts.md)).
 
 ### Age and locks
 
@@ -129,22 +133,22 @@ until its write plus its store's days within `--tolerance`, and no legal hold.
 ### The newest point's copies
 
 On each poll the reader checks the current listing for each candidate manifest's payload keys and ciphertext lengths,
-and for every counted shared-object part. It reports the newest point with all those parts present at that site.
+and for every counted shared-object part. Per site it reports the newest point whose parts are all present there.
 
 | Metric | Meaning |
 | --- | --- |
 | `yoink_latest_point_visible` | The latest published candidate's own location status: 1 `Visible`, 0 `MissingParts`, -1 `Unverified` |
 | `yoink_copy_planned{dataset, location}` | The sites the plan of the data set's tier keeps copies at |
-| `yoink_copy_delay_budget_seconds` | How much later than its capture a point may reach each site: the copier writes after capture there times `copyBudgetSeconds` of `platform.json` |
+| `yoink_copy_delay_budget_seconds` | How much later than its capture a point may reach each site: the number of copier writes between the capture and that site, times `copyBudgetSeconds` of `platform.json` |
 | `yoink_point_domains` | How many failure domains hold a complete copy of the data set's newest point |
-| `yoink_required_domains` | How many the plan requires. An alert compares the two without naming a site |
+| `yoink_required_domains` | How many failure domains the plan requires. An alert compares the two without naming a site |
 
 - A missing current part can still exist as a retained version.
-- An older bucket manifest can use counts from another currently listed manifest of the same DataSet at that site. An
-  unknown count leaves the candidate unverified.
+- For an older bucket manifest the reader takes counts from another currently listed manifest of the same DataSet at
+  that site. An unknown count leaves the candidate unverified.
 - A malformed or inaccessible manifest leaves older runs eligible for inspection.
 - During a store outage the reader rechecks the last confirmed candidate against the current listing and its cached
-  manifest before it reports it.
+  manifest before it reports that candidate.
 
 !!! note
     A complete listing establishes presence. Only a restore test decrypts the point and checks the recovered data.
@@ -152,19 +156,19 @@ and for every counted shared-object part. It reports the newest point with all t
 ### Restores and restore tests
 
 The reader serves each data set's newest finished run of each type from the
-[restore's record](procedure-runs.md#restore-records), as the coordinator keeps it in the DataSet's `status.restores`:
+[restore records](procedure-runs.md#restore-records) that the coordinator keeps in the DataSet's `status.restores`:
 
 | `type` | The newest finished |
 | --- | --- |
-| `drill` | Restore test: a scheduled one or a person's drill |
+| `drill` | Restore test: a scheduled one or a person's |
 | `restore` | Restore a person asked for: a separate copy or an `into` |
-| `replacement` | Replacement check: a drill of an older point with the procedure that replaces its frozen one. It never counts as the data set's restore test |
+| `replacement` | Replacement check: a restore test of an older point with the procedure that replaces its frozen one. It never counts as the data set's restore test |
 
 | Metric | Meaning |
 | --- | --- |
-| `yoink_restore_passed` | Whether it passed, 1 or 0 |
-| `yoink_restore_timestamp_seconds` | When it ended |
-| `yoink_restore_seconds` | How long it took from its request to its end |
+| `yoink_restore_passed` | Whether the run passed, 1 or 0 |
+| `yoink_restore_timestamp_seconds` | When the run ended |
+| `yoink_restore_seconds` | How long the run took from its request to its end |
 | `yoink_restore_data_age_seconds` | How old the restored data was at the request, from the point's time: the data a restore at that moment loses |
 | `yoink_restore_test_interval_seconds{dataset, tier}` | How often the data set's restore test is due: the cadence of the tier rule the scheduler runs for it, from the DataSet's `status.nextRestoreTest` (of rules due at the same time, the more frequent one's). A data set no rule tests has none |
 
@@ -172,10 +176,11 @@ The reader serves each data set's newest finished run of each type from the
   cluster's.
 - The coordinator writes the record before the Restore reports its end, so the series follow at the reader's next
   poll.
-- A restore whose record knows no duration or data age, as one that failed before it found its point, has no series
-  of that.
-- The records earlier versions wrote into the records' repository serve no series: nothing writes them any more, so
-  the newest one would stand for the newest restore test for good. The reader still checks their locks.
+- A restore whose record holds no duration or data age, such as one that failed before it found its point, has no
+  series for the missing value.
+- The reader serves no series from the records that earlier versions wrote into the records' repository: nothing
+  writes them any more, so the newest one would stand for the newest restore test for good. The reader still checks
+  their locks.
 
 ### Stored sizes
 
@@ -201,9 +206,9 @@ after it.
 
 An objects repository stores unchanged data again: a point references a stored chunk or object only while it was
 written within the reuse window, so everything the newest point references is stored once more per window. At the
-steady state it lies there as many times as the lock holds windows (twice with 60 days). After a round the last 7 days
-may hold the round itself, which is no growth: the rate is then what the data set wrote in its whole life after its
-first day, less the rounds it has stored.
+steady state that data lies there as many times as the lock holds windows (twice with 60 days). After a round the
+last 7 days may hold the round itself, which is no growth: the rate is then what the data set wrote in its whole life
+after its first day, less the rounds it has stored.
 
 !!! note
     The projection is an estimate. It takes what the newest point references for what each round stores, counts a
@@ -212,9 +217,10 @@ first day, less the rounds it has stored.
 ## Observed data sets
 
 The reader also observes the External data sets that name a source (`spec.source`), which it finds by listing the
-DataSets (ClusterRole `yoink-reader`). Use one where something else writes on a schedule and you want its age
-judged like a backup's, such as a log archive's ingest. An observed data set has no procedure, so nothing of it is
-tested or restored, and it is no copy of any plan.
+DataSets (ClusterRole `yoink-reader`). Such a data set serves where another system writes on a schedule, such as a
+log archive's ingest, and the age of what it wrote is to be judged like a backup's. An observed data set has no
+procedure, so
+nothing of it is tested or restored, and it is no copy of any plan.
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2
@@ -244,7 +250,8 @@ On every poll the reader:
 3. serves `yoink_newest_timestamp_seconds` and `yoink_interval_seconds` (`expectedEvery`) with the labels `dataset`
    (`<namespace>/<name>`) and `location` (the site), and none of the plans' series.
 
-A data set without any object has an interval and no age. A listing that fails keeps the age the last one found.
+A data set without any object has an interval and no age. After a listing that fails, the reader keeps the age the
+last successful listing found.
 
 !!! note
     The reader lists with its own key of `siteRef` (`--key-dir`), never with a Secret of the data set's namespace, so
@@ -266,7 +273,7 @@ Each component learns its stores' backends in its own way:
 | Component | Backend of its stores |
 | --- | --- |
 | The broker | Its in-region repositories: `--driver` (default `s3`), `--endpoint <base URL>`, `--region` (for `s3` the region it signs for) and `--site` (the capture site, whose directory of `--key-dir` holds its key; default: `--region`), with `--path-style` for an `s3` store addressed by path and `--account-key` for an `azureBlob` store with an account key |
-| The copier, the age reader | Each store's driver, endpoint, region and addressing from its `BackupStore` |
+| The copier, the reader | Each store's driver, endpoint, region and addressing from its `BackupStore` |
 | The archive API | A site's repositories by `--driver <site>=<driver>` and `--account-key <site>` at the endpoint of the site's region; its log bucket, which may lie on any driver, at `--log-site` (default: `--region`) |
 
 Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one directory per site, named after the
@@ -282,24 +289,24 @@ site, each with the key files of the site's driver: `access_key` and `secret_key
 
 | Identity | Directories |
 | --- | --- |
-| The copier, the age reader | One per site of the plans |
+| The copier, the reader | One per site of the plans |
 | The broker's writer | Only its `--site`'s, the capture site |
 | The archive API's catalog (`--catalog-key-dir`) | One per site of its `--points`, whose region `--site <site>=<region>` names |
 | The archive API's log bucket (`--log-key-dir`) | The directory of its `--log-site` |
 
-The hosting composes each site's key as its object storage needs it. The program uses it as it is and reads it at
-every use, so a rotated key needs no restart. A Kubernetes Secret mounted with `items` (`path: site-a/access_key`)
-gives that layout.
+The hosting composes each site's key as its object storage needs it. The program uses the key as it is and reads the
+key files at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with `items`
+(`path: site-a/access_key`) gives that layout.
 
-## Start runs and read the inventory
+## The inventory
 
-[Operations](../operations.md#back-up-and-test-now) shows the everyday use. The commands act with your kubeconfig:
+`yoink status` prints the inventory with the caller's kubeconfig.
+[Back up and test now](../how-to/back-up-and-test-now.md) shows the commands that start a backup or a restore test
+(`yoink backup`, `yoink test`).
 
 | Command | Does |
 | --- | --- |
-| `yoink backup <namespace>/<data set> --cluster <cluster>` | Starts a backup now, as a `Backup` made with your sign-in |
-| `yoink test <namespace>/<data set> --cluster <cluster>` | Starts a restore test now, as a drill `Restore` made with your sign-in |
-| `yoink status --cluster <cluster>` | Prints a JSON inventory of registered DataSets and retained Restore requests. It reads with the permission to list those two resources |
+| `yoink status --cluster <cluster>` | Prints a JSON inventory of registered DataSets and retained Restore requests. It needs the permission to list those two resources |
 | `yoink status --cluster <cluster> --namespace payments` | Lists only the DataSets and Restores in that namespace, with the caller's identity, for operators with a namespace Role |
 
 In the inventory a procedure-bound DataSet shows its subject, inputs, procedure and current enrollment state. A
@@ -317,7 +324,7 @@ A namespace labelled `yoink-backup.org/hold` (any value) is held:
 - A person's Backup or Restore is not held.
 - Scheduled runs start again with the next slot once the label is gone.
 
-Set the label wherever something else holds the namespace's writers, such as a restore whose data step has not
+The label is meant for a namespace whose writers something else holds, such as a restore whose data step has not
 restored their stores yet, so that no run's Pods meet that hold and fail.
 
 The namespaces of a switchover's restore hold (the chart's `switchover.holdNamespaces`, listed in the ConfigMap
@@ -337,8 +344,8 @@ Only the first backup of a data set waits, and only for its own subject and the 
    reason `SubjectNotReady` and a Warning Event `BackupSubjectNotReady`. Nothing ran and nothing failed. The next
    slot's Backup waits again under the same rule.
 3. The first pass that sees the subject Ready records it on the DataSet as `status.subjectReadySince` (the Ready
-   condition's `lastTransitionTime`), which stays. From then on no scheduled Backup waits: one of a subject that is not
-   Ready runs and fails as any backup does, since that is when a backup matters. A data set that already has a point
+   condition's `lastTransitionTime`), which stays. From then on no scheduled Backup waits: a Backup of a subject that is
+   not Ready runs and fails as any backup does, since that is when a backup matters. A data set that already has a point
    counts as one whose subject has been Ready.
 
 | Run | Waits? |
@@ -354,7 +361,7 @@ The subject is Ready as generic Kubernetes tools read it: its `Ready` condition 
 its current generation (`status.observedGeneration` and the condition's own), and it is not being deleted. A subject
 that does not exist is not Ready.
 
-Kubernetes' own workloads report no `Ready` condition and are Ready once they rolled out:
+Kubernetes' own workloads report no `Ready` condition and are Ready once they have rolled out:
 
 | Kind | Ready when |
 | --- | --- |
@@ -364,10 +371,10 @@ Kubernetes' own workloads report no `Ready` condition and are Ready once they ro
 | Job | It completed |
 | Any other kind that reports no `Ready` condition | Always |
 
-### Wait for more than the subject
+### Readiness refs
 
 A subject can turn Ready before its data can be captured: a database before the application that writes it, a token
-before the service it opens, a store before a seed fills it. Name those objects in the DataSet's `spec.readinessRefs`:
+before the service it opens, a store before a seed fills it. The DataSet's `spec.readinessRefs` names those objects:
 
 - up to 8 objects of its namespace, each with `apiVersion`, `kind` and `name`;
 - the first backup waits until the subject and every one of them are Ready, by the same rules, and
@@ -380,5 +387,5 @@ before the service it opens, a store before a seed fills it. Name those objects 
     newest point (`yoink_newest_timestamp_seconds`) has no series to fire on, as for any data set without a backup.
     The coordinator serves `yoink_backup_subject_not_ready{namespace, data_set, state}`: 1 with `state="Waiting"` while
     a first slot waits, and 1 with `state="Ended"` while the newest finished scheduled Backup ended `SubjectNotReady`,
-    until the subject has been Ready. The chart's rules (`metrics.prometheusRules`) alert on the latter
+    until the subject has been Ready. The chart's rules (`metrics.prometheusRules`) alert on the `Ended` state
     (`YoinkBackupSubjectNotReady`). A waiting or ended Backup seals no point, so it never changes the age series.

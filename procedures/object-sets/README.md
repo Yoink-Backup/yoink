@@ -2,14 +2,14 @@
 
 ## Overview
 
-The recipe `object-sets` backs up the exact current object versions of a versioned S3 bucket as one archive in a
-point. It restore-tests a sample of them in a private S3 store per Restore, and lets a person restore them beside the
-live bucket or into an empty one. Use it when your hosting provisions buckets as a custom resource with Secrets of a
-read-only and a writer key.
+The recipe `object-sets` declares how to back up the exact current object versions of a versioned S3 bucket as one
+archive in a point, how to restore-test a sample of them in a private S3 store per Restore, and how a person restores
+them beside the live bucket or into an empty one. Use it when your hosting provisions buckets as a custom resource
+with Secrets of a read-only and a writer key.
 
-It is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change, not a part of
-Yoink! ([Recipes](../../docs/recipes.md)). For another object store, or to keep more than the current versions, change
-the script or write a procedure of your own on the same pattern
+The recipe is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change, not a
+part of Yoink! ([Recipes](../../docs/recipes.md)). For another object store, or to keep more than the current versions,
+change the script or write a procedure of your own on the same pattern
 ([Write a procedure](../../docs/write-a-procedure.md)).
 
 | Definition | Where |
@@ -24,11 +24,11 @@ SDK) and reads and writes the buckets through their bindings.
 
 | Phase | Step | What it does |
 | --- | --- | --- |
-| capture | `object_sets.py capture` | Lists the bucket's object versions through its read-only key and takes each key's current version (none for a key whose current version is a delete marker). Reads four at a time by version ID, an object under 64 MiB through `/work` and a larger one twice, its SHA-256 first and then into the archive as it streams, and writes one uncompressed archive, the artifact `objects`, which streams into the seal: neither the run's volume nor `/work` holds the bucket |
+| capture | `object_sets.py capture` | Lists the bucket's object versions through its read-only key and takes each key's current version (none for a key whose current version is a delete marker). Reads four objects at a time by version ID: an object under 64 MiB through `/work`, a larger one twice, first for its SHA-256 and then streamed into the archive. Writes one uncompressed archive, the artifact `objects`, which streams into the seal: neither the run's volume nor `/work` holds the bucket |
 | restore | `object_sets.py restore` | Reads the archive and checks every object against the index and its SHA-256. Creates the bucket in the private store and writes a sample of at most 64 objects and 512 MiB, chosen by the SHA-256 of their keys, with their metadata. Lists the written keys in `/work/written.json` |
 | verify | `object_sets.py verify` | Reads the archive again and fails unless the store holds exactly the written keys, each with the archive's size, SHA-256 and metadata. Prints how many objects it checked, the output `verified` |
-| into | `object_sets.py restore --existing` | Writes the final point's every object into the existing bucket, which must be empty, through its writer key |
-| | `object_sets.py verify` | Checks all of them there |
+| into | `object_sets.py restore --existing` | Writes every object of the final point into the existing bucket, which must be empty, through its writer key |
+| | `object_sets.py verify` | Checks every object there |
 
 The `into` steps run on a person's request only: a Restore of `mode` `into` or `beside`. The script never writes over
 an object: the bucket it writes into must be empty.
@@ -44,7 +44,7 @@ always makes the same archive member, so an unchanged object costs the next poin
 
 ## Install
 
-The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)).
+The chart installs the recipe by default ([install the chart](../../docs/how-to/install.md)).
 
 The recipe declares no enrollment policy. Register your buckets as DataSets with `procedureRef` `object-set-v1`, or
 add a [BackupEnrollmentPolicy](../../docs/resources/backupenrollmentpolicy.v1alpha2.md) as the recipe `postgres`
@@ -84,24 +84,24 @@ The recipe file declares these entries of `procedureCatalog`:
 
 | Entry | Kind | What it declares |
 | --- | --- | --- |
-| `object-sets` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image by digest with `object_sets.py` at `/procedure`. Every step runs there |
+| `object-sets` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image by digest with `object_sets.py` at `/procedure`. Every step runs in it |
 | `object-store-server` | ClusterBackupRuntime | versitygw's image by digest, the private store's server |
-| `read-object-versions` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | Reads the Secret `<bucket>-readonly`, a key that lists, reads and reads versions but cannot change or delete objects. The capture reads through it |
-| `bucket-writer` | ClusterBackupGrant | Reads `<bucket>-writer`, which only the `into` steps get, and only on their target |
-| `s3-environment` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Hands a grant's keys to the steps as the variables the script reads (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ENDPOINT_URL_S3`, `S3_BUCKET`), so no step names a host or a key |
+| `read-object-versions` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | The Secret `<bucket>-readonly`, a key that lists, reads and reads versions but cannot change or delete objects. The capture reads with it |
+| `bucket-writer` | ClusterBackupGrant | The Secret `<bucket>-writer`, which only the `into` steps get, and only on their target |
+| `s3-environment` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Maps a grant's keys to the variables the script reads (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ENDPOINT_URL_S3`, `S3_BUCKET`), so no step names a host or a key |
 | `private-s3` | [ClusterRecoveryService](../../docs/resources/clusterrecoveryservice.v1alpha2.md) | versitygw's POSIX gateway on the Restore's request-scoped volume, configured by environment alone, with a key pair generated per Restore, ready once `/health` answers. It sends nothing anywhere, and the target's network policy admits no egress. Its output `bucket` is the binding of a bucket `restore` in it |
 | `private-bucket` | [ClusterRecoveryTargetProfile](../../docs/resources/clusterrecoverytargetprofile.v1alpha2.md) | A private, encrypted target with that one service, whose output becomes the binding `targetBucket` of the restore and verify steps |
 | `object-set-v1` | [ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md) | The procedure above. `restoredCount` names the verify step's output `verified`, so a restore that wrote nothing says so |
 
 Both grants take the keys `endpoint`, `region`, `bucket`, `access-key-id` and `secret-access-key`. Each runtime lists
-the recovery bundle as a second source, from which an offline restore takes its copy of the image.
+the recovery bundle as a second source, from which an offline replay takes its copy of the image.
 
 Three keys of `object-set-v1` let a person restore outside the restore test:
 
 | Key | What it allows |
 | --- | --- |
 | `into` | Names the kinds of bucket a Restore with `mode: into` may write to |
-| `intoBindings` | Names the writer key it writes with |
+| `intoBindings` | Names the writer key such a Restore writes with |
 | `beside` | A Restore with `mode: beside` creates a new bucket of the subject's kind next to the live one and restores into it with the `into` steps |
 
 ## Adapt it to your hosting

@@ -1,6 +1,6 @@
 package postgres_test
 
-// The PostgreSQL cluster-loss drill against a local kind lab (YOINK_KIND_LAB=1).
+// The PostgreSQL cluster-loss exercise against a local kind lab (YOINK_KIND_LAB=1).
 
 import (
 	"crypto/rand"
@@ -41,7 +41,7 @@ func drillCommand(t *testing.T, dir, program string, args ...string) string {
 
 func TestPostgresClusterLoss(t *testing.T) {
 	if os.Getenv("YOINK_KIND_LAB") != "1" {
-		t.Skip("set YOINK_KIND_LAB=1 and YOINK_PROCEDURE_IMAGES=1 for the local cluster-loss drill")
+		t.Skip("set YOINK_KIND_LAB=1 and YOINK_PROCEDURE_IMAGES=1 for the local cluster-loss exercise")
 	}
 	l := replaytest.NewLab(t)
 	kit := l.Dir
@@ -87,7 +87,7 @@ func TestPostgresClusterLoss(t *testing.T) {
 	binding := replaytest.WriteKeys(t, kit, "target.env", map[string]string{"host": target, "port": "5432", "dbname": "restored", "username": "postgres", "password": targetPassword, "sslmode": "disable"})
 	if os.Getenv("YOINK_DRILL_HANDOFF") == "1" {
 		replaytest.WriteKeys(t, kit, "lab.env", map[string]string{"AWS_ACCESS_KEY_ID": "restore", "AWS_SECRET_ACCESS_KEY": restoreKey, "ENDPOINT": endpoint, "ENGINE": provider, "NETWORK": l.Network, "TARGET": target})
-		t.Logf("Cluster and primary lost. Follow docs/quickstart.md#postgresql-cluster-loss-drill with KIT=%s", kit)
+		t.Logf("Cluster and primary lost. Follow docs/how-to/run-the-cluster-loss-exercise.md#hand-the-recovery-to-another-operator with KIT=%s", kit)
 		deadline := time.Now().Add(20 * time.Minute)
 		for {
 			_, err := os.Stat(filepath.Join(kit, "complete"))

@@ -4,10 +4,9 @@
 
 The recipe `switchover-git` declares the action `git-commit-and-wait`, which asks a configuration manager for a change
 where the manager reads its desired state: it commits the change to the manager's Git repository and waits until the
-manager reports it applied. It is an example to change, not a part of Yoink!: the program knows nothing of Git or of
-the managers it waits for.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+manager reports it applied. The recipe is an example to change, not a part of Yoink!: the program knows nothing of Git
+or of the managers it waits for. [Switchover actions](../README.md) covers what all switchover recipes share: how
+actions are declared, their conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -17,18 +16,18 @@ conventions, how to install and change a recipe, and its tests.
 | Unit tests | `tests/test_switchover_git.py` |
 
 Use it for every change to something a GitOps controller or an infrastructure pipeline owns, such as an alias record
-that moves traffic, a flag in a cluster's definition or a replica count. Patching the live object instead would be
-reverted at the next sync, and the two would fight.
+that moves traffic, a flag in a cluster's definition or a replica count. The owner would revert a patch of the live
+object at its next sync.
 
 ## The action
 
-`git-commit-and-wait` is `idempotent` and never touches the manager's objects.
+`git-commit-and-wait` is `idempotent` and never writes to the manager's objects.
 
 | Command | What it does |
 | --- | --- |
 | `run` | Commits the rendered template and waits ([What it does](#what-it-does)) |
 | `check` | Exits 0 when `branch` holds the content and the manager reports it applied, so a resumed run does not commit twice |
-| `undo` | Commits the content before from `/work/record.json` the same way (deleting a file the run created) and waits alike. It refuses when someone changed the file after the run, because putting the old content back would overwrite their change |
+| `undo` | Commits the earlier content, from `/work/record.json`, the same way (deleting a file the run created) and waits as `run` does. It refuses when someone changed the file after the run, because putting the old content back would overwrite their change |
 
 | Binding | Format | Files |
 | --- | --- | --- |
@@ -83,13 +82,14 @@ commit.
   network: $(NETWORK)      # the test rig's network; network: default in a plan of yours
 ```
 
-[Hold, restore, release](../../../docs/switchover.md#hold-restore-release) shows a step with a review request.
+[Hold, restore, release](../../../docs/how-to/switchover/hold-writers.md#hold-restore-release) shows a step with a
+review request.
 
 ## What it does
 
 1. **Render.** It renders the template and compares it with the file on `branch`. If the file holds it already, it
    commits nothing.
-2. **Commit.** Otherwise it writes `/work/record.json` with the file's content before and after, and then commits and
+2. **Commit.** Otherwise it writes `/work/record.json` with the file's earlier and new content, and then commits and
    pushes. A push that loses a race is rebased onto the moved branch and retried.
 3. **Review**, with `reviewBranch`. It pushes there and waits until `branch` holds the content, which also works
    after a squash or rebase merge.
@@ -97,9 +97,9 @@ commit.
    later commit: a manager that applied a newer commit has applied this change too. A field that holds a list counts
    when any of its commits does.
 
-While it waits, the action prints to standard error, which the switchover shows in the terminal, what it waits for:
-the request to merge, or what the object reports, at once and then every minute. When the manager does not apply the
-commit in time, the run fails with what the object reports; a resumed run finds the commit with `check` and waits
+While the action waits, it prints what it waits for (the request to merge, or what the object reports) to standard
+error, at once and then every minute; the run shows that output in the terminal. When the manager does not apply the
+commit in time, the step fails with what the object reports; a resumed run finds the commit with `check` and waits
 again.
 
 ### Review requests
@@ -116,7 +116,7 @@ into `branch`, through the forge's API. The summary's `request` is its URL.
 
 A resumed run finds the open request again, adds the labels it lacks and sets the description when it differs,
 instead of opening a second one. Give the request the context a reviewer or a review bot needs, such as what the
-steps before it did: a request without one may be judged riskier than it is.
+steps before it did: a request without that context may be judged riskier than it is.
 
 ### Argo CD
 
@@ -124,9 +124,9 @@ steps before it did: a request without one may be judged riskier than it is.
   one commit per source in `status.sync.revisions`, which the default field then reads. A source of another
   repository holds no commit of this one and does not count.
 - **Without a webhook.** Argo CD notices a commit only when it next resolves the branch: after its reconciliation
-  timeout (`timeout.reconciliation`, three minutes by default) and jitter (one minute), and once more the timeout
-  when the refresh before read the branch from the repository server's cache of the remote's references, which lives
-  as long.
+  timeout (`timeout.reconciliation`, three minutes by default) plus jitter (one minute), and after one more timeout
+  when the preceding refresh read the branch from the repository server's cache of the remote's references, which the
+  server keeps for the same time.
 
 !!! warning
     A commit pushed right after Argo CD applied the one before, as in consecutive steps, can go unseen for seven

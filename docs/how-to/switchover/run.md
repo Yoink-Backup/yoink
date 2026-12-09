@@ -1,0 +1,81 @@
+# Run a switchover
+
+This guide shows how to run a reviewed plan with `switchover run`, follow it, and resume it after a stop. You run it
+from your workstation, outside both clusters, with your own identity and credentials.
+
+## Before you start
+
+- A plan whose [review](review-a-plan.md) names no problem, and the files of its actions, runtimes and binding
+  formats.
+- An empty private directory on an encrypted disk for the run.
+- Podman or docker on the workstation. On a workstation that is not Linux, also the Linux `yoink` binary, which the
+  procedure steps run: name it with `--worker`, or give a `--bundle` that carries one.
+- A directory of key files for each binding the plan does not take from a step's output. For a cluster's API binding,
+  either a token that lasts the whole run or a kubeconfig whose user is an exec credential plugin
+  ([Forms of a Kubernetes API binding](../../reference/switchover-plans.md#forms-of-a-kubernetes-api-binding)).
+- Read access to the plan's repositories, as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the escrowed key
+  the points are fetched with.
+- A `yoink` on the workstation whose release fits the Yoink! of each cluster the run acts on
+  ([What a run checks on the clusters](../../switchover.md#what-a-run-checks-on-the-clusters)).
+
+## Run the plan
+
+1. If an API binding is a kubeconfig, check that its plugin signs in through a browser or a device code, and that the
+   kubeconfig names its files by absolute path or embeds the CA as `certificate-authority-data`.
+2. Start the run. To stop after an earlier phase than `verify`, add `--until <phase>`:
+
+    ```shell
+    yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <private dir> \
+      --bind <binding>=<directory of key files>... [--until precheck]
+    ```
+
+    The run prints its ID and then a line per step. A new run first checks the newest point of the objects' data set
+    against the plan's policy, and stops with the problems before its first step.
+
+3. At each confirmation, read the message and the outputs it shows, then type the phrase it asks for: the run's ID
+   unless the step sets another. If another tool drives the run, give the confirmation ahead with
+   `--confirm <phase>.<step>=<phrase>`.
+4. Follow the run from a second terminal:
+
+    ```shell
+    yoink --offline switchover status --in <private dir>
+    ```
+
+    Each step's output is in `<private dir>/logs/<phase>-<nn>-<step>.log`.
+
+5. Check the last line. `run <ID>: Succeeded` means every phase up to `verify` ran; `Stopped` means the run ended at
+   `--until`. A step that restored nothing is named again below that line.
+
+[Commands](../../reference/switchover-plans.md#commands) lists every option.
+
+## Resume a run
+
+1. Run the same command again with the same `--in`. Give each binding that came from a secret output again with
+   `--bind`: such a binding is gone once the program exits.
+2. If the run stops at a step that was interrupted and can neither check whether it took effect nor run twice, look
+   at what the step did, then run again with `--resolve <phase>.<step>=done` or `=redo`.
+3. If a step failed for a reason in the plan, such as a policy that missed objects, fix the plan and run again with
+   `--accept-plan-change`. The run takes a plan that changed only in what it has not done
+   ([A changed plan](../../reference/switchover-plans.md#a-changed-plan)).
+
+Ctrl-C or SIGTERM stops a run as `Interrupted`, not `Failed`.
+[What a resumed run does with a step](../../reference/switchover-plans.md#what-a-resumed-run-does-with-a-step) lists
+what happens to each step.
+
+## If it fails
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| The run refuses a cluster and names the cluster's release, this program's and what differs | The cluster's Yoink! does not accept what this program writes there | Run the switchover with the yoink of the cluster's release, or update the cluster first |
+| The run refuses a cluster and names a holder | Another run holds the Lease `yoink-switchover` in that cluster | Wait for that run to end, or [abandon](end-a-run.md#abandon-a-run) it if it cannot go on |
+| The run refuses a kubeconfig's plugin | The plugin's `interactiveMode` is `Always`, or the plugin hands out client certificates | Use a plugin that signs in through a browser or a device code and hands out tokens |
+| `before provision:` and a list of problems | The newest point of the objects' data set does not restore under the plan's policy | Fix the policy, [review](review-a-plan.md) the plan, and run again |
+| A data step fails, and a failed Restore's store is no longer empty | A Restore never runs twice, and a `Restore` with `mode: into` needs an empty store | Have the store's owner empty the store, then resume |
+| A data step refuses because the target store is not empty in a `fresh` target | The target's own apps wrote before the data step | [Hold the target's writers](hold-writers.md) |
+| The run refuses a changed plan, with `--accept-plan-change` too | The plan changed in what already took effect | Run with the plan the run ran, start a new run, or [abandon](end-a-run.md#abandon-a-run) this one |
+
+## Related
+
+- [End a run](end-a-run.md): roll back, retire the source, discard the target, abandon
+- [How a switchover works](../../switchover.md)
+- [Switchover plans and runs](../../reference/switchover-plans.md)

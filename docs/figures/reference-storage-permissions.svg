@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title id="t">Which identity holds which storage permission</title>
-  <desc id="d">The broker puts, gets and lists in the capture site's repositories. The copier gets and lists in the repositories a copy reads from and puts and lists in the copies' buckets. The age reader, the catalog and the restore identity only get and list in every repository. The archive API alone reaches the log bucket, where it may also delete. No identity may delete from a repository or change its retention.</desc>
+  <desc id="d">The broker puts, gets and lists in the capture site's repositories. The copier gets and lists in the repositories a copy reads from and puts and lists in the copies' buckets. The reader, the catalog and the restore identity only get and list in every repository. The archive API alone reaches the log bucket, where it may also delete. No identity may delete from a repository or change its retention.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
   </defs>
@@ -23,7 +23,7 @@
     <text x="109" y="169">Copier</text>
     <text x="109" y="275">Archive API</text>
     <text x="460" y="275">Log bucket</text>
-    <text x="781" y="106">Age reader</text>
+    <text x="781" y="106">Reader</text>
     <text x="781" y="128">Catalog</text>
     <text x="781" y="150">Restore identity</text>
   </g>

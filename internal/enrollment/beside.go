@@ -68,6 +68,6 @@ type BesideRefusedError struct {
 }
 
 func (e BesideRefusedError) Error() string {
-	return fmt.Sprintf("%s %s does not declare beside: beside restores only kinds whose data is inert without its app; restore this kind as a drill or a switch",
+	return fmt.Sprintf("%s %s does not declare beside: beside restores only kinds whose data is inert without its app; restore this kind as a restore test or a switch",
 		e.Procedure.Kind, e.Procedure.Name)
 }

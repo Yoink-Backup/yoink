@@ -5,32 +5,35 @@
 Yoink! is a backup platform for Kubernetes clusters: one program, `yoink`, backs up, copies, tests and restores a
 cluster's databases, buckets, repositories, secrets and other stored data.
 
-**No key can delete a backup.** Yoink! writes only into object storage that locks every object in compliance mode from
-its write, and refuses any store weaker than that: no key, not even an administrator's, can delete a backup or shorten
-its lock before its retention ends ([compliance](docs/compliance.md)).
+**No key can delete a backup.** Yoink! writes backups only into object storage that locks every object in compliance
+mode from its write, and refuses a store with a weaker lock: no key, not even an administrator's, can delete a backup
+or shorten its lock before its retention ends ([compliance](docs/compliance.md)).
 
-- **Encrypted at the source**: backups are encrypted before they leave the data's namespace, which reaches only its own.
-- **Copies across sites**: a tier's plan copies each point to independent failure domains, on S3, Azure Blob Storage or
-  Google Cloud Storage.
-- **Proven by restore tests**: scheduled restores run the real restore steps into targets that can reach nothing.
-- **Restore without the platform**: `yoink --offline` restores from object storage and an escrowed key alone.
+- **Encrypted at the source**: backups are encrypted before they leave the data's namespace, and a namespace reaches
+  only its own backups.
+- **Copies across sites**: each point is copied to the independent failure domains its tier's plan names, on S3, Azure
+  Blob Storage or Google Cloud Storage.
+- **Proven by restore tests**: scheduled restore tests run each procedure's restore and verify steps against targets
+  that can reach nothing.
+- **Restore without the platform**: `yoink --offline` restores from object storage with an escrowed key, without the
+  cluster.
 - **Tiers, not knobs**: platform admins define tiers; app operators choose one with the annotation `yoink-backup.org/tier`.
 
 ## Get started
 
-Try it on a kind cluster with the [quickstart](docs/quickstart.md). To install it, check your platform against the
-[hosting contract](docs/hosting-contract.md), then follow [operations](docs/operations.md#install-and-upgrade).
+Try Yoink! on a kind cluster with the [quickstart](docs/quickstart.md). To install it, check your hosting against the
+[hosting contract](docs/hosting-contract.md), then follow [Install the platform](docs/how-to/install.md).
 
 ## Documentation
 
-The documentation is also a website: <https://yoink-backup.github.io/>.
+The documentation is also published as a website: <https://yoink-backup.github.io/>.
 
 - [Concepts](docs/concepts.md): the resources and how they fit
-- [Hosting contract](docs/hosting-contract.md): what your platform must provide
-- [Operations](docs/operations.md): install, enroll, watch, restore, recover from a workstation
+- [Hosting contract](docs/hosting-contract.md): what your hosting must provide
+- [How-to guides](docs/operations.md): one page per task, from installing the chart to switching a cluster over
 - [Security model](docs/security-model.md): the boundaries Yoink! keeps and how it proves them
-- [Procedures](docs/procedures.md): what a procedure declares, the ones that ship here, and how to write your own
-  ([tutorial](docs/write-a-procedure.md))
+- [Procedures](docs/procedures.md): what a procedure declares, the recipes this repository ships, and how to write
+  your own ([tutorial](docs/write-a-procedure.md))
 - [Reference](docs/reference.md): every component, command and format
 - [Resources](docs/resources.md): every field of every kind
 

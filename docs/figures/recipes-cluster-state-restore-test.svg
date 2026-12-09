@@ -6,7 +6,7 @@
   </defs>
   <rect width="880" height="290" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
   <rect x="452" y="34" width="412" height="110" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
-  <text x="464" y="26" font-size="12" font-weight="700" fill="#8A5700">PRIVATE TARGET OF ONE RESTORE: REACHES NOTHING</text>
+  <text x="464" y="26" font-size="12" font-weight="700" fill="#8A5700">THROWAWAY TARGET OF ONE RESTORE TEST: REACHES NOTHING</text>
   <g fill="#FFFFFF" stroke="#DDD4C2">
     <rect x="32" y="56" width="160" height="66" rx="8"/>
     <rect x="468" y="56" width="180" height="66" rx="8"/>

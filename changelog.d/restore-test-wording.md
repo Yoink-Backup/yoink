@@ -1,0 +1,1 @@
+- The help text, the refusals of a restore `beside` or `recover` a procedure does not declare, and the resources' descriptions call a restore test a restore test throughout, and `drill` only where they name the mode.

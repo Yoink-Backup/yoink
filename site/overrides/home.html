@@ -22,7 +22,7 @@
     <div class="yk-band__inner">
       <div class="yk-band__text">
         <p class="yk-eyebrow">Tiers, not knobs</p>
-        <h2>Protecting an app is one annotation.</h2>
+        <h2>Protecting an app takes one annotation.</h2>
         <p>Platform admins define tiers: where backups go, how often, how long they are kept, how they are tested. App operators choose one.</p>
       </div>
       <pre class="yk-code"><code><span class="yk-code__comment"># every store of the namespace</span>
@@ -37,19 +37,19 @@ yoink --offline restore shop/orders ...</code></pre>
     <p class="yk-eyebrow">What it keeps</p>
     <h2>Locked, encrypted, copied, proven.</h2>
     <div class="yk-cards">
-      <a class="yk-card yk-card--lead" href="{{ 'docs/compliance/' | url }}"><h3>Locked from the write</h3><p>Yoink! refuses any store weaker than a compliance-mode lock. No key, not even an administrator's, can delete a backup or shorten its lock before its retention ends.</p></a>
-      <a class="yk-card" href="{{ 'docs/security-model/' | url }}#keys-and-encryption"><h3>Encrypted at the source</h3><p>Backups are encrypted before they leave the data's namespace, which reaches only its own.</p></a>
-      <a class="yk-card" href="{{ 'docs/hosting-contract/' | url }}#sites-and-failure-domains"><h3>Copies across sites</h3><p>A tier's plan copies each point to independent failure domains, on S3, Azure Blob Storage or Google Cloud Storage.</p></a>
-      <a class="yk-card" href="{{ 'docs/concepts/' | url }}#how-a-backup-is-tested-and-restored"><h3>Proven by restore tests</h3><p>Scheduled restores run the real restore steps into targets that can reach nothing, and leave a dated record.</p></a>
-      <a class="yk-card" href="{{ 'docs/operations/' | url }}#restore-without-the-cluster"><h3>Restore without the platform</h3><p><code>yoink --offline</code> restores from object storage and an escrowed key alone.</p></a>
-      <a class="yk-card" href="{{ 'docs/security-model/' | url }}"><h3>No call-home</h3><p>No release check, no telemetry, no update mechanism. The operator installs and updates it.</p></a>
+      <a class="yk-card yk-card--lead" href="{{ 'docs/compliance/' | url }}"><h3>Locked from the write</h3><p>Yoink! refuses a store whose lock is weaker than compliance mode. No key, not even an administrator's, can delete a backup or shorten its lock before its retention ends.</p></a>
+      <a class="yk-card" href="{{ 'docs/security-model/' | url }}#keys-and-encryption"><h3>Encrypted at the source</h3><p>Backups are encrypted before they leave the data's namespace, and a namespace reaches only its own backups.</p></a>
+      <a class="yk-card" href="{{ 'docs/hosting-contract/' | url }}#sites-and-failure-domains"><h3>Copies across sites</h3><p>Each point is copied to the independent failure domains its tier's plan names, on S3, Azure Blob Storage or Google Cloud Storage.</p></a>
+      <a class="yk-card" href="{{ 'docs/concepts/' | url }}#how-a-backup-is-tested-and-restored"><h3>Proven by restore tests</h3><p>Scheduled restore tests run each procedure's restore and verify steps against targets that can reach nothing, and leave a dated record.</p></a>
+      <a class="yk-card" href="{{ 'docs/how-to/restore-without-the-cluster/' | url }}"><h3>Restore without the cluster</h3><p><code>yoink --offline</code> restores from object storage with an escrowed key, without the cluster.</p></a>
+      <a class="yk-card" href="{{ 'docs/security-model/' | url }}"><h3>No call-home</h3><p>No release check, no telemetry, no update mechanism. The operator installs and updates the program.</p></a>
     </div>
   </section>
 
   <section class="yk-section">
     <p class="yk-eyebrow">Procedures and recipes</p>
     <h2>No target is a second-class citizen.</h2>
-    <p class="yk-lead">Every capture, restore and verify step is declared as data in a <code>BackupProcedure</code> and runs in the target project's own upstream image, pinned by digest. The program knows no target type, so the recipes the chart ships, starting points you change, and the procedure you write work exactly alike.</p>
+    <p class="yk-lead">Every capture, restore and verify step is declared as data in a <code>BackupProcedure</code> and runs in an unchanged upstream image, pinned by digest. The program knows no kind of store, so a recipe the chart ships and a procedure you write work exactly alike; a recipe is a starting point you change.</p>
     <div class="yk-cards yk-cards--small">
       <a class="yk-card" href="{{ 'docs/recipes/postgres/' | url }}"><h3>PostgreSQL</h3><p>One database with <code>pg_dump</code>, verified in an isolated server.</p></a>
       <a class="yk-card" href="{{ 'docs/recipes/object-sets/' | url }}"><h3>Object sets</h3><p>The exact object versions of a versioned bucket, as one archive.</p></a>
@@ -66,7 +66,7 @@ yoink --offline restore shop/orders ...</code></pre>
       <table>
         <thead><tr><th>Role</th><th>Decides</th><th>Through</th></tr></thead>
         <tbody>
-          <tr><td><strong>Platform admin</strong></td><td>Where backups go, how often, how long they are kept, how they are tested</td><td>Cluster-scoped tiers, plans, sites, stores and procedures</td></tr>
+          <tr><td><strong>Platform admin</strong></td><td>Where backups go, how often, how long they are kept, how they are tested</td><td>Cluster-scoped tiers, plans, sites, backup stores and procedures</td></tr>
           <tr><td><strong>App operator</strong></td><td>Which tier protects the app's data</td><td>The annotation <code>yoink-backup.org/tier</code></td></tr>
           <tr><td><strong>Person restoring</strong></td><td>When to test or restore, and why</td><td>A <code>Restore</code> made with their own identity</td></tr>
         </tbody>

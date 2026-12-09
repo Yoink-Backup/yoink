@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 170" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title id="t">The order of a recover</title>
-  <desc id="d">After you confirm, the command stops the workloads the procedure names. The coordinator takes a final point of the store, restores and verifies the chosen point in a private target, and only then runs the recover steps against the store. The command starts the workloads again once the recover passed.</desc>
+  <desc id="d">After you confirm, the command stops the workloads the procedure names. The coordinator takes a final point of the store, restores and verifies the chosen point in a throwaway target, and only then runs the recover steps against the store. The command starts the workloads again once the recover passed.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
   </defs>
@@ -21,7 +21,7 @@
     <text x="80" y="91">Confirm</text>
     <text x="224" y="91">Stop</text>
     <text x="368" y="91">Final point</text>
-    <text x="512" y="91">Drill</text>
+    <text x="512" y="91">Restore test</text>
     <text x="800" y="91">Start</text>
   </g>
   <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
@@ -31,7 +31,7 @@
     <text x="80" y="111">you, --confirm</text>
     <text x="224" y="111">the workloads</text>
     <text x="368" y="111">of the live store</text>
-    <text x="512" y="111">in a private target</text>
+    <text x="512" y="111">in a throwaway target</text>
     <text x="800" y="111">the workloads</text>
   </g>
   <g font-size="12" fill="#DCE4FB" text-anchor="middle">
