@@ -59,6 +59,9 @@ class FakeS3:
         # keys whose body reads otherwise at every GET after the first, as a store that broke would answer
         self.changing: set[str] = set()
         self.reads: dict[str, int] = {}
+        # (bucket, key) -> the GETs of it, counted from 1, that answer 503 SlowDown
+        self.slow_reads: dict[tuple[str, str], set[int]] = {}
+        self.gets: dict[tuple[str, str], int] = {}
 
     def put(self, bucket: str, key: str, body: bytes, metadata: dict[str, str] | None = None) -> str:
         self.counter += 1
@@ -128,6 +131,10 @@ def handler(s3: FakeS3) -> type[BaseHTTPRequestHandler]:  # noqa: C901 one fake 
                 s3.reads[key] = s3.reads.get(key, 0) + 1
                 if s3.reads[key] > 1:
                     body = body[:-1] + b"!"
+            if self.command == "GET" and (bucket, key) in s3.slow_reads:
+                s3.gets[bucket, key] = s3.gets.get((bucket, key), 0) + 1
+                if s3.gets[bucket, key] in s3.slow_reads[bucket, key]:
+                    return self.error(503, "SlowDown")
             if self.command == "GET" and key in s3.broken_once:
                 s3.broken_once.discard(key)
                 return self.error(503, "SlowDown")
@@ -359,6 +366,32 @@ def test_a_large_object_that_reads_otherwise_the_second_time_fails_the_capture(s
     fake.changing.add("large")
     with pytest.raises(object_sets.StepError, match="differs from its SHA-256"):
         capture(endpoint, tmp_path, stage_below=8)
+
+
+def test_capture_retries_the_streaming_read_of_a_large_object(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    # a large object's second read, which streams into the archive, is tried again on an answer of an S3 under load
+    # as long as nothing of it reached the archive
+    fake, endpoint = s3
+    source(fake)
+    fake.put("source", "large", bytes(range(256)) * 4096)
+    staged = capture(endpoint, tmp_path)
+    fake.slow_reads["source", "large"] = {2, 3}
+    with patch_sleep():
+        assert capture(endpoint, tmp_path, stage_below=8) == staged
+    assert fake.gets["source", "large"] == 4
+
+
+def test_verify_retries_a_failed_read(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    current = source(fake)
+    archive = capture(endpoint, tmp_path)
+    written = object_sets.restore(
+        bucket(endpoint, "restore"), io.BytesIO(archive), existing=False, max_objects=None, max_bytes=None
+    )
+    fake.slow_reads["restore", "a/old"] = {1}
+    with patch_sleep():
+        assert object_sets.verify(bucket(endpoint, "restore"), io.BytesIO(archive), set(written)) == len(current)
+    assert fake.gets["restore", "a/old"] == 2
 
 
 def test_capture_retries_a_failed_read(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
