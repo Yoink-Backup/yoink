@@ -1,0 +1,1 @@
+- A restore whose copy's release has started is no longer ended for exposure: a listing that catches the copy while its maker deletes it, without its access list, failed a verified restore test once the minute passed.

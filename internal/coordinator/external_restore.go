@@ -1342,10 +1342,13 @@ func releaseExposedAfter(spec listPolicy) time.Duration {
 // releaseExposed ends a restore whose copy the policy's listing has shown admitting addresses beyond the allowed ones
 // for longer than the policy allows, whatever its steps report: it stops the restore's running Jobs, takes the copy
 // from the listing where no report named it yet, and leaves the copy to the release, which starts at once. It says
-// why, once it ended the restore so; a restore it ended stays ended.
+// why, once it ended the restore so; a restore it ended stays ended. A copy whose release has started is left to that
+// release: a maker may show no access list for a copy it is deleting, so a listing then counts it exposed, and ending
+// the restore would only start the release that already runs, whose end this pass may not have recorded yet. The
+// listing's stretch still counts for the exposure metric until the copy is released.
 func (r *Runner) releaseExposed(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, status *restoreStatus, run externalRun, uid string) (string, error) {
 	x := status.External
-	if x.ExposedRelease != "" || x.Released != "" || spec.DataSetRef.Name == "" {
+	if x.ExposedRelease != "" || x.Released != "" || stepState(*status, "release") != "" || spec.DataSetRef.Name == "" {
 		return "", nil
 	}
 	// a listing that ended since the lister's last pass is evidence too: it is recorded before the judgement reads
