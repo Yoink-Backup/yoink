@@ -14,7 +14,7 @@ page per part. For what the parts are and how they fit, read [Concepts](concepts
 | [Store backends](reference/store-backends.md) | What the platform asks of a backend, A tier across three backends, S3-compatible backends, Keys of each driver |
 | [Storage permissions](reference/storage-permissions.md) | Actions per identity, What the table implies |
 | [The broker and the workers](reference/broker-and-workers.md) | How the broker knows its caller, Requests, The seal's uploads, Restore from another cluster's backups |
-| [The copier and the age reader](reference/copier-and-age-reader.md) | The placement they follow, The copier, The age reader, Observed data sets, Stores and keys, Start runs and read the inventory, Held namespaces, The subject's readiness |
+| [The copier and the age reader](reference/copier-and-age-reader.md) | The placement they read, The copier, The age reader, Observed data sets, Stores and keys, Start runs and read the inventory, Held namespaces, The subject's readiness |
 | [Storage quotas](reference/storage-quotas.md) | What a quota counts, Which quota binds, States and enforcement, Who evaluates, Metrics, Alerts |
 | [Web status and API](reference/web-status-and-api.md) | Run the console, Pages, Live updates, Start and stop runs, The status JSON |
 | [Recovery assets and bundles](reference/recovery-assets.md) | Verify retained recovery assets, Acquire a declared runtime before capture, Verify a recovered procedure image, Recovery bundles |
