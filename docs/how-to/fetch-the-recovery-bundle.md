@@ -22,14 +22,14 @@ thing you need and the only thing you check without the program.
     aws s3 cp "s3://<bundle bucket>/blobs/sha256/${digest#sha256:}" yoink
     ```
 
-2. Compare the binary's SHA-256 with your independent record of the binary's digest, then make the binary
-   executable:
+2. Compare the digest that `bundle.json` names (`echo "$digest"`) with your independent record of the binary's
+   digest. Then check the binary against it and make the binary executable:
 
     ```shell
     echo "${digest#sha256:}  yoink" | sha256sum -c && chmod +x yoink
     ```
 
-    You see `yoink: OK`. The digest in `bundle.json` alone proves nothing: it must equal your record.
+    You see `yoink: OK`.
 
 3. Fetch the whole bundle into an empty directory with that binary:
 

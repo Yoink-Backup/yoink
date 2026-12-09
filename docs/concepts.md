@@ -194,7 +194,7 @@ A quota only reports, unless it declares `enforcement: Refuse`:
 Each quota's status also reports its scope's **projected** size: what the scope is expected to hold once as much
 expires as is written, computed from its recent growth and its repositories' locks. A projection over the limit
 announces that the quota will be exceeded, before it is ([reference](reference/storage-quotas.md)).
-[Set a storage quota](how-to/set-storage-quotas.md) has the steps.
+[Set storage quotas](how-to/set-storage-quotas.md) has the steps.
 
 ## How a backup is tested and restored
 
