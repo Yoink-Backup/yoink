@@ -82,7 +82,8 @@ commit.
   network: $(NETWORK)      # the test rig's network; network: default in a plan of yours
 ```
 
-[Hold, restore, release](../../../docs/switchover.md#hold-restore-release) shows a step with a review request.
+[Hold, restore, release](../../../docs/how-to/switchover/hold-writers.md#hold-restore-release) shows a step with a
+review request.
 
 ## What it does
 

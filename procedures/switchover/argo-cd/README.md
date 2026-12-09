@@ -76,7 +76,7 @@ Application would prune a resource.
   network: $(NETWORK)
 ```
 
-[Hold a fresh target's writers](../../../docs/switchover.md#hold-a-fresh-targets-writers) shows `argo-await-synced`
+[Hold, restore, release](../../../docs/how-to/switchover/hold-writers.md#hold-restore-release) shows `argo-await-synced`
 with `exceptNamespaces` and `argo-sync` in one plan.
 
 ## The diff gate
@@ -117,7 +117,7 @@ the Secret already registered keeps the first run's record.
 ## Releasing held Applications
 
 `argo-sync` syncs the Applications of namespaces that were held for a data restore, once the hold is released
-([Hold a fresh target's writers](../../../docs/switchover.md#hold-a-fresh-targets-writers)).
+([Hold a fresh target's writers](../../../docs/how-to/switchover/hold-writers.md)).
 
 A hold needs this explicit sync: a held Application's sync fails fast on its refused workloads, Argo CD's retries may
 run out while the hold lasts, and Argo CD's automated sync does not retry a revision whose sync failed. However long

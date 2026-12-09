@@ -1,13 +1,16 @@
 # Security model
 
-## Overview
+This page explains the boundaries Yoink! keeps, the threat each one answers, what enforces it and how its hold can
+be checked. It is for security reviewers and for platform admins who must judge what a compromised key, namespace or
+restored copy could reach. A backup platform holds every application's data and the means to bring it back, so a
+weakness in it is a weakness in all of them.
 
-A backup platform holds every application's data and the means to bring it back, so a weakness in it is a weakness in
-all of them. This page states the boundaries Yoink! keeps, what enforces each one and how you can check it. The
-[hosting contract](hosting-contract.md) lists what your platform must provide for them to hold. Report a way across
-a boundary privately ([SECURITY.md](../.github/SECURITY.md)).
+The [hosting contract](hosting-contract.md) lists what the hosting must provide for the boundaries to hold. Report a
+way across a boundary privately ([SECURITY.md](../.github/SECURITY.md)).
 
 ## Boundaries
+
+The boundaries, each with what enforces it:
 
 | Boundary | Enforced by |
 | --- | --- |
@@ -19,7 +22,7 @@ a boundary privately ([SECURITY.md](../.github/SECURITY.md)).
 | Only the coordinator runs the platform's Jobs | Admission policies reserve the accounts `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and `yoink-target`, their bindings, Jobs and Pods to the coordinator |
 | A step never signs in to the cluster, with one exception | Steps run without a ServiceAccount token, and the coordinator refuses a grant's projected token for the API server's audiences; only an `apiServerToken` grant gives a step a token for the cluster ([API server tokens](#api-server-tokens)) |
 | A person acts as themselves | The command line, the console and the MCP server act only with the person's own token; the cluster's RBAC and audit log decide and record |
-| No call-home | The program contacts only the stores and APIs you configure: no telemetry, no update check |
+| No call-home | The program contacts only the stores and APIs the hosting configures: no telemetry, no update check |
 
 ## Keys and encryption
 
@@ -27,7 +30,7 @@ a boundary privately ([SECURITY.md](../.github/SECURITY.md)).
 
 | Key | Held by | Used for |
 | --- | --- | --- |
-| The trust zone's escrow key (age) | Your escrow; its private half is never in a cluster | Every part of every point is an age file encrypted to it |
+| The trust zone's escrow key (age) | The hosting's escrow; its private half is never in a cluster | Every part of every point is an age file encrypted to it |
 | The namespace's key (age) | The broker, which derives it (HKDF-SHA-256) from the cluster's restore master | The second recipient of every part, for the scheduled restore tests |
 | The cluster's writer key | The broker alone | Signing requests for one object at a time. Steps hold no storage key |
 | The copier's, the reader's and the archive API's keys | Each component, its own | [What each may do](hosting-contract.md#keys) |
@@ -37,7 +40,7 @@ The broker signs for one object only while a run needs it:
 - **Uploads** only for a seal of a `Backup` that finished its capture.
 - **Reads** only while an unfinished `Restore` names the point.
 
-What lies in a repository reveals little:
+Whoever reads a repository without a key learns little from it:
 
 - The manifest holds no data and no secret, only sizes and SHA-256 digests.
 - A point's files are stored as chunks, each its own age file under a random ID. Only the encrypted chunk index says
@@ -46,7 +49,7 @@ What lies in a repository reveals little:
   sizes do not reveal a known file. Chunks are never shared across data sets.
 
 A disaster restore needs the escrow key, a reading key for the buckets and the binary: no cluster, no secret store, no
-sign-in.
+sign-in ([Restore without the cluster](how-to/restore-without-the-cluster.md)).
 
 ### Downloads
 
@@ -84,7 +87,7 @@ A check that reached a host, found a token, could not tell or left no readable r
 `TargetNotIsolated` before any restore step runs. `status.isolation` records the outcome and every check.
 
 !!! note
-    The check is what makes the network policy verifiable: if your network plugin does not enforce the chosen
+    The check is what makes the network policy verifiable: if the network plugin does not enforce the chosen
     provider's policies, every restore test fails with `TargetNotIsolated` instead of restoring into a target that
     reaches something.
 
@@ -122,17 +125,15 @@ namespace, only when three declarations agree:
    the coordinator's role may request.
 3. The account's annotation `yoink-backup.org/api-server-token` names the grant.
 
-The coordinator requests the token per step with the TokenRequest API:
-
-| Property | Value |
-| --- | --- |
-| Audience | The API server's |
-| Expiry | At the step's deadline, at the latest after the grant's `expirationSeconds` (10 to 60 minutes) |
-| Bound to | A Secret the step's Job owns, so the API server stops accepting the token once the Job is gone |
+The coordinator requests the token per step with the TokenRequest API. The token's audience is the API server's. The
+token expires at the step's deadline, at the latest after the grant's `expirationSeconds` (10 to 60 minutes). The
+token is bound to a Secret the step's Job owns, so the API server stops accepting the token once the Job is gone
+([reference](reference/procedure-runs.md)).
 
 !!! warning
-    What the token may do is what the platform's RBAC gives that account. Grant it read access only, and keep the
-    account and its namespace to the platform admins: a reader of all Secrets reads every credential of the cluster.
+    What the token may do is what the platform's RBAC gives that account. The account is safe only with read access
+    alone, and only while the account and its namespace are the platform admins': a reader of all Secrets reads every
+    credential of the cluster.
 
 ## External points
 
@@ -152,7 +153,7 @@ credential that could delete a live store. Seven bounds limit such a restore:
 
 | Bound | How it holds |
 | --- | --- |
-| The credential is short-lived | The hosting mints it; a Secret unchanged for longer than `restoreMaxAge` starts no restore. Only the restore and release steps get it, never the list or verify steps |
+| The credential is short-lived | The hosting mints it ([hosting contract](hosting-contract.md#external-points)); a Secret unchanged for longer than `restoreMaxAge` starts no restore. Only the restore and release steps get it, never the list or verify steps |
 | A release names only this run's copy | The platform names the copy (`yoink-copy-<restore>`), accepts its ID only from a restore output that reports that name back, refuses an ID that is the store's or the point's, and gives the release steps nothing else that names an object |
 | Every call on the copy is checked at the provider first | Right before each release and close step, and each restore step that names the copy, the procedure's inspect step reads the object the copy's ID names. The step's own program starts its tool only when that object carries this run's copy ID and `yoink-copy-<restore>` name. A procedure that restores must declare the inspect, so no step acts on an object the run did not make |
 | A public copy is not read | Verify does not start while the copy is not shown reachable only privately, and the record holds the seconds it was exposed |
@@ -160,19 +161,16 @@ credential that could delete a live store. Seven bounds limit such a restore:
 | A lost copy is looked for | A copy its restore steps did not report is found by its name in the list action's output, where the procedure declares how that shows copies. Without that declaration the platform cannot find it: the data set warns until a person removes the copy at the provider and confirms it |
 | The store's credential stays scoped | Verify gets exactly the granted keys, in a Secret its Job owns. A credential the restore steps set on the copy itself is a run secret: random per Restore, given only to the restore, verify and close steps that name it, redacted from what they write, and deleted when the Restore ends |
 
-The copy's isolation is its provider's, which the record states (`isolation: provider`).
+The copy's isolation is its provider's, which the record states (`isolation: provider`). The
+[external points reference](reference/external-points.md) describes each mechanism in full.
 
 ## Roles
 
 Every Kubernetes request a component makes is declared in `internal/permissions/declared`, and every package's tests
 fail on a request the component's role does not grant. The chart's roles are generated from those declarations, so
-they grant exactly what the code uses. Print them as RBAC rules by role:
+they grant exactly what the code uses. `yoink permissions` prints them as RBAC rules by role.
 
-```shell
-yoink permissions
-```
-
-Review two in particular:
+Two roles in particular deserve a review:
 
 | Role | Why |
 | --- | --- |
@@ -187,10 +185,12 @@ Review two in particular:
 | Error output | The step's container. The coordinator keeps each attempt's log as a `StepLog` of the archive API, encrypted in a log bucket outside the cluster's state, readable only by a person who may read the namespace's Pod logs |
 
 !!! warning
-    Exclude the step and target containers from your cluster's log shipping: their output may quote data.
+    The output of the step and target containers may quote data. That is why the
+    [hosting contract](hosting-contract.md#log-shipping) keeps those containers out of the cluster's log shipping.
 
 ## Further reading
 
-- [Concepts](concepts.md)
-- [Hosting contract](hosting-contract.md)
-- [Reference](reference.md)
+- [Concepts](concepts.md): the parts these boundaries run between.
+- [Hosting contract](hosting-contract.md): what the hosting provides for the boundaries to hold.
+- [Compliance](compliance.md): what the locks, the encryption and the records can serve as evidence for.
+- [Reference](reference.md): each component's checks in full.

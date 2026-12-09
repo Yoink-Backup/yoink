@@ -42,7 +42,7 @@ action follows the same rules:
 | Summary | Every action writes what it found or did as JSON to `/work/out/summary.json` (the output `summary`), also printed to its standard output, with `"ok"` telling whether it succeeded. It exits 1 when what it waits for did not happen in time |
 | Check | Where an action that only waits has a `check`, it is the same command with `--timeout 0s`, so a step that already took effect is not run again |
 | Record | An action with an undo writes, before its first change, what it is about to change and the earlier values to `/work/record.json`. Its `undo` reads that record, so an undo after an interruption takes back exactly what happened |
-| Parameters | A parameter for which the script accepts only certain values lists them in `enum` (for a list parameter, the values of each item), so `switchover plan` refuses another value before the run. An action that waits on a condition of a resource names the two parameters in `waits: {resource: <parameter>, condition: <parameter>}`, so the review refuses a condition the kind never sets ([Review a plan](../../docs/switchover.md#review-a-plan)) |
+| Parameters | A parameter for which the script accepts only certain values lists them in `enum` (for a list parameter, the values of each item), so `switchover plan` refuses another value before the run. An action that waits on a condition of a resource names the two parameters in `waits: {resource: <parameter>, condition: <parameter>}`, so the review refuses a condition the kind never sets ([Problems the review reports](../../docs/reference/switchover-plans.md#problems-the-review-reports)) |
 | Owners | No action patches a live object that a configuration manager would revert. A change to something an owner manages goes through the owner: a commit and a wait, or the owner's documented pause |
 
 ### The Kubernetes API binding
@@ -51,7 +51,7 @@ An action reaches a Kubernetes API through a binding of the format `kubernetes-a
 [`kubernetes-api`](../kubernetes-api/README.md) declares: the files `server`, `token` and `ca.crt`. When the person
 gives the binding as a kubeconfig, the run renews `token` while the step runs and adds `expires`. Read `token` again for
 every request, and after a 401 with `expires` present wait for the renewed token, as `kube.py` does
-([API bindings](../../docs/switchover.md#api-bindings)).
+([How the run renews an API binding's token](../../docs/switchover.md#how-the-run-renews-an-api-bindings-token)).
 
 [`kubernetes/kube.py`](./kubernetes/kube.py) is the API client of the actions that read a Kubernetes API.
 
@@ -64,7 +64,7 @@ every request, and after a 401 with `expires` present wait for the renewed token
 
 The chart installs every switchover recipe by default. A switchover reads its actions from files, not from a cluster:
 give `switchover plan` and `switchover run` the chart rendered with your values (`helm template`) as one of their
-`--plan` files ([Cluster switchover](../../docs/switchover.md)).
+`--plan` files ([Run a switchover](../../docs/how-to/switchover/run.md)).
 
 ```yaml
 recipes:

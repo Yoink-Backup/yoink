@@ -36,7 +36,7 @@ Each command takes the options of `switchover run`
       --bind <binding>=<directory of key files>...
     ```
 
-2. Read the lines `<phase>.<step>: no undo, left as it is`, and take back by hand what those steps did.
+2. Read the lines `<phase>.<step>: no undo, left as it is`: the rollback leaves what those steps did in place.
 3. Check the last line: `run <ID>: RolledBack`.
 
 In `adopt` mode, a rollback cannot undo what the target did to the external stores
@@ -52,8 +52,8 @@ In `adopt` mode, a rollback cannot undo what the target did to the external stor
     ```
 
 2. Confirm before the first step with the phrase the run asks for.
-3. Check the last line: `run <ID>: Succeeded`. `switchover status` and the target's console then show the record as
-   retired.
+3. Check the last line: `run <ID>: Succeeded`. The run writes its record into the target with the outcome
+   `Retired`.
 
 ## Discard a fresh target
 

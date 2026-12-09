@@ -41,8 +41,8 @@ All three are `idempotent`, take the binding `api` (`kubernetes-api`) and write 
 
 ## Example
 
-A step of the [complete plan](../../../docs/switchover.md#a-complete-plan) that waits in `provision` until the
-target's composites are ready:
+A step of the [complete plan](../../../docs/how-to/switchover/write-a-plan.md#a-complete-plan) that waits in
+`provision` until the target's composites are ready:
 
 ```yaml
 - name: stores-ready

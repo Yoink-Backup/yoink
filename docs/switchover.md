@@ -104,8 +104,7 @@ receive the plan's policy documents, mode and run ID
 ([The `objects` settings](reference/switchover-plans.md#the-objects-settings)). The object restore itself is a
 procedure step like any other.
 
-The classification is only as good as the policy, so the program checks the policy against a real point twice before
-anything is built:
+The program checks the policy against a real point twice before anything is built:
 
 - **In the review.** `switchover plan` runs the procedure's classifying action on the data set's newest point and adds
   the object classes, every unmatched object and every transform's changes to the review. It fetches the point as a

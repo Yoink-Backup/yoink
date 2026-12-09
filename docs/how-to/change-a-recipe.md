@@ -39,7 +39,7 @@ Choose by what you need:
    list of steps. The chart merges maps and replaces every other value
    ([how your values merge](../recipes.md#how-your-values-merge-over-a-recipe)).
 
-4. Upgrade the release with your values ([Upgrade Yoink!](upgrade.md)).
+4. Install or upgrade the release with your values ([install](install.md), [upgrade](upgrade.md)).
 
 5. Read the changed resource, which is named after the entry's key:
 
@@ -62,7 +62,7 @@ Choose by what you need:
       switchover-dns: {enabled: false}
     ```
 
-3. Upgrade the release with your values ([Upgrade Yoink!](upgrade.md)). A correct result is a rendering without
+3. Install or upgrade the release with your values ([install](install.md), [upgrade](upgrade.md)). A correct result is a rendering without
    error, and the recipe's resources are gone from the cluster.
 
 ## Copy a recipe
@@ -74,7 +74,8 @@ Choose by what you need:
 3. If DataSets, enrollment policies or plans already name the recipe's entries, keep the recipe's names. Otherwise
    give the entries names of your own.
 
-4. Change the copy as you need, and upgrade the release with your values ([Upgrade Yoink!](upgrade.md)).
+4. Change the copy as you need, and install or upgrade the release with your values ([install](install.md),
+   [upgrade](upgrade.md)).
 
 The copy is then yours: a chart upgrade no longer changes it. Take new image digests and script fixes from the recipe
 file yourself after each chart upgrade.
