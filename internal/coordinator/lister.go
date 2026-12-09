@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -97,6 +98,10 @@ type Lister struct {
 	Log *slog.Logger
 
 	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds, exposedSeconds, exposedSince, unattributed *metrics.Family
+
+	// reading serializes the starts of access Jobs: the pass and ReadHolds, which run beside each other, never start
+	// two readings of one copy
+	reading sync.Mutex
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.

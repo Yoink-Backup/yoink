@@ -1,0 +1,1 @@
+- The coordinator reads a restore's copy during its 30-second hold also while a pass runs longer than the hold: it looks for holds every 2 seconds beside its passes, where a long pass missed most holds before.

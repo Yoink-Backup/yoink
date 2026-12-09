@@ -173,6 +173,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		CaptureRefused: captureRefused, Subjects: registrations.StoreResource}
 	changes.Register(reg)
 	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}, {"change tests", changes.Pass}}
+	holds := func(context.Context) error { return nil }
 	if *listNamespace != "" {
 		// the points someone else makes: each ExternalPointPolicy's list action, once per poll
 		lister := &coordinator.Lister{Kube: kube, Platform: platform, Namespace: *listNamespace, Journal: *journal, PlatformImage: *image,
@@ -181,6 +182,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		// and their restores: the procedure's restore, verify and release actions, in the same namespace
 		runner.External = lister
 		extras = append(extras, extraPass{"external points", lister.Pass})
+		holds = lister.ReadHolds
 	} else {
 		log.Warn("no namespace for external points (--external-points-namespace): no ExternalPointPolicy's points are listed")
 	}
@@ -205,7 +207,9 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 					// the interval's passes carry on alone
 					log.Error("the watch of the runs did not start", "error", err)
 				}
-				coordinate(ctx, scheduler, runner, first, extras, *every, passed, log, wake)
+				lead(ctx, holds, holdEvery, log, func(ctx context.Context) {
+					coordinate(ctx, scheduler, runner, first, extras, *every, passed, log, wake)
+				})
 			},
 			OnStoppedLeading: func() { log.Info("coordinator stopped leading") },
 		},
@@ -277,6 +281,28 @@ func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *c
 			}
 		}
 	}, every, wake)
+}
+
+// holdEvery is how often the leader looks for restores that hold after a step that restricted their copy: well within
+// a hold (coordinator.restrictHold, 30 seconds), whatever a pass takes.
+const holdEvery = 2 * time.Second
+
+// lead runs the leader's passes (coordinate) and, beside them until ctx ends, reads the restores' holds every interval:
+// a pass can take longer than a hold lasts, so a hold read only by the pass would be missed.
+func lead(ctx context.Context, holds func(context.Context) error, every time.Duration, log *slog.Logger, passes func(context.Context)) {
+	go func() {
+		for {
+			if err := holds(ctx); err != nil && ctx.Err() == nil {
+				log.Error("holds pass failed", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(every):
+			}
+		}
+	}()
+	passes(ctx)
 }
 
 // extraPass is a move of the leader's beside the runs': the replacement checks, the enrollment coverage, the recovery

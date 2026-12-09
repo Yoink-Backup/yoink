@@ -68,33 +68,40 @@ func (l *Lister) accessJobs(ctx context.Context, policy string) ([]batch.Job, er
 	return jobs.Items, nil
 }
 
-// readCopies starts the policy's access Jobs that are due: one at once for each restore that holds after a step that
-// restricted its copy, and one per accessEvery for each copy whose stretch is open. A copy never has two at once.
-func (l *Lister) readCopies(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy) error {
+// copyReads is what one policy's access Jobs are started from: its procedure, the copies not dealt with by their
+// name with their data set, and which copies a reading runs for.
+type copyReads struct {
+	proc    listProcedure
+	copies  map[string]readCopy
+	running map[string]bool
+}
+
+// readCopy is a copy not dealt with, with the data set whose ledger holds it.
+type readCopy struct {
+	ExternalCopy
+	dataSet string
+}
+
+// copyReadsOf reads what the policy's access Jobs start from; ok is false for a policy whose procedure reads no copy.
+func (l *Lister) copyReadsOf(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy) (copyReads, bool, error) {
 	proc, err := l.procedure(ctx, spec)
 	if err != nil || !reads(proc) {
-		return nil // the listing's own pass says why a procedure cannot be read
+		return copyReads{}, false, nil // the listing's own pass says why a procedure cannot be read
 	}
 	jobs, err := l.accessJobs(ctx, policy.GetName())
 	if err != nil {
-		return err
+		return copyReads{}, false, err
 	}
-	running := map[string]bool{}
+	r := copyReads{proc: proc, copies: map[string]readCopy{}, running: map[string]bool{}}
 	for i := range jobs {
 		if done, _ := jobEnded(&jobs[i]); !done {
-			running[jobs[i].Labels[labelExternalCopy]] = true
+			r.running[jobs[i].Labels[labelExternalCopy]] = true
 		}
 	}
 	sets, err := l.dataSets(ctx, policy.GetName())
 	if err != nil {
-		return err
+		return copyReads{}, false, err
 	}
-	// each copy not dealt with, by its name, with its data set
-	type entry struct {
-		ExternalCopy
-		dataSet string
-	}
-	copies := map[string]entry{}
 	for i := range sets {
 		ds := &sets[i]
 		if open, _, _ := unstructured.NestedSlice(ds.Object, "status", "external", "openCopies"); len(open) == 0 {
@@ -102,53 +109,107 @@ func (l *Lister) readCopies(ctx context.Context, policy *unstructured.Unstructur
 		}
 		ledger, err := ExternalCopies(ctx, l.Kube, l.Journal, ds.GetNamespace(), ds.GetName())
 		if err != nil {
-			return err
+			return copyReads{}, false, err
 		}
 		for _, c := range ledger {
 			if c.ConfirmedGone == "" {
-				copies[c.CopyName] = entry{c, ds.GetNamespace() + "/" + ds.GetName()}
+				r.copies[c.CopyName] = readCopy{c, ds.GetNamespace() + "/" + ds.GetName()}
 			}
 		}
 	}
-	var errs []error
-	start := func(e entry, id, what string) {
-		job, files, err := l.accessJob(ctx, policy, spec, proc, accessJobName(policy.GetName(), e.CopyName, what), e.dataSet, id, e.CopyName)
-		if err == nil {
-			_, err = l.start(ctx, job, files)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("the access Job of %s: %w", e.CopyName, err))
-			return
-		}
-		running[e.CopyName] = true
+	return r, true, nil
+}
+
+// startRead starts one access Job of a copy, named for what it is for, and records it as running.
+func (l *Lister) startRead(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, r copyReads, c readCopy, id, what string) error {
+	job, files, err := l.accessJob(ctx, policy, spec, r.proc, accessJobName(policy.GetName(), c.CopyName, what), c.dataSet, id, c.CopyName)
+	if err == nil {
+		_, err = l.start(ctx, job, files)
 	}
-	// a hold: the restore stopped right after a step that restricted its copy, while the copy is stable at its maker's
+	if err != nil {
+		return fmt.Errorf("the access Job of %s: %w", c.CopyName, err)
+	}
+	r.running[c.CopyName] = true
+	return nil
+}
+
+// readCopies starts the policy's access Jobs that are due: one at once for each restore that holds after a step that
+// restricted its copy, and one per accessEvery for each copy whose stretch is open. A copy never has two at once.
+func (l *Lister) readCopies(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy) error {
+	l.reading.Lock()
+	defer l.reading.Unlock()
+	r, ok, err := l.copyReadsOf(ctx, policy, spec)
+	if err != nil || !ok {
+		return err
+	}
+	errs := []error{l.readHolds(ctx, policy, spec, r)}
+	// the re-reads of each copy whose stretch is open, one per slot
+	slot := strings.ToLower(l.Now().UTC().Truncate(accessEvery).Format("20060102t150405z"))
+	for _, name := range slices.Sorted(maps.Keys(r.copies)) {
+		c := r.copies[name]
+		id := cmp.Or(c.ID, c.ObservedID)
+		if c.ObservedExposedSince == "" || id == "" || r.running[name] {
+			continue
+		}
+		errs = append(errs, l.startRead(ctx, policy, spec, r, c, id, slot))
+	}
+	return errors.Join(errs...)
+}
+
+// ReadHolds starts, for every policy whose copies the listing watches, the reading of each restore that holds after a
+// step that restricted its copy. The coordinator runs it every few seconds beside its passes, since a pass can take
+// longer than a hold lasts (restrictHold); the pass starts the same readings, and neither starts one twice.
+func (l *Lister) ReadHolds(ctx context.Context) error {
+	policies, err := l.Platform.Resource(Policies).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list ExternalPointPolicies: %w", err)
+	}
+	l.reading.Lock()
+	defer l.reading.Unlock()
+	var errs []error
+	for i := range policies.Items {
+		policy := &policies.Items[i]
+		var spec listPolicy
+		if err := api.Decode(policy.Object, &spec, "spec"); err != nil {
+			continue // the policy's own pass reports it
+		}
+		watching, err := l.watching(ctx, policy, spec)
+		if err != nil || !watching {
+			errs = append(errs, err)
+			continue
+		}
+		r, ok, err := l.copyReadsOf(ctx, policy, spec)
+		if err != nil || !ok {
+			errs = append(errs, err)
+			continue
+		}
+		if err := l.readHolds(ctx, policy, spec, r); err != nil {
+			errs = append(errs, fmt.Errorf("ExternalPointPolicy %s: %w", policy.GetName(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// readHolds starts one reading for each of the policy's restores that holds after a step that restricted its copy,
+// while the copy is stable at its maker's: once per hold, and never beside a reading of the copy that runs.
+func (l *Lister) readHolds(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, r copyReads) error {
 	holds, err := l.holds(ctx, policy.GetName())
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, h := range holds {
-		e, ok := copies[h.copy.Name]
-		if !ok || running[e.CopyName] || (cmp.Or(e.ID, e.ObservedID) != "" && cmp.Or(e.ID, e.ObservedID) != h.copy.ID) {
+		c, ok := r.copies[h.copy.Name]
+		if !ok || r.running[c.CopyName] || (cmp.Or(c.ID, c.ObservedID) != "" && cmp.Or(c.ID, c.ObservedID) != h.copy.ID) {
 			continue
 		}
-		name := accessJobName(policy.GetName(), e.CopyName, "hold-"+h.step)
+		name := accessJobName(policy.GetName(), c.CopyName, "hold-"+h.step)
 		if _, err := l.Kube.BatchV1().Jobs(l.Namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
 			continue // read for this hold already
 		} else if !apierrors.IsNotFound(err) {
 			return err
 		}
-		start(e, h.copy.ID, "hold-"+h.step)
-	}
-	// the re-reads of each copy whose stretch is open, one per slot
-	slot := strings.ToLower(l.Now().UTC().Truncate(accessEvery).Format("20060102t150405z"))
-	for _, name := range slices.Sorted(maps.Keys(copies)) {
-		e := copies[name]
-		id := cmp.Or(e.ID, e.ObservedID)
-		if e.ObservedExposedSince == "" || id == "" || running[name] {
-			continue
-		}
-		start(e, id, slot)
+		errs = append(errs, l.startRead(ctx, policy, spec, r, c, h.copy.ID, "hold-"+h.step))
 	}
 	return errors.Join(errs...)
 }

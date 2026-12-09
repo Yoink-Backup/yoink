@@ -92,6 +92,28 @@ func TestAWakeRunsAPassAtOnce(t *testing.T) {
 	}
 }
 
+// The holds are read on their own schedule while a pass runs: a pass that takes minutes never makes the coordinator
+// miss a restore's hold of 30 seconds.
+func TestHoldsAreReadWhileAPassRuns(t *testing.T) {
+	reads := make(chan struct{}, 8)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go lead(ctx, func(ctx context.Context) error {
+		select {
+		case reads <- struct{}{}:
+		default:
+		}
+		return nil
+	}, 10*time.Millisecond, slog.New(slog.DiscardHandler), func(ctx context.Context) { <-ctx.Done() })
+	for i := range 3 {
+		select {
+		case <-reads:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("read %d of the holds did not come while the pass ran", i+1)
+		}
+	}
+}
+
 // The watch wakes the coordinator when a run's Job or Pod changes, and when a Backup or a Restore does.
 func TestTheWatchWakesTheCoordinatorOnARunsChange(t *testing.T) {
 	kube := selectingWatches(fake.NewClientset())
