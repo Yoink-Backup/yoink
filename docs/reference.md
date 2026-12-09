@@ -23,7 +23,7 @@ hosting must provide, the [resources](resources.md) pages list every field of ev
 | [The copier and the reader](reference/copier-and-age-reader.md) | The placement they read, The copier, The reader, Observed data sets, Stores and keys, The inventory, Held namespaces, The subject's readiness |
 | [Procedure runs](reference/procedure-runs.md) | A Backup, What a step is given, Chains, A Restore, Replacements, Change tests, Why a step failed, What a step logged, Permissions, Deployment check |
 | [Procedure restore admission](reference/procedure-restore-admission.md) | Flags and endpoints, Deployment, What the webhook checks, Restore beside the live data, Recover the data set's own store |
-| [Frozen procedure steps](reference/frozen-procedure-steps.md) | The frozen catalog, The launch document, What the launcher must provide, The dispatch of an approved Kubernetes step, A boot and runtime kit bound to a signed set |
+| [Frozen procedure steps](reference/frozen-procedure-steps.md) | The commands, The frozen catalog, The step request, The launch document, A step's run, The step Job, The approval, The ticket and its claim, The release, A boot and runtime kit bound to a signed set |
 | [Enrollment qualification](reference/enrollment-qualification.md) | The preview, The enrollment, How a subject gets its tier, What prevents a registration, Coverage metrics and alerts |
 | [External points](reference/external-points.md) | The list action, The policy, How a listing runs, Status and metrics, Restore, verify and release a copy |
 | [The archive API](reference/archive-api.md) | Synopsis, Who may do what, StepLogs, Recovery points, Downloads |

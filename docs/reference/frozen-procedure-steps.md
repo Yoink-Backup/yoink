@@ -13,7 +13,7 @@ launcher of frozen steps.
 [procedures](../procedures.md) explains why a procedure is data, and the
 [security model](../security-model.md#admission-and-authorization) explains why a step needs a ticket.
 
-Two programs launch frozen steps:
+The coordinator and the offline replay launch frozen steps:
 
 | Launcher | The catalog comes from | Steps per launch | Approval, ticket and claim |
 | --- | --- | --- | --- |
@@ -22,7 +22,9 @@ Two programs launch frozen steps:
 | `yoink --offline replay`, on a workstation ([offline replay](replay.md)) | The `catalog.json` in the point's `.tar` | One step per container | No |
 
 [Step Pods](procedure-runs.md#step-pods) lists which steps share a Job. No run of the coordinator launches an extra
-action's steps; the offline replay launches them with `--action`.
+action's steps; the offline replay launches them with `--action`. For a Restore and for a replay, a current procedure
+that declares the point's frozen generation replaced takes the frozen procedure's place in the catalog before any step
+is prepared ([replacements](procedure-runs.md#replacements)).
 
 ## The commands
 
@@ -35,7 +37,7 @@ The table lists the commands in the order in which one group of steps passes thr
 | 3 | `procedure-dispatch` | `--cluster`, `--approval`, `--digest`; for a request-bound approval `--history`, `--receipt`, `--history-key` (repeatable) and optionally `--follow` | The approval (at most 2 MiB) and its digest, with the in-cluster configuration | The ticket, and the Job's annotation `yoink-backup.org/dispatch-approval` with `suspend: false` |
 | 4 | `procedure-claim` | `--journal`, `--ticket`, `--digest` | The ticket and the claimant's own Pod | The ticket's holder and acquisition time |
 | 5 | `install` | `<path>` | The program itself | A copy of the program at `<path>`, mode 0755 |
-| 6 | `seed-path` | `<from> <to>` | A directory of the step's image | Its copy in the step's writable directory |
+| 6 | `seed-path` | `<from> <to>` | The directory `<from>` of the step's image | Its copy in `<to>`, where the step's writable directory is mounted |
 | 7 | `procedure-step` | `--digest`, optionally `--stdio-streams` | `/run/yoink/plan/step.json` | The attempt directory and the container's termination message |
 | 8 | `procedure-done` | None | Nothing | Nothing: it ends the Pod |
 
@@ -44,10 +46,11 @@ The table lists the commands in the order in which one group of steps passes thr
 - The coordinator starts none of the commands 1 to 3 as a program. It calls the same functions in its own process
   (`FreezeCapture`, `procedure.Prepare`, `Approval.Release`), and the commands 4 to 8 run in the containers of its
   Jobs ([the step Job](#the-step-job)).
-- The offline replay calls `procedure.Prepare` in its own process and starts `procedure-step` with
-  `--stdio-streams` in a container; it uses none of the commands 3 to 6 and 8.
+- The offline replay calls `procedure.Prepare` in its own process and starts `seed-path` and `procedure-step`, the
+  second with `--stdio-streams`, each in a container that mounts the program at `/tools/yoink`. It uses none of the
+  commands 3, 4, 5 and 8.
 
-Each command refuses a missing or malformed flag with one message:
+The commands refuse a missing or malformed argument with these messages:
 
 | Command | Message |
 | --- | --- |
@@ -132,15 +135,15 @@ A coordinator's request for the first capture step of a procedure whose binding 
 {"phase":"capture","stepIndex":1,"runID":"7d1e0c52-5d0b-4a55-9d0e-0b6f6f3c2a11","timeout":"1h0m0s","inheritEnv":["PGDATABASE","PGHOST","PGUSER"]}
 ```
 
-`prepare-step` takes a scalar only when the table admits its key for the step's phase; it leaves out every other key
-without a message.
+`prepare-step` takes a scalar only when the table admits its key for the step's phase. It leaves out every other key
+without a message, except a `target.` key of a binding the target profile lacks, which it refuses.
 
 | Key | Admitted for | The coordinator gives |
 | --- | --- | --- |
 | `chain.previousTo` | A capture step | Where the newest point of a chained data set ends ([chains](procedure-runs.md#chains)) |
 | `point.outputs.<name>` | A capture step, for an output of a capture step before it; a step of every other phase, for an output of any capture step | The string outputs of the capture steps |
 | `inputs.<input>.<field>` | Every phase, for an input the procedure declares | Nothing |
-| `target.<binding>…` | A restore or verify step and a step of an extra action | The scalar values of the target profile's bindings |
+| `target.<binding>…` | A restore or verify step and a step of an extra action, for a binding the target profile declares | The scalar values of the target profile's bindings |
 
 ## The launch document
 
@@ -171,7 +174,7 @@ From the document `procedure-step` derives what it runs:
 | `$(env.NAME)` | Stays in the document. When `procedure-step` starts the program, it replaces the expression with the variable `NAME` of the step's environment. The program's name contains no such expression |
 | The environment | `PATH` of the container, the step's `env` with its scalars expanded, and each variable `inheritEnv` names, taken from the container's environment |
 | Standard input | The artifact the step's `stdin` names, with the length and digest of its `fileEvidence` |
-| Standard output | The artifact (a capture step only) or the file of `/work` that the step's `stdout` names; with `discard: true`, and for a step that declares no `stdout`, the output goes nowhere |
+| Standard output | The artifact (a capture step only) or the file of `/work` that the step's `stdout` names. A prepare step's secret output with `stdout: true` stays in memory. With `discard: true`, and for a step that declares neither, the output is discarded |
 | The credential contract | For a version 2 capture, prepare, into or recover step that binds: the binding's `from`, `grantRef` and `configRef` |
 | The container's bounds | The step's `resources`, `writablePaths` and `seedFromImage`, and the runtime's `files`, `user` and `capabilities` ([what a step is given](procedure-runs.md#what-a-step-is-given)) |
 
@@ -209,8 +212,8 @@ a document with the same messages:
 | `a prepare step, and only one, encrypts its secrets to the run's recipient` | A prepare step has no `secretRecipient`, or another step has one |
 | `frozen catalog assets require launch version 2` | A version 1 document holds `runtimeResource` or `targetProfile` |
 | `unsupported procedure launch version` | `version` is neither 1 nor 2 |
-| `missing or mismatched frozen catalog resource` | `runtimeResource` or `targetProfile` is not the declaration of the expected kind, name and namespace, or lacks its UID or generation |
-| `selected image does not match its frozen runtime declaration` | `runtime.digest` is not the `spec.image.digest` of `runtimeResource`, or the runtime's `spec.image.platform` is not `linux/<architecture>` of the architecture the checking program runs on |
+| `missing or mismatched frozen catalog resource` | `runtimeResource` or `targetProfile` is not a `v1alpha2` declaration of the expected kind, name and namespace, or lacks its UID or generation |
+| `selected image does not match its frozen runtime declaration` | `runtime.digest` is not the `spec.image.digest` of `runtimeResource`, or the runtime's `spec.image.platform` is not `linux/<architecture>`, with or without a variant, of the architecture the checking program runs on |
 | `expected a private recovery target with encrypted request-scoped storage` | The target profile's `isolation` is not `private`, its `storage.encryption` not `required` or its `storage.lifetime` not `request` |
 | `requested binding is absent from the frozen target profile` | A restore or verify step, or a step of an extra action, binds a name the target profile's `bindings` lack |
 | `target scalar is absent from the frozen target profile` | A scalar `target.<binding>…` names a binding the target profile's `bindings` lack |
@@ -244,13 +247,16 @@ a document with the same messages:
 | `missing frozen DataSet, procedure or runtime identity` | `runID` is empty, `stepIndex` below 1, a UID or generation of the DataSet or the procedure missing, or `runtime.digest` malformed |
 | `a recovery point ID must pin a restore or verification launch` | `recoveryPointID` is malformed, or a capture step or a version 1 document has one |
 | `an into or recover step pins the point it restores` | An into or recover step has no `recoveryPointID` |
-| `unknown procedure phase` | `phase` is none the request's table lists |
+| `unknown procedure phase` | `phase` is none of the phases that [the step request](#the-step-request) lists |
 | `a prepare step has no streams of the point and encrypts to the run's recipient`, `a prepare step's recipient is no age recipient` | A prepare step's `secretRecipient` is missing or no age X25519 recipient |
-| `invalid secret output`, `invalid secret output from standard output`, `invalid step output` | An output has an empty name or a file that is no path below `/work`, or two secret outputs share a name |
+| `invalid secret output`, `invalid step output` | An output has an empty name or a file that is no path below `/work` |
+| `invalid secret output from standard output` | The secret output with `stdout: true` has the name of a secret output with a file |
 | `expected a positive timeout and a command argument vector` | `timeout` is no positive duration, or the command is empty |
 | `a command path must be absolute and canonical` | The program's name contains `/` and is no clean absolute path |
 | `invalid command argument` | An argument contains a NUL byte |
-| `only a step that reads stdin reads it partly`, `stdin requires a point file, length and SHA-256`, `only capture can publish stdout to a declared point file`, `stdout goes to one point file or one file of /work` | The compiled streams contradict each other; the earlier messages of this table refuse every document `prepare-step` can build this way |
+| `stdin requires a point file, length and SHA-256` | The `fileEvidence` of the artifact on standard input has a negative length or a malformed digest |
+| `only capture can publish stdout to a declared point file` | The `stdout` of a step of another phase than `capture` names an artifact |
+| `only a step that reads stdin reads it partly`, `stdout goes to one point file or one file of /work` | A compiled step reads no standard input and reads it partly, or writes its standard output to an artifact and to a file of `/work` |
 
 ## A step's run
 
@@ -313,13 +319,14 @@ step's deadline, the class a message of the table names, and `PlatformError` for
 | `stdout's work file exists or cannot be inspected` | `PlatformError` | The file of `/work` that `stdout.file` names exists before the program starts |
 | `native command exited with code <n>` | The class of the first of the step's `failures` whose pattern a line of the program's standard error matched, else `ToolFailed` | The program ended with a code other than 0 |
 | `native command or stream failed` | `PlatformError` | The program did not start, or a pipe to it failed |
-| `<path> holds more than the <n> bytes of its record`, `<path> ended after <n> of its <m> bytes`, `<path> does not match its record's SHA-256` | `VerifyMismatch` | The artifact the program reads is not what `fileEvidence` records |
+| `<path> holds more than the <n> bytes of its record`, `<path> does not match its record's SHA-256` | `VerifyMismatch` | The artifact the program reads is longer than `fileEvidence` records, or has another digest |
+| `<path> ended after <n> of its <m> bytes` | `VerifyMismatch`; when the stream server reported a failure, that failure's message and class instead | The stream ended before the length `fileEvidence` records |
 | `the native command read <n> of its input's <m> bytes` | `ToolFailed` | The program succeeded before it read all of its artifact, and its `stdin` does not declare `partial: true` |
 | `the native command's input does not match its record` | `VerifyMismatch` | The program succeeded, and the bytes it read whole are not the record's |
 | `the seal stopped taking the artifact after <n> bytes: <reason>` | The stream server's, else `PlatformError` | The stream of a capture step's artifact broke |
 | `the seal took <n> bytes other than the <m> the native command wrote` | `VerifyMismatch` | The stream server's count or digest is not that of what the program wrote |
 | `capture produced an empty artifact` | `ToolFailed` | The program wrote nothing to an artifact that does not declare `allowEmpty` |
-| `invalid capture scalar file`, `could not read capture scalar`, `capture output must be one UTF-8 scalar` | `PlatformError` | A string output's file is missing from `/work`, no regular file, over 8192 bytes, empty, of several lines or no UTF-8 |
+| `invalid capture scalar file`, `could not read capture scalar`, `capture output must be one UTF-8 scalar` | `PlatformError` | A string output's file is no regular file, exceeds 8192 bytes, is empty, holds several lines or is no UTF-8 |
 | `the secret output <name>: <reason>`, `the secret output <name> is no regular file of 1 to 1024 bytes`, `the secret output <name> is no standard output of 1 to 1024 bytes` | `ToolFailed` | A prepare step's secret output is missing, empty or over 1024 bytes |
 | `publish stdout's work file: <reason>` | `PlatformError` | The `stdout` file of `/work` cannot be linked under its name |
 | `step result is no JSON document`, `step result exceeds the termination message limit` | None: the container fails after a successful step | The report does not fit the termination message |
@@ -334,7 +341,7 @@ name.
 | --- | --- | --- | --- | --- | --- |
 | 1 | `claim` | Init container | The platform's | `/yoink procedure-claim --journal <journal> --ticket <ticket> --digest <group digest>` | The projected token of the Job's account (600 seconds), the cluster's CA and the namespace, read-only |
 | 2 | `install` | Init container | The platform's | `/yoink install /tools/yoink` | `/tools` |
-| 3 | `<step>-seed-<k>`, one per seeded writable path `k` (counted from 0) of the step | Init container | The step's runtime's | `/tools/yoink seed-path <path> /run/yoink/seed` | `/tools`, read-only, and the path's empty directory at `/run/yoink/seed` |
+| 3 | `<step>-seed-<k>`, one per seeded path of the step; `<k>` is the path's position in the step's `writablePaths`, from 0 | Init container | The step's runtime's | `/tools/yoink seed-path <path> /run/yoink/seed` | `/tools`, read-only, and the path's empty directory at `/run/yoink/seed` |
 | 4 | `<step>`, such as `capture-1` | Init container | The step's runtime's | `/tools/yoink procedure-step --digest <step digest>` | `/tools` read-only, `/tmp`, `/point`, `/work`, the paths of [a step's run](#a-steps-run), its writable paths, and, only when the step binds, the binding's credentials |
 | 5 | `done` | The Pod's one container | The platform's | `/yoink procedure-done` | None |
 
@@ -356,7 +363,7 @@ after the other and stops at the first that fails.
 | Service account tokens | The account's token in `claim` alone | The account's token in the first init container alone; a token of the approval's `grantAudience` in step containers alone, read-only |
 | ConfigMap volumes | The plan | None but the ConfigMap of the ticket's name; in a projected volume none but `kube-root-ca.crt` and the approval's `grantConfigMap` |
 | Read-only claims | The granted volume's copy | None but the approval's `grantVolume` |
-| Credentials (Secret volumes, projections of a Secret, a token or a granted ConfigMap, read-only claims, variables from a Secret) | In the containers of the steps that bind | None in the container of a step that binds nothing; none mounted at, below or above a directory that two containers mount |
+| Credentials (Secret volumes, projections of a Secret, a token or a granted ConfigMap, read-only claims, variables from a Secret) | In the containers of the steps that bind | None in the container of a step that binds nothing; none mounted at, below or above a mount of a volume that several containers mount |
 | Labels of the Job and the Pod | `yoink-backup.org/run`, `yoink-backup.org/step`, `yoink-backup.org/data-set`, `app.kubernetes.io/name` | Any |
 
 ## The approval
@@ -419,7 +426,7 @@ The dispatcher refuses an approval with these messages, before it reads the clus
 | `only capture and prepare steps are granted a token` | A restore, verify or extra step has `grantAudience` |
 | `only the claim init container may mount a service account token, and the step containers their granted one` | Another container than the first init container mounts the account's token, or another than a step container mounts the granted one, or a step container mounts the granted one writable |
 | `a step mounts no ConfigMap but its plan`, `a step mounts no ConfigMap but its granted files' copy`, `a step mounts no claim read-only but its granted volume's copy` | The Pod mounts another ConfigMap or another read-only claim |
-| `the container <name> mounts the credential <volume> at <path>, beside the shared directory <directory>` | A credential is mounted at, below or above a directory that two containers mount |
+| `the container <name> mounts the credential <volume> at <path>, beside the shared directory <directory>` | A credential is mounted at, below or above a mount of a volume that several containers mount |
 | `the claim must claim the approved steps` | The first init container does not run `procedure-claim` with the approval's `journal`, `ticket` and `stepDigest`, or has a restart policy |
 | `the Pod ends with the platform's done container alone` | The Pod's container is not named `done`, does not run `procedure-done`, or has a mount or a variable |
 | `the program's install follows the claim` | The second init container is not named `install`, runs `procedure-step` or has a restart policy |
@@ -438,13 +445,13 @@ The dispatcher refuses an approval with these messages, before it reads the clus
 | `--follow requires a stored Restore` | `--follow` is given for an approval without `restoreRequest` |
 | `request dispatch needs --history, --receipt and --history-key` | An approval with `restoreRequest` is given without all three |
 | `request dispatch requires a stored Restore in the pinned approval` | One of the three is given for an approval without `restoreRequest` |
-| `verify requested point: <reason>` | The point of `restoreRequest` is not in the signed history of the DataSet registration the request names |
+| `verify requested point: <reason>` | `restoreRequest` is no valid stored Restore, the signed history does not verify or belongs to another DataSet registration, or the history does not hold the point |
 
 ## The ticket and its claim
 
 The ticket is one `coordination.k8s.io/v1` Lease of the journal namespace, named by the approval's `ticket`. The
-dispatcher creates it without a holder and without an acquisition time, with the Job's label `yoink-backup.org/run`
-and these annotations:
+dispatcher creates it without a holder and without an acquisition time, with the label `yoink-backup.org/run` of a
+Job that has one, and with these annotations:
 
 | Annotation | Holds |
 | --- | --- |
@@ -482,7 +489,7 @@ The ticket expires at `expires-at`, or 10 minutes after the Pod's start when tha
 The dispatcher (`procedure-dispatch`, and the coordinator in its own process) releases an approval in this order:
 
 1. It reads the live Job and compares its UID and its spec, apart from `suspend`, with the approval's `job`.
-2. It reads the ticket. A ticket that exists must carry the approval's annotations. When the Job is already released
+2. It reads the ticket and compares the annotations of a ticket that exists with the approval's. When the Job is already released
    with this approval's digest, the release ends here without an error: a retry after a lost answer changes nothing.
 3. It requires a Job that is suspended, carries no `dispatch-approval` annotation and has no start time and no
    active, failed or succeeded Pod, and an approval that has not expired.
@@ -490,10 +497,11 @@ The dispatcher (`procedure-dispatch`, and the coordinator in its own process) re
    and the subject's UID are the approval's and every input has the UID and resource version of `captureInputs`. For
    every other phase, the current DataSet has the approval's `identity`. For a request-bound approval, the Restore of
    `restoreRequest` exists unchanged, is not being deleted and has the phase `Pending`, `Restoring` or none.
-5. For a capture, prepare, into or recover step, it holds the Pod's Secret references to `grantSecret` and reads that
-   Secret: its UID and resource version, immutability, type `Opaque`, its one owner (the Job), its annotations
-   `yoink-backup.org/step-digest`, `grant-source-uid`, `grant-ref` and `grant-config-ref`, and its keys, which are
-   exactly the keys the Pod selects.
+5. For a capture, prepare, into or recover step, it holds every Secret reference of the Pod to `grantSecret`. When the
+   approval has a `grantSecret`, it reads that Secret and checks its UID and resource version, its immutability, its
+   type `Opaque`, its one owner (the Job), its annotations `yoink-backup.org/step-digest`,
+   `yoink-backup.org/grant-source-uid`, `yoink-backup.org/grant-ref` and `yoink-backup.org/grant-config-ref`, and its
+   keys, which are exactly the keys the Pod selects.
 6. It reads `grantConfigMap` (UID, resource version, immutability, the Job as its one owner) and `grantVolume` (UID,
    the Job as its one owner).
 7. It creates the ticket, unless the ticket exists.
@@ -503,7 +511,8 @@ The dispatcher (`procedure-dispatch`, and the coordinator in its own process) re
 With `--follow`, `procedure-dispatch` then reads the Job every 2 seconds, through temporary API failures, until the
 Job completes or fails. It writes one entry named `<phase> step <n>` (for several steps `<phase> steps <n>-<m>`) to
 the `status.steps` of the Restore of `restoreRequest`, with the Job's start time, its state and the time of its final
-condition, and sets `status.phase` to `Restoring`, or to `Failed` when the Job failed.
+condition, and sets `status.run` to the steps' `runID` and `status.phase` to `Restoring`, or to `Failed` when the Job
+failed.
 
 | Message | Refused when |
 | --- | --- |
@@ -530,7 +539,7 @@ condition, and sets `status.phase` to `Restoring`, or to `Failed` when the Job f
 | `the granted files' copy is mutable, replaced or not the step Job's` | `grantConfigMap` is not the pinned object, is being deleted, not immutable or not the Job's alone |
 | `the granted volume's copy is replaced or not the step Job's` | `grantVolume` has another UID, is being deleted or is not the Job's alone |
 | `issue step ticket: <reason>` | The ticket cannot be created |
-| `released Job outcome: <reason>` | With `--follow`: the reason is `procedure Job failed` for a failed Job, `job is no longer the released attempt` for a Job that was replaced, suspended or released by another approval, and `restore already belongs to another run`, `restore step belongs to another Job`, `restore step already has a terminal result` or `restore is no longer accepting progress` for a Restore whose status contradicts the entry |
+| `released Job outcome: <reason>` | With `--follow`: the reason is `procedure Job failed` for a failed Job, `job is no longer the released attempt` for a Job that was replaced, suspended or released by another approval, `live Restore differs from the approved request` for a changed Restore, and `restore already belongs to another run`, `restore step belongs to another Job`, `restore step already has a terminal result` or `restore is no longer accepting progress` for a Restore whose status contradicts the entry |
 
 The release and the claim make these requests of the API server; [permissions](procedure-runs.md#permissions) names
 where each component's requests are declared.
@@ -550,15 +559,16 @@ where each component's requests are declared.
 ## A boot and runtime kit bound to a signed set
 
 A signed set ([set attestations](s3-recovery-stores.md#set-attestations)) binds a kit with its field `kitSHA256`: the
-`sha256:` digest of the payload of a DSSE envelope of the type `application/vnd.yoink.recovery-kit.v1+json`. For such
+`sha256:` digest of the payload of a DSSE envelope with the payload type
+`application/vnd.yoink.recovery-kit.v1+json`. For such
 a set, `yoink --offline restore-set` takes the kit's flags, and for a set without `kitSHA256` it refuses each of them.
-[Restore a coordinated set](../how-to/restore-a-coordinated-set.md) has the steps.
+[Restore a coordinated set](../how-to/restore-a-coordinated-set.md) is the how-to guide for `restore-set`.
 
 | Flag | Value |
 | --- | --- |
 | `--kit <file>` | The kit's signed envelope |
 | `--kit-key <PEM>` (repeatable, 1 to 32) | A public key of the execution authority. None of them is one of the `--set-key` keys |
-| `--kit-platform <os>/<architecture>` | The platform the kit must name |
+| `--kit-platform <os>/<architecture>` | The kit's `platform`; a kit of another platform is refused |
 | `--kit-media <OCI layout>` (repeatable, 1 to 32, tried in order) | A local OCI image layout that holds the kit's files as `blobs/sha256/<hex>` and its runtime images |
 | `--kit-archives` | The command writes each runtime as an OCI archive instead of an OCI layout |
 
@@ -600,7 +610,7 @@ directory to `ready`, so `ready` holds either all of them or does not exist.
 | `unknown recovery kit file role` | A file's `role` is none of the seven |
 | `invalid or duplicate recovery kit file` | A file's name, digest or size is invalid, or two files of one directory share a name |
 | `host isolation libraries require a host-isolator` | A `host-isolator-library` has no `host-isolator` |
-| `expected at most one host-isolator in recovery kit` | The kit has two |
+| `expected at most one host-isolator in recovery kit` | The kit has several |
 | `expected exactly one <role> in recovery kit` | The kit has none or several of `launcher`, `kernel`, `guest-rootfs` or `guest-executor` |
 | `invalid or duplicate kit runtime digest` | A runtime's digest is malformed or listed twice |
 | `stage <name>: <reason>`, `stage runtime <digest>: <reason>` | No medium yields the file or the runtime image |
