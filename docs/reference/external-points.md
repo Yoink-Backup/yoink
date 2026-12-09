@@ -593,9 +593,14 @@ apiVersion: backup.yoink-backup.org/v1alpha2
 kind: BackupTier
 metadata: {name: <tier>}
 spec:
+  captureEvery: 6h
+  planRef: <plan>
+  retentionRef: <retention>
+  restoreTests: [{every: 7d, select: [latest], copies: onlineOnly}]   # of the tier's own points
   externalPoints:
     restoreTests:
-      - {every: 7d, select: [latest]}   # a restore test of the newest listed point, once per slot
+      # a restore test of the newest listed point, once per slot
+      - {every: 7d, select: [latest], copies: onlineOnly}
 ```
 
 The coordinator creates one restore test per rule and slot, of the DataSet's `status.external.newestPoint`, and

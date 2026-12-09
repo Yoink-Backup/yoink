@@ -525,7 +525,7 @@ A failed step, Backup and procedure Restore each name a class of the platform's 
 | `ToolFailed` | The tool's failure |
 | `PlatformError` | The platform's own failure |
 
-What only the tool's words tell apart, a procedure action declares:
+What only the tool's words tell apart, a step of a procedure's action declares:
 
 ```yaml
 failures: [{class: AuthenticationFailed, pattern: "password authentication failed"}]

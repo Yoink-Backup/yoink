@@ -112,7 +112,7 @@ spec:
   captureEvery: 6h
   planRef: <plan>
   retentionRef: <retention>
-  restoreTests: [...]
+  restoreTests: [{every: 7d, select: [latest], copies: onlineOnly}]
   compression:
     default: {algorithm: zstd, level: 3}
     algorithms: [zstd, none]
