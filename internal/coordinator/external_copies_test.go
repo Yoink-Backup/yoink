@@ -758,6 +758,58 @@ func TestAnExposureTheStepsAndTheListingBothSawCountsOnce(t *testing.T) {
 	}
 }
 
+// A copy whose release has started is never ended for exposure: its maker shows no access list for a copy it is
+// deleting, so a listing during the release counts the copy exposed until it is gone, and ending the restore would
+// start the release that already runs. Whether the release still runs or has ended when the coordinator next judges
+// the copy, the restore keeps its verdict (stg, 2026-12-09: a verified drill failed TargetNotIsolated a minute after a
+// listing caught its copy being deleted).
+func TestACopyWhoseReleaseStartedIsNotEndedForExposure(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("release ended %v", ended), func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
+			e.restricts()
+			e.move()
+			e.listed()
+			e.move()
+			restricted := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true, Created: e.now.Add(-time.Minute),
+				ExposedSeconds: 37, ExposedUntil: e.now, Outputs: map[string]string{"host": "203.0.113.7"}}
+			e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &restricted}))
+			e.move()
+			e.end("verify", true, "")
+			if st := e.move(); stepState(st, "release") != api.Running {
+				t.Fatalf("the release: %+v", st.Steps)
+			}
+			// a listing while the maker deletes the copy shows it public without its access list
+			e.pass()
+			e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+			e.pass()
+			opened := e.now
+			if open := e.openCopies(); len(open) != 1 || open[0].ObservedExposedSince != stamp(opened) {
+				t.Fatalf("the observation: %+v", open)
+			}
+			if ended {
+				e.now = opened.Add(4 * time.Second)
+				e.end("release-1", true, "")
+			}
+			e.now = opened.Add(61 * time.Second)
+			st := e.move()
+			if st.External.ExposedRelease != "" || stepState(st, "verify") != api.Succeeded {
+				t.Fatalf("a copy under release, judged past the minute: %q %+v %+v", st.cause(), st.Steps, st.External)
+			}
+			if !ended {
+				if stepState(st, "release") != api.Running || st.Phase != api.Running {
+					t.Fatalf("the running release: %s %+v", st.Phase, st.Steps)
+				}
+				e.end("release-1", true, "")
+				st = e.move()
+			}
+			if st.Phase != api.Succeeded || st.Conditions[0].Reason != "Verified" || st.External.Released == "" {
+				t.Fatalf("the outcome: %s %q %+v", st.Phase, st.cause(), st.External)
+			}
+		})
+	}
+}
+
 // listsCopyACLs lets the fake provider's list action show the copies restores made and, with a step for each listed
 // copy, each one's access list.
 func listsCopyACLs(spec map[string]any) {
