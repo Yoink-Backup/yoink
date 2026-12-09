@@ -24,22 +24,25 @@ func obj(kind, ns, name string, spec, status map[string]any) *unstructured.Unstr
 	return u
 }
 
-func TestOnlyACapturedRunOfARegisteredBoundDataSetIsSealable(t *testing.T) {
+// A capture's stream server stores the artifacts while the steps write them, and the seal writes the point after the
+// capture: a Backup that is capturing or captured is sealable, one that ended is not.
+func TestOnlyACapturingOrCapturedRunOfARegisteredBoundDataSetIsSealable(t *testing.T) {
 	ds := obj("DataSet", "shop", "orders", map[string]any{"procedureRef": map[string]any{"name": "postgres"}}, map[string]any{"enrollment": map[string]any{"state": "Registered", "tier": "t1"}})
 	held := obj("DataSet", "shop", "held", map[string]any{"procedureRef": map[string]any{"name": "postgres"}}, map[string]any{"enrollment": map[string]any{"state": "Held", "tier": "t1"}})
 	captured := obj("Backup", "shop", "orders-1", map[string]any{"dataSetRef": map[string]any{"name": "orders"}}, map[string]any{"phase": api.RunCaptured})
 	running := obj("Backup", "shop", "orders-2", map[string]any{"dataSetRef": map[string]any{"name": "orders"}}, map[string]any{"phase": api.RunRunning})
+	failed := obj("Backup", "shop", "orders-3", map[string]any{"dataSetRef": map[string]any{"name": "orders"}}, map[string]any{"phase": "Failed"})
 	heldRun := obj("Backup", "shop", "held-1", map[string]any{"dataSetRef": map[string]any{"name": "held"}}, map[string]any{"phase": api.RunCaptured})
 	tier := obj("BackupTier", "", "t1", map[string]any{"captureEvery": "6h"}, nil)
 	k := KubeSealable{Dyn: sealAPI.Dynamic(dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		api.DataSets: "DataSetList", api.Backups: "BackupList", api.BackupTiers: "BackupTierList",
-	}, ds, held, captured, running, heldRun, tier))}
-	for _, backup := range []string{"orders-1", ""} {
+	}, ds, held, captured, running, failed, heldRun, tier))}
+	for _, backup := range []string{"orders-1", "orders-2", ""} {
 		if err := k.Sealable(t.Context(), "shop", "orders", backup); err != nil {
 			t.Fatalf("captured run %q: %v", backup, err)
 		}
 	}
-	for _, c := range []struct{ ds, backup string }{{"orders", "orders-2"}, {"orders", "missing"}, {"held", "held-1"}, {"held", ""}} {
+	for _, c := range []struct{ ds, backup string }{{"orders", "orders-3"}, {"orders", "missing"}, {"held", "held-1"}, {"held", ""}} {
 		if err := k.Sealable(t.Context(), "shop", c.ds, c.backup); err == nil {
 			t.Fatalf("sealed %s/%s", c.ds, c.backup)
 		}

@@ -45,6 +45,8 @@ type fakeEngine struct {
 	fail       string
 	// outputs are the string outputs a step's container reports, by a part of its name, as fail names it
 	outputs map[string]map[string]string
+	// read is what each step's container read on its standard input: its length and SHA-256
+	read map[string]string
 }
 
 func (f *fakeEngine) Pull(_ context.Context, ref string) error {
@@ -87,16 +89,28 @@ func (f *fakeEngine) env(c replay.Container) {
 	f.envs[c.Name] = b.String()
 }
 
-func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, _, stderr io.Writer) (int, error) {
+func (f *fakeEngine) Run(_ context.Context, c replay.Container, stdin io.Reader, _, stderr io.Writer) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, c)
+	if stdin != nil {
+		// a step that reads an artifact reads it whole, as its runner checks it
+		h := sha256.New()
+		n, err := io.Copy(h, stdin)
+		if err != nil {
+			return 0, err
+		}
+		if f.read == nil {
+			f.read = map[string]string{}
+		}
+		f.read[c.Name] = fmt.Sprintf("%d sha256:%x", n, h.Sum(nil))
+	}
 	f.env(c)
 	if f.fail != "" && strings.Contains(c.Name, "-"+f.fail+"-") {
 		fmt.Fprintln(stderr, "the tool failed")
 		return 3, nil
 	}
-	if len(c.Args) == 3 && c.Args[0] == "procedure-step" {
+	if len(c.Args) == 4 && c.Args[0] == "procedure-step" && c.Args[3] == "--stdio-streams" {
 		for _, m := range c.Mounts {
 			if m.Target == api.AttemptDir {
 				result := map[string]any{"stepDigest": c.Args[2]}
@@ -152,6 +166,12 @@ type fixture struct {
 
 func newFixture(t *testing.T, edit func([]*unstructured.Unstructured)) fixture {
 	t.Helper()
+	return newFixtureWith(t, edit, map[string]string{"database.dump": "PGDMP stand-in", "database.json": `{"format":2}`})
+}
+
+// newFixtureWith is a fixture whose point holds files.
+func newFixtureWith(t *testing.T, edit func([]*unstructured.Unstructured), files map[string]string) fixture {
+	t.Helper()
 	objs := rendered(t, "testdata/database-catalog.yaml")
 	if edit != nil {
 		edit(objs)
@@ -163,7 +183,7 @@ func newFixture(t *testing.T, edit func([]*unstructured.Unstructured)) fixture {
 		t.Fatal(err)
 	}
 	var evidence []procedure.Input
-	for name, body := range map[string]string{"database.dump": "PGDMP stand-in", "database.json": `{"format":2}`} {
+	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(point, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -649,5 +669,34 @@ func TestAReplayThatRestoredNothingSaysSo(t *testing.T) {
 	code, out, _ = f.replay(t, engine)
 	if report := replaytest.ReadReport(t, out); code != 0 || report.Outcome != replay.Succeeded {
 		t.Fatalf("exit %d, %+v", code, report)
+	}
+}
+
+// A replay feeds each step that reads an artifact from the point's tar, as a Restore's stream server feeds it from the
+// repository: its directory never holds a copy of the artifact, only the files a capture step wrote into /point itself.
+func TestAReplayStreamsEachArtifactFromThePointsTar(t *testing.T) {
+	dump := strings.Repeat("PGDMP rows ", 3<<20)
+	f := newFixtureWith(t, nil, map[string]string{"database.dump": dump, "database.json": `{"format":2}`})
+	engine := &fakeEngine{}
+	code, out, work := f.replay(t, engine, "--keep")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	report := replaytest.ReadReport(t, out)
+	want := fmt.Sprintf("%d sha256:%x", len(dump), sha256.Sum256([]byte(dump)))
+	// restore-4 of the fixture's procedure reads the dump on its standard input
+	readers := 0
+	for name, got := range engine.read {
+		if got != want {
+			t.Errorf("%s read %s, not the dump", name, got)
+		}
+		readers++
+	}
+	if readers != 1 {
+		t.Fatalf("%d steps read the dump: %v", readers, engine.read)
+	}
+	entries, err := os.ReadDir(filepath.Join(report.Directory, "point"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "database.json" {
+		t.Fatalf("the replay's point holds %v (%v) under %s", entries, err, work)
 	}
 }

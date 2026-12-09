@@ -156,6 +156,12 @@ procedureCatalog:
 variables. An artifact is a file of the point, below `/point`. Steps hand each other
 working files below `/work`.
 
+!!! note
+    An artifact a capture step writes on its standard output streams into the seal while the step writes it, and a
+    restore or verify step reads it on its standard input while the fetch reads it from the repository: no volume
+    holds it, however large it is. A file a step writes into `/point` itself, as `capture.sql` writes the database's
+    metadata, lies whole on the run's volume, so keep such files small.
+
 ## 5. Capture
 
 The capture steps write the point. Each step is one command, `exec`, in the procedure's runtime.

@@ -32,8 +32,12 @@ type SealInput struct {
 	// Outputs are the capture steps' string outputs, which the manifest records for the point's restores
 	// (repository.OutputCheckPrefix); short words only.
 	Outputs map[string]string
-	// Compression is how the seal compresses the point's chunks (chunks.go); the zero value is the default.
+	// Compression is how the seal compresses the point's chunks (chunks.go); the zero value is the default. A capture
+	// whose steps streamed their artifacts keeps the compression its stream server chose.
 	Compression repository.Compression
+	// Records is the directory of the capture's stream server's records (ServeCapture): the run it began, which the
+	// seal continues, and each streamed artifact's chunks; empty, or a directory without a run, when no step streamed.
+	Records string
 }
 
 // Sealed names the point a seal wrote: its ID (the manifest's SHA-256), its repository run and its files' size.
@@ -44,19 +48,35 @@ type Sealed struct {
 }
 
 // Seal writes a captured point to the repository: every file of the point as chunks in the objects repository
-// (chunks.go), one encrypted tar of the frozen catalog, the chunk index and the steps'
-// evidence, then the manifest. A file whose length or digest differs from its step's report, or a
-// reported file that is missing, ends the seal before the manifest, so no point exists.
+// (chunks.go), the artifacts the capture's stream server stored already by its records, one encrypted tar of the frozen
+// catalog, the chunk index and the steps' evidence, then the manifest. A file whose length or digest differs from its
+// step's report, or a reported file that is neither in the point nor recorded so, ends the seal before the manifest, so
+// no point exists.
 func (j *Job) Seal(ctx context.Context, in SealInput) (Sealed, error) {
 	started := j.Now().UTC()
+	run, records, err := streamRecords(in.Records)
+	if err != nil {
+		return Sealed{}, at("records", err)
+	}
+	req := broker.Begin{DataSet: j.DataSet, Kind: api.KindBackup, DataSetKind: repository.KindProcedure, Backup: in.Backup}
+	if run != nil {
+		// the run the stream server began, whose start bounds which chunks it reused
+		req.Run, in.Compression = run.Run, run.Compression
+		if t, err := repository.RunTime(run.Run); err == nil {
+			started = t
+		}
+	}
 	var begin broker.BeginAnswer
-	if err := j.Broker.Post(ctx, "/v1/begin", broker.Begin{DataSet: j.DataSet, Kind: api.KindBackup, DataSetKind: repository.KindProcedure, Backup: in.Backup}, &begin, answerLimit); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/begin", req, &begin, answerLimit); err != nil {
 		return Sealed{}, err
 	}
-	return j.seal(ctx, begin, in, started)
+	if run != nil && begin.Run != run.Run {
+		return Sealed{}, at("begin", fmt.Errorf("the broker began run %s, not the stream server's %s", begin.Run, run.Run))
+	}
+	return j.seal(ctx, begin, in, records, started)
 }
 
-func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, started time.Time) (Sealed, error) {
+func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, records []repository.ChunkIndex, started time.Time) (Sealed, error) {
 	if in.Chain != nil {
 		if err := in.Chain.Validate(); err != nil {
 			return Sealed{}, at("chain", err)
@@ -79,12 +99,28 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		return Sealed{}, at("point", err)
 	}
 	expected := map[string]procedure.Input{}
+	var adopted []repository.ChunkIndex
 	for _, e := range in.Evidence {
 		rel, ok := strings.CutPrefix(e.Path, "/point/")
-		if !ok || !slices.Contains(files, rel) {
+		if !ok {
 			return Sealed{}, at("evidence", fmt.Errorf("reported file %s is not in the point", e.Path))
 		}
-		expected[rel] = e
+		if slices.Contains(files, rel) {
+			expected[rel] = e
+			continue
+		}
+		// a streamed artifact: the record of the stream that took exactly what its step wrote
+		i := slices.IndexFunc(records, func(r repository.ChunkIndex) bool {
+			f := r.Files[0]
+			return f.Path == rel && f.Size == e.Bytes && f.Digest == e.Digest
+		})
+		if i < 0 {
+			return Sealed{}, at("evidence", fmt.Errorf("reported file %s is neither in the point nor stored by its stream", e.Path))
+		}
+		adopted = append(adopted, records[i])
+	}
+	if len(files) == 0 && len(adopted) == 0 {
+		return Sealed{}, at("point", errors.New("the point holds no file"))
 	}
 	compression := in.Compression
 	if compression.Algorithm == "" {
@@ -99,7 +135,7 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if err != nil {
 		j.Log.Warn("the newest point's chunk index is unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
 	}
-	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, previousChunks, compression)
+	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, adopted, previousChunks, compression)
 	if err != nil {
 		return Sealed{}, err
 	}
@@ -137,7 +173,7 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		Kind: repository.KindProcedure, DataSet: repository.DataSet{Cluster: begin.Cluster, Namespace: begin.Namespace, Name: j.DataSet},
 		Run: begin.Run, Tier: j.Tier, IntervalSeconds: int64(j.Interval / time.Second), Started: started, Finished: j.Now().UTC(),
 		Program: j.Version, Recipients: begin.Recipients, Payload: payload,
-		Checks: map[string]string{"catalog": fmt.Sprintf("sha256:%x", sha256.Sum256(in.Catalog)), "files": fmt.Sprint(len(files)), "backup": in.Backup},
+		Checks: map[string]string{"catalog": fmt.Sprintf("sha256:%x", sha256.Sum256(in.Catalog)), "files": fmt.Sprint(len(stored.index.Files)), "backup": in.Backup},
 	}
 	if in.Chain != nil {
 		m.Checks[repository.ChainFromCheck], m.Checks[repository.ChainToCheck] = in.Chain.From, in.Chain.To
@@ -174,7 +210,7 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if err := repository.Commit(ctx, m, commit); err != nil {
 		return Sealed{}, at("commit", err)
 	}
-	j.Log.Info("point sealed", "dataSet", j.DataSet, "backup", in.Backup, "run", begin.Run, "point", point, "files", len(files),
+	j.Log.Info("point sealed", "dataSet", j.DataSet, "backup", in.Backup, "run", begin.Run, "point", point, "files", len(stored.index.Files),
 		"chunks", len(stored.index.Chunks), "chunksStored", stored.stored, "storedBytes", stored.storedBytes, "compression", compression.String())
 	var size int64
 	for _, e := range evidence {
@@ -183,8 +219,8 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	return Sealed{Point: point, Run: begin.Run, Bytes: size}, nil
 }
 
-// pointFiles lists the point's regular files in a stable order. Anything else (a link, a device) is refused: a point
-// holds only what the steps wrote.
+// pointFiles lists the files the steps wrote into the point's directory in a stable order. Anything else (a link, a
+// device) is refused: a point holds only what the steps wrote.
 func pointFiles(root *os.Root) ([]string, error) {
 	var files []string
 	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
@@ -200,9 +236,6 @@ func pointFiles(root *os.Root) ([]string, error) {
 		return nil
 	})
 	slices.Sort(files)
-	if err == nil && len(files) == 0 {
-		err = errors.New("the point holds no file")
-	}
 	return files, err
 }
 

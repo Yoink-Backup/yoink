@@ -25,7 +25,8 @@ Each step runs in its own container of its runtime's upstream image, by digest, 
 | The step gets | Where |
 | --- | --- |
 | The step's plan, the runtime's files and its environment | In the container |
-| The point's files | `/point` |
+| The artifact it reads (`stdin`) | Its standard input, read from the point's tar as it runs |
+| The files the capture steps wrote into `/point` themselves | `/point` |
 | A work directory shared by every step | `/work` |
 | Its binding's files | `/bindings/<name>/` |
 
@@ -36,6 +37,8 @@ read-only root file system, without capabilities.
 
 1. It reads the `.manifest.json` the restore wrote beside the point, or the manifest `--manifest <file>` names.
 2. It checks the point's catalog and every file against the manifest and the point's evidence before any step runs.
+   It writes the files the capture steps wrote into `/point` themselves to its directory; the artifacts stay in the
+   tar, from which each step reads its own on its standard input, so the workstation holds no second copy of one.
 3. It works in a new directory of `--in`. Each step has an hour, or the deadline `--step-timeout <duration>` gives,
    such as `--step-timeout 3h` for a large dump.
 4. When it ends, the directory keeps `report.json` and each step's standard error (`logs/<phase>-<n>.log`) and loses

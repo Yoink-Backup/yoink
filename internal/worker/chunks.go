@@ -34,15 +34,66 @@ type chunked struct {
 	storedBytes, fileBytes int64
 }
 
-// storeChunks chunks every file, in the order given, checking each against its step's report where a step made one.
+// storeChunks stores a seal's files: first the streamed artifacts the stream server stored already (adopted), then
+// every file of root, in the order given, each checked against its step's report where a step made one.
 func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, root *os.Root, files []string,
-	expected map[string]procedure.Input, previous *repository.ChunkIndex, compression repository.Compression) (chunked, error) {
+	expected map[string]procedure.Input, adopted []repository.ChunkIndex, previous *repository.ChunkIndex, compression repository.Compression) (chunked, error) {
+	s, err := j.newChunkStore(ctx, begin, recipients, previous, compression)
+	if err != nil {
+		return chunked{}, err
+	}
+	defer s.close()
+	for _, r := range adopted {
+		s.adopt(r)
+		f := r.Files[0]
+		s.out.evidence = append(s.out.evidence, procedure.Input{Path: "/point/" + f.Path, Bytes: f.Size, Digest: f.Digest})
+	}
+	for _, rel := range files {
+		f, err := root.Open(rel)
+		if err != nil {
+			return chunked{}, at("chunks", err)
+		}
+		stored, err := s.file(f, rel)
+		f.Close()
+		if err != nil {
+			return chunked{}, err
+		}
+		if want, ok := expected[rel]; ok && (stored.Size != want.Bytes || stored.Digest != want.Digest) {
+			return chunked{}, step{"evidence", fmt.Errorf("%s differs from what its step reported", want.Path)}
+		}
+		s.out.index.Files = append(s.out.index.Files, stored)
+		s.out.evidence = append(s.out.evidence, procedure.Input{Path: "/point/" + rel, Bytes: stored.Size, Digest: stored.Digest})
+	}
+	if err := s.drain(); err != nil {
+		return chunked{}, err
+	}
+	// what the run stored itself, its stream server's chunks included, and did not reuse of the newest point
+	reused := map[string]bool{}
+	if previous != nil {
+		for _, c := range previous.Chunks {
+			reused[c.ID] = true
+		}
+	}
+	for _, c := range s.out.index.Chunks {
+		s.out.fileBytes += c.Size
+		if !reused[c.ID] {
+			s.out.stored++
+			s.out.storedBytes += c.StoredSize
+		}
+	}
+	return *s.out, nil
+}
+
+// newChunkStore starts the chunk store of a seal's run: it may reuse the chunks of previous, the data set's newest
+// point's index, whose stored copies stay locked beyond the run's retention.
+func (j *Job) newChunkStore(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, previous *repository.ChunkIndex,
+	compression repository.Compression) (*chunkStore, error) {
 	if len(begin.ChunkKey) == 0 {
-		return chunked{}, at("chunks", errors.New("the broker named no chunker key"))
+		return nil, at("chunks", errors.New("the broker named no chunker key"))
 	}
 	runStart, err := repository.RunTime(begin.Run)
 	if err != nil {
-		return chunked{}, at("chunks", err)
+		return nil, at("chunks", err)
 	}
 	held := map[string]repository.Chunk{}
 	if previous != nil && previous.Chunker == repository.ChunkerName {
@@ -52,33 +103,33 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 			}
 		}
 	}
-	out := chunked{index: repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: make([]repository.ChunkedFile, 0, len(files))}}
-	s := chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, held: held, place: map[string]int{}, out: &out}
+	out := &chunked{index: repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}}
+	s := &chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, held: held, place: map[string]int{}, out: out}
 	s.ctx, s.cancel = context.WithCancel(ctx)
-	defer s.cancel()
 	s.slots = make(chan struct{}, j.objectWorkers())
-	for _, rel := range files {
-		f, err := s.file(root, rel, expected)
-		if err != nil {
-			s.wg.Wait()
-			return chunked{}, errors.Join(err, s.failure())
-		}
-		out.index.Files = append(out.index.Files, f)
-	}
-	if err := s.flush(); err != nil {
-		s.wg.Wait()
-		return chunked{}, errors.Join(err, s.failure())
-	}
+	return s, nil
+}
+
+// drain hands the gathered batch to a worker and waits until every chunk queued so far is stored; it answers the
+// store's first failure, after which it stores nothing more.
+func (s *chunkStore) drain() error {
+	err := s.flush()
 	s.wg.Wait()
-	if err := s.failure(); err != nil {
-		return chunked{}, err
+	if err := errors.Join(err, s.failure()); err != nil {
+		return err
 	}
-	for _, c := range out.index.Chunks {
+	for _, c := range s.out.index.Chunks {
 		if c.ID == "" {
-			return chunked{}, at("chunks", errors.New("a chunk was not stored"))
+			return at("chunks", errors.New("a chunk was not stored"))
 		}
 	}
-	return out, nil
+	return nil
+}
+
+// close ends the store's workers.
+func (s *chunkStore) close() {
+	s.cancel()
+	s.wg.Wait()
 }
 
 // chunkStore stores a seal's chunks on the Job's object workers, each holding one chunk and its sealed copy.
@@ -108,16 +159,11 @@ func (s *chunkStore) failure() error {
 	return s.err
 }
 
-// file chunks one file and starts storing the chunks this run does not hold yet.
-func (s *chunkStore) file(root *os.Root, rel string, expected map[string]procedure.Input) (repository.ChunkedFile, error) {
-	f, err := root.Open(rel)
-	if err != nil {
-		return repository.ChunkedFile{}, at("chunks", err)
-	}
-	defer f.Close()
+// file chunks one file read from r and starts storing the chunks this run does not hold yet.
+func (s *chunkStore) file(r io.Reader, rel string) (repository.ChunkedFile, error) {
 	whole := sha256.New()
 	file := repository.ChunkedFile{Path: rel, Chunks: []int{}}
-	c := repository.NewChunker(io.TeeReader(f, whole), s.begin.ChunkKey)
+	c := repository.NewChunker(io.TeeReader(r, whole), s.begin.ChunkKey)
 	for {
 		data, err := c.Next()
 		if errors.Is(err, io.EOF) {
@@ -143,7 +189,6 @@ func (s *chunkStore) file(root *os.Root, rel string, expected map[string]procedu
 		n := s.add(h)
 		s.place[key] = n
 		file.Chunks = append(file.Chunks, n)
-		s.out.fileBytes += int64(len(data))
 		if held {
 			continue
 		}
@@ -152,11 +197,6 @@ func (s *chunkStore) file(root *os.Root, rel string, expected map[string]procedu
 		}
 	}
 	file.Digest = fmt.Sprintf("sha256:%x", whole.Sum(nil))
-	e := procedure.Input{Path: "/point/" + rel, Bytes: file.Size, Digest: file.Digest}
-	if want, ok := expected[rel]; ok && (e.Bytes != want.Bytes || e.Digest != want.Digest) {
-		return repository.ChunkedFile{}, step{"evidence", fmt.Errorf("%s differs from what its step reported", want.Path)}
-	}
-	s.out.evidence = append(s.out.evidence, e)
 	return file, nil
 }
 
@@ -221,8 +261,6 @@ func (s *chunkStore) flush() error {
 			n := batch[k].n
 			c.SHA256, c.Size = s.out.index.Chunks[n].SHA256, s.out.index.Chunks[n].Size
 			s.out.index.Chunks[n] = c
-			s.out.stored++
-			s.out.storedBytes += c.StoredSize
 		}
 	}()
 	return nil

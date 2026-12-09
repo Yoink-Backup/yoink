@@ -52,7 +52,7 @@ func (r *Runner) reconcileBeside(ctx context.Context, restore *unstructured.Unst
 		return err
 	}
 	point := spec.RecoveryPointRef.ID
-	done, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, point, len(declared.Evidence), &status)
+	done, err := r.fetchPoint(ctx, restore, c, spec.DataSetRef.Name, point, len(declared.Evidence), &status)
 	if err != nil || !done {
 		return r.restoreError(ctx, restore, status, err)
 	}

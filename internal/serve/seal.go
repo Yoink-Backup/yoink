@@ -16,7 +16,7 @@ import (
 
 // sealPoint runs a coordinator's seal Job: it writes the captured point and reports the sealed run as the container's
 // termination message, which the coordinator records on the Backup.
-func sealPoint(ctx context.Context, job *worker.Job, backup, point, dir string) error {
+func sealPoint(ctx context.Context, job *worker.Job, backup, point, dir, records string) error {
 	if backup == "" {
 		return errors.New("worker seal needs --backup")
 	}
@@ -49,7 +49,7 @@ func sealPoint(ctx context.Context, job *worker.Job, backup, point, dir string) 
 	if err := json.Unmarshal(raw, &compression); err != nil {
 		return fmt.Errorf("compression.json: %w", err)
 	}
-	sealed, sealErr := job.Seal(ctx, worker.SealInput{Backup: backup, Point: point, Catalog: catalog, Evidence: evidence, Chain: chain, Outputs: outputs, Compression: compression})
+	sealed, sealErr := job.Seal(ctx, worker.SealInput{Backup: backup, Point: point, Catalog: catalog, Evidence: evidence, Chain: chain, Outputs: outputs, Compression: compression, Records: records})
 	var report api.StepReport
 	if sealErr != nil {
 		report = failedReport(sealErr)

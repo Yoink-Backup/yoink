@@ -78,7 +78,8 @@ commands' contract):
 
 The Job and its Pod carry the label `yoink-backup.org/data-set` with the DataSet's name, so the namespace's network
 policies can give one DataSet's steps what they reach and no other's. A run volume (`--storage-class`,
-`--run-volume`) holds `/point` and `/work` across the steps.
+`--run-volume`) holds `/work` and the files the steps write into `/point` themselves across the steps. An artifact
+never lies on it: it streams ([streams](#streams)).
 
 ### Step Pods
 
@@ -97,7 +98,7 @@ binding, account and network) run in one Job:
 | Binds nothing | With the steps around it, whatever they bind. It mounts none of the binding's credentials |
 | Has another binding, account or network than the step before | In a new Pod |
 | Reads what a step of its group produces (an earlier capture step's output) | In a new Pod: its document is frozen before the group starts |
-| The seal, the fetch, the target | Always in Pods of their own |
+| The seal, the fetch, the capture's stream server, the target | Always in Pods of their own |
 
 Only the steps that bind receive the binding's credentials, and the dispatcher refuses any credential in another
 step's container. A credential is never mounted at, below or above a directory the Pod's steps share (`/work`,
@@ -109,15 +110,40 @@ volume is still attached.
 ### Seal
 
 Once every capture step succeeded, a seal Job runs the platform's program alone in the DataSet's namespace as
-`yoink-seal`, the only account the broker lets write procedure points, and only for a Backup that finished its
-capture.
+`yoink-seal`, the only account the broker lets write procedure points, and only for a Backup that is capturing or
+finished its capture.
 
-1. It checks every reported file against its step's length and SHA-256. A mismatch leaves no manifest.
+1. It continues the run the capture's stream server began. Of each artifact it takes the stream's record whose bytes
+   are exactly what its step reported, length and SHA-256, and it chunks every file the steps wrote into `/point`
+   themselves, checked against its step's report where a step made one. A reported file that is neither, or a
+   mismatch, leaves no manifest.
 2. It writes one encrypted `yoink-point-tar` payload of `catalog.json` (the frozen declarations), `evidence.json` and
    `point/`, and its manifest of kind `procedure`, through the broker's presigned grants.
 3. The run volume is deleted once the point is sealed.
 
 `--offline restore` writes the point as a `.tar`.
+
+### Streams
+
+An artifact, a capture step's standard output, never lies on a volume: it streams into the seal while the step writes
+it, and out of the repository while a restore, verify or into step reads it on its standard input. So a run's volume
+needs room for `/work` and the small files steps write into `/point` themselves, whatever the size of the data set.
+
+| Fact | Detail |
+| --- | --- |
+| Capture | Before the first capture step of a procedure whose capture writes an artifact, the coordinator starts the capture's stream server: a Job of `yoink-seal` (`worker stream`) that begins the run with the broker, cuts each stream into chunks as the seal does, stores each chunk the run and the data set's newest point lack, and keeps a record of the file's chunks (about 300 bytes per MiB) in the run volume's `stream-records`, which no step mounts. The seal removes it once the capture ended |
+| Restore | The fetch Job's init container `fetch` checks the point against its file list and writes the files the capture steps wrote into `/point` themselves. Its container `serve` (`worker serve`) then gives each step the artifact it reads: the chunks read a few ahead from the repository, each checked against the point's index before it reaches the step, and the whole file against its SHA-256 before its last bytes do. The Restore's end removes it |
+| Meeting | A step and its run's server meet in the run volume's `streams` (`/run/yoink/streams`) through a named pipe per stream, with a request and a result file. A named pipe joins processes of one node only, so every Pod of the run that mounts the run volume requires the server Pod's node (a Pod affinity on `kubernetes.io/hostname`), and the run volume's StorageClass must be one whose file system holds named pipes, as a block volume with a Linux file system does |
+| Memory | The pipe holds the kernel's pipe buffer, the chunker a largest chunk twice (16 MiB) and each of the stream server's object workers a batch of at most 8 MiB and its sealed copy. A slow repository holds the step's program back instead of filling memory; a restore stream holds four chunks ahead |
+| A step fails | Its stream ends. The server's record of it is never part of a point: the step reports no result, the run fails, and the seal takes only a record whose bytes a step reported |
+| The server fails | A chunk the repository does not take ends the stream: the step's program is killed at once and the step fails with the server's reason. A capture's stream server that ended fails the Backup, and a fetch whose server ended fails the Restore |
+| A restore stream breaks | A stream that breaks, ends early, holds more or brings other bytes than the point's record kills the step's program before it sees the end of its input, and the step fails (`VerifyMismatch`) |
+| A step reads part | A step that ends before it read all of its artifact fails as `ToolFailed`, unless its `stdin` declares `partial: true`, as `pg_restore --list` needs |
+
+!!! warning
+    A restore step's program starts before its artifact was read whole. Every byte it reads was checked against the
+    point's index, but a point found broken in the middle of a stream fails the step after its program may have
+    written part of it into its target: a drill's private target, or the store an `into` or `recover` writes.
 
 ### Buckets
 
@@ -166,7 +192,8 @@ from when the steps became due fails the run as `InputMissing`, not as `InvalidD
 
 | Declaration | What it does |
 | --- | --- |
-| A step's `stdout` | Names one artifact (capture only), `discard: true`, or a `file` of `/work` (every phase but `prepare`), which the later steps of its run read. The file appears whole only after the command succeeded, and never replaces an existing one |
+| A step's `stdout` | Names one artifact (capture only), which streams into the seal ([streams](#streams)), `discard: true`, or a `file` of `/work` (every phase but `prepare`), which the later steps of its run read. The file appears whole only after the command succeeded, and never replaces an existing one |
+| A step's `stdin` | Names one artifact a restore, verify, into or extra step reads, from the fetch's stream; `partial: true` lets it end before the artifact's end |
 | A capture step's string `outputs` (`{type: string, file: /work/<name>}`) | Its later capture steps' `$(point.outputs.<name>)`. The seal records them in the point's manifest as the checks `output/<name>`, so every restore, verify and into step of the point reads them too, such as the ID of the native run a tool's own restore needs |
 | An action's `writablePaths` | Each an empty directory of the step's own container, never one of the step runner's. A step's root file system is read-only; `/work` and `/tmp` are always writable |
 | An action's `seedFromImage` | For a writable path that must hold what the step's image ships there, such as the configuration directory a tool renders into beside its own files. Before the step starts, a container of the step's own image copies that directory (files with their modes, directories and symbolic links) into the empty directory, which the step then mounts in its place. What the step's user may not read is left out, since the step could not read it in place either. Nothing crosses images, and a seeded directory is always one of the step's `writablePaths` |
@@ -185,6 +212,7 @@ and optional `requests`, none above its limit (an omitted request is its limit).
 | A step's runtime container and a target service with `resources` | Exactly that size, which the dispatcher holds a step's Job to |
 | The same without a declaration | The coordinator's defaults: 1 CPU and 2 GiB, 100m and 256 MiB requested |
 | The seal, fetch, claim and install containers | Fixed sizes of their own |
+| The capture's stream server and the fetch's `serve` | The seal's and the fetch's size, beside the steps they serve: a namespace's quota holds them and a step at once |
 
 Every container is bounded in CPU and memory, as a namespace whose quota bounds `limits.cpu` and `limits.memory`
 requires. A Restore of a point runs at the sizes it was captured with, since the catalog froze them; a point whose
@@ -234,9 +262,10 @@ modes `beside` and `recover` are described with [restore admission](procedure-re
 
 1. **Catalog.** The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`, its own identity
    only).
-2. **Fetch.** A fetch Job as `yoink-fetch` restores the point onto a Restore-owned run volume. The broker grants the
-   point only while an unfinished Restore of the DataSet names it, and the fetch checks the manifest, the catalog and
-   every captured file against the steps' evidence.
+2. **Fetch.** A fetch Job as `yoink-fetch` checks the manifest, the catalog and every captured file's record against
+   the steps' evidence, writes the files the capture steps wrote into `/point` themselves onto a Restore-owned run
+   volume, and then serves the point's artifacts to the steps that read them ([streams](#streams)). The broker grants
+   the point only while an unfinished Restore of the DataSet names it.
 3. **Prepare.** A procedure's optional [`prepare` steps](#prepare-steps) run beside the fetch, before the target.
 4. **Target.** The target needs nothing of the point, so it starts while the fetch runs. The coordinator starts the
    target profile's private services (`ClusterRecoveryService`: a runtime, generated credentials, a request-scoped

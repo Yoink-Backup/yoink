@@ -1035,8 +1035,9 @@ type ProcedureStepRuntimeRef struct {
 // ---
 // ProcedureStepStdin is a part of the BackupProcedure schema.
 type ProcedureStepStdin struct {
-	// The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-	// against the point's records while it feeds it.
+	// The name of the artifact (spec.artifacts) whose file the step reads, as it streams from the repository; the runner
+	// checks its length and SHA-256 against the point's records while it feeds it, and ends the step's program before it
+	// sees the end of an input that differs.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
@@ -1051,7 +1052,7 @@ type ProcedureStepStdin struct {
 // ProcedureStepStdout is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`[has(self.artifact), has(self.discard), has(self.file)].filter(x, x).size() == 1`,message=`Choose one output artifact, one file of /work or discard.`
 type ProcedureStepStdout struct {
-	// The file artifact of the point the output becomes.
+	// The file artifact of the point the output becomes, which streams into the seal while the step writes it.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
@@ -1366,7 +1367,9 @@ type BackupProcedureArtifactsValue struct {
 	// Permit zero bytes for this file artifact.
 	// +optional
 	AllowEmpty bool `json:"allowEmpty,omitempty"`
-	// The file of the point, which a capture step writes (its stdout) and a restore, verify or into step reads.
+	// The file of the point, which a capture step writes (its stdout) and a restore, verify or into step reads (its
+	// stdin). It streams into the seal while its step writes it and out of the repository while a step reads it, so no
+	// volume holds it.
 	// +kubebuilder:validation:Pattern=`^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
 	// +kubebuilder:validation:MaxLength=512
 	// +required

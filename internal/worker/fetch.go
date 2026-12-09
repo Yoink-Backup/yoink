@@ -1,9 +1,7 @@
 package worker
 
 import (
-	"archive/tar"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
+	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 )
@@ -33,27 +32,24 @@ type Fetched struct {
 	Files int    `json:"files"`
 }
 
-// Fetch restores a sealed procedure point for its restore steps: the broker grants the point an open Restore of the
-// namespace asks for, the manifest must be that point, and every file the capture steps reported must come back with
-// its length and SHA-256. Nothing of a point that fails a check is handed over as complete: the coordinator runs no step
-// on a failed fetch.
+// Fetch prepares a sealed procedure point for its restore steps: the broker grants the point an open Restore of the
+// namespace asks for, the manifest must be that point, and its chunk index must hold every file the capture steps
+// reported, with its length and SHA-256, and no other. The files the capture steps wrote into /point themselves it
+// writes into Dir, each chunk checked; the artifacts a capture step's standard output wrote it leaves to the restore's
+// stream server (ServeRestore), which reads them from the repository while a step reads them, so that the run volume
+// never holds one. Nothing of a point that fails a check is handed over as complete: the coordinator runs no step on a
+// failed fetch.
 func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
-	var answer broker.ReadAnswer
-	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: in.Point}, &answer, answerLimit); err != nil {
-		return Fetched{}, err
-	}
-	if repository.PointID(answer.PointManifest) != in.Point {
-		return Fetched{}, errors.New("the broker answered with another point's manifest")
-	}
-	m, err := repository.ReadManifest(answer.PointManifest)
+	m, contents, err := j.pointContents(ctx, in.Point)
 	if err != nil {
 		return Fetched{}, err
 	}
-	if m.Payload.Format != repository.PointArchive {
-		return Fetched{}, fmt.Errorf("point %s holds %s, no procedure point", in.Point, m.Payload.Format)
-	}
-	id, err := repository.ReadIdentity(answer.Identity)
+	x := contents.Index
+	streamed, err := procedure.StreamedPaths(contents.Catalog)
 	if err != nil {
+		return Fetched{}, failure.Classed(failure.VerifyMismatch, err)
+	}
+	if err := matchesEvidence(x, contents.Evidence); err != nil {
 		return Fetched{}, err
 	}
 	dir, err := os.OpenRoot(in.Dir)
@@ -66,111 +62,99 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 		return Fetched{}, err
 	}
 	defer out.Close()
-	// the archive, decrypted, then its chunk index expanded into the point's files, then unpacked
+	for name, body := range map[string][]byte{repository.CatalogName: contents.Catalog, repository.EvidenceName: contents.Evidence} {
+		if err := out.WriteFile(name, body, 0o640); err != nil {
+			return Fetched{}, err
+		}
+	}
+	chunks := &chunkReader{job: j, point: in.Point}
+	for _, f := range x.Files {
+		if streamed["/point/"+f.Path] {
+			continue
+		}
+		if err := writePointFile(ctx, dir, x, f, chunks.read); err != nil {
+			return Fetched{}, fmt.Errorf("%s: %w", f.Path, err)
+		}
+	}
+	j.Log.Info("point fetched", "dataSet", j.DataSet, "point", in.Point, "run", m.Run, "files", len(x.Files), "streamed", len(streamed))
+	return Fetched{Point: in.Point, Run: m.Run, Files: len(x.Files)}, nil
+}
+
+// pointContents reads the point a Restore of the namespace asks for: its manifest, which must be that point, and its
+// archive's catalog, chunk index and evidence, checked against the manifest.
+func (j *Job) pointContents(ctx context.Context, point string) (*repository.Manifest, *repository.PointContents, error) {
+	var answer broker.ReadAnswer
+	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: point}, &answer, answerLimit); err != nil {
+		return nil, nil, err
+	}
+	if repository.PointID(answer.PointManifest) != point {
+		return nil, nil, errors.New("the broker answered with another point's manifest")
+	}
+	m, err := repository.ReadManifest(answer.PointManifest)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.Payload.Format != repository.PointArchive {
+		return nil, nil, fmt.Errorf("point %s holds %s, no procedure point", point, m.Payload.Format)
+	}
+	id, err := repository.ReadIdentity(answer.Identity)
+	if err != nil {
+		return nil, nil, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	archive, archiveW := io.Pipe()
-	expanded, expandedW := io.Pipe()
-	fetched, expandDone := make(chan error, 1), make(chan error, 1)
+	fetched := make(chan error, 1)
 	go func() {
 		err := repository.Fetch(ctx, j.parts(answer), m, archiveW, id)
 		_ = archiveW.CloseWithError(err)
 		fetched <- err
 	}()
-	chunks := &chunkReader{job: j, point: in.Point}
-	go func() {
-		err := repository.Expand(ctx, archive, expandedW, m.Checks, chunks.read)
-		_ = archive.CloseWithError(errors.New("expanded"))
-		_ = expandedW.CloseWithError(err)
-		expandDone <- err
-	}()
-	files, unpackErr := UnpackPoint(expanded, dir, out, m.Checks)
-	_ = expanded.CloseWithError(errors.New("unpacked"))
-	cancel()
-	expandErr, fetchErr := <-expandDone, <-fetched
-	if unpackErr == nil {
-		unpackErr = errors.Join(fetchErr, expandErr)
+	contents, err := repository.ReadPointArchive(archive, m.Checks)
+	_ = archive.CloseWithError(errors.New("read"))
+	if err = errors.Join(err, <-fetched); err != nil {
+		return nil, nil, failure.Classed(failure.VerifyMismatch, err)
 	}
-	if unpackErr != nil {
-		return Fetched{}, unpackErr
-	}
-	j.Log.Info("point fetched", "dataSet", j.DataSet, "point", in.Point, "run", m.Run, "files", files)
-	return Fetched{Point: in.Point, Run: m.Run, Files: files}, nil
+	return m, contents, nil
 }
 
-// UnpackPoint writes an expanded point archive's files (repository.Expand): catalog.json (checked against the manifest's digest) and evidence.json into
-// out, every point/ file into dir. A name outside these, a second copy of a file, a link or a special file ends the
-// fetch, and so does a file that is missing from the evidence, missing from the point or differs from its evidence.
-func UnpackPoint(r io.Reader, dir, out *os.Root, checks map[string]string) (int, error) {
-	t := tar.NewReader(r)
-	digests := map[string]string{}
-	sizes := map[string]int64{}
+// matchesEvidence checks a point's chunk index against its evidence: each file the evidence lists is the index's with
+// its length and SHA-256, and the index holds no other.
+func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) error {
 	var evidence []procedure.Input
-	files := 0
-	for {
-		h, err := t.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return 0, err
-		}
-		if h.Typeflag != tar.TypeReg || path.Clean(h.Name) != h.Name || strings.HasPrefix(h.Name, "/") {
-			return 0, fmt.Errorf("point archive entry %q is no plain file", h.Name)
-		}
-		var root *os.Root
-		name := h.Name
-		switch {
-		case name == "catalog.json" || name == "evidence.json":
-			root = out
-		case strings.HasPrefix(name, "point/") && len(name) > len("point/"):
-			root, name = dir, strings.TrimPrefix(name, "point/")
-			files++
-		default:
-			return 0, fmt.Errorf("point archive entry %q is neither the catalog, the evidence nor a point file", h.Name)
-		}
-		if d := path.Dir(name); d != "." {
-			if err := root.MkdirAll(d, 0o750); err != nil {
-				return 0, err
-			}
-		}
-		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
-		if err != nil {
-			return 0, err
-		}
-		hash := sha256.New()
-		var body strings.Builder
-		sinks := []io.Writer{f, hash}
-		if h.Name == "evidence.json" {
-			sinks = append(sinks, &body)
-		}
-		n, err := io.Copy(io.MultiWriter(sinks...), t)
-		if err = errors.Join(err, f.Close()); err != nil {
-			return 0, err
-		}
-		digests[h.Name], sizes[h.Name] = fmt.Sprintf("sha256:%x", hash.Sum(nil)), n
-		if h.Name == "evidence.json" {
-			if err := json.Unmarshal([]byte(body.String()), &evidence); err != nil {
-				return 0, fmt.Errorf("evidence.json: %w", err)
-			}
-		}
+	if err := json.Unmarshal(rawEvidence, &evidence); err != nil {
+		return failure.Classed(failure.VerifyMismatch, fmt.Errorf("evidence.json: %w", err))
 	}
-	if catalogDigest := checks["catalog"]; catalogDigest == "" || digests["catalog.json"] != catalogDigest {
-		return 0, errors.New("the point's catalog differs from its manifest")
+	files := map[string]repository.ChunkedFile{}
+	for _, f := range x.Files {
+		files[f.Path] = f
 	}
-	if _, ok := digests["evidence.json"]; !ok {
-		return 0, errors.New("the point has no evidence")
-	}
-	listed := 0
 	for _, e := range evidence {
-		key := "point/" + strings.TrimPrefix(e.Path, "/point/")
-		if digests[key] != e.Digest || sizes[key] != e.Bytes {
-			return 0, fmt.Errorf("%s is missing or differs from its evidence", e.Path)
+		f, ok := files[strings.TrimPrefix(e.Path, "/point/")]
+		if !ok || f.Size != e.Bytes || f.Digest != e.Digest {
+			return failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
 		}
-		listed++
 	}
-	if listed != files {
-		return 0, errors.New("the point holds a file its evidence does not list")
+	if len(evidence) != len(files) || len(files) != len(x.Files) {
+		return failure.Classed(failure.VerifyMismatch, errors.New("the point holds a file its evidence does not list"))
 	}
-	return files, nil
+	return nil
+}
+
+// writePointFile writes one file of a point into dir, each chunk checked and the file against its SHA-256.
+func writePointFile(ctx context.Context, dir *os.Root, x *repository.ChunkIndex, f repository.ChunkedFile, read repository.ChunkReader) error {
+	if d := path.Dir(f.Path); d != "." {
+		if err := dir.MkdirAll(d, 0o750); err != nil {
+			return err
+		}
+	}
+	file, err := dir.OpenFile(f.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return err
+	}
+	d, err := repository.FileDownload(x, f.Path)
+	if err == nil {
+		_, err = d.WriteRange(ctx, file, x, read, 0, f.Size)
+	}
+	return errors.Join(err, file.Close())
 }

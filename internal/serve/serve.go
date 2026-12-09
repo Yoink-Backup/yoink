@@ -6,6 +6,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,7 +46,7 @@ var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "r
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
-	"worker": {"seal", "fetch"},
+	"worker": {"seal", "fetch", "stream", "serve"},
 }
 
 // Flagless are the commands that take no flags, only arguments or none; `yoink check-deployment` never runs them.
@@ -83,7 +84,8 @@ func followsPlacement(path, render string) error {
 
 // Usage lists them.
 const Usage = `  broker     [options]                      the broker: grants for the coordinator's seal and fetch Jobs
-  worker     seal|fetch [options]              a seal or fetch Job of the coordinator in the data's namespace
+  worker     seal|fetch|stream|serve [options] a seal or fetch Job of the coordinator in the data's namespace, or its
+                                               stream server beside a capture's or a restore's steps
   freeze-capture [options]                  save the registered source and capture and recovery declarations
   prepare-step [options]                    prepare a native step from a pinned catalog and request
   coordinator --cluster <name> --journal <ns> --image <ref> --isolation-probe <name>=<host>:<port>   schedule and run registered capture procedures
@@ -392,6 +394,9 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	sealDir := fs.String("seal", api.SealDir, "a seal's directory with catalog.json and evidence.json from the coordinator")
 	recoveryPoint := fs.String("recovery-point", "", "a fetch's point, by its manifest's sha256:<hex>")
 	fetchOut := fs.String("fetch-out", api.FetchDir, "a fetch's directory for the point's catalog.json and evidence.json")
+	streams := fs.String("streams", api.StreamDir, "a stream server's directory, where the steps ask for their streams")
+	records := fs.String("records", "", "a capture's stream server's and its seal's directory of what the streams stored")
+	compression := fs.String("compression", "", "a capture's stream server's compression of the chunks, as JSON (repository.Compression)")
 	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many chunks a seal stores at once")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -404,8 +409,19 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 		HTTP:   &http.Client{Timeout: 30 * time.Minute}, DataSet: *dataSet, Tier: *tier,
 		Interval: *interval, Version: version, Now: time.Now, Log: log, ObjectWorkers: *objectWorkers,
 	}
-	if args[0] == "seal" {
-		return sealPoint(ctx, job, *backup, *point, *sealDir)
+	switch args[0] {
+	case "seal":
+		return sealPoint(ctx, job, *backup, *point, *sealDir, *records)
+	case "stream":
+		var c repository.Compression
+		if *compression != "" {
+			if err := json.Unmarshal([]byte(*compression), &c); err != nil {
+				return fmt.Errorf("--compression: %w", err)
+			}
+		}
+		return serverEnded(job.ServeCapture(ctx, worker.StreamInput{Backup: *backup, Streams: *streams, Records: *records, Compression: c}))
+	case "serve":
+		return serverEnded(job.ServeRestore(ctx, *recoveryPoint, *streams))
 	}
 	return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
 }

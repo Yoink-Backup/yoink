@@ -14,4 +14,10 @@ const (
 	FetchDir   = JobDir + "/fetch"
 	// SeedDir is where a step's seed container sees the empty directory it copies a directory of the step's image into.
 	SeedDir = JobDir + "/seed"
+	// StreamDir is the directory of the run volume where a step and the run's stream server meet, its seal's or its
+	// fetch's (internal/stream).
+	StreamDir = JobDir + "/streams"
+	// StreamRecordDir is the directory of the run volume, which no step mounts, where a capture's stream server keeps
+	// what it stored of each stream for the seal.
+	StreamRecordDir = JobDir + "/stream-records"
 )

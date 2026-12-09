@@ -18,7 +18,8 @@ type KubeSealable struct {
 	Dyn dynamic.Interface
 }
 
-// Sealable resolves a registered procedure-bound DataSet that has a Backup which finished its capture.
+// Sealable resolves a registered procedure-bound DataSet that has a Backup which is capturing or finished its capture:
+// a capture's stream server stores the artifacts while the steps write them.
 func (k KubeSealable) Sealable(ctx context.Context, namespace, dataSet, backup string) error {
 	ds, err := k.Dyn.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})
 	if err != nil {
@@ -69,11 +70,11 @@ func (k KubeSealable) Sealable(ctx context.Context, namespace, dataSet, backup s
 			Phase string `json:"phase"`
 		}
 		if api.Decode(b.Object, &run, "spec") == nil && api.Decode(b.Object, &phase, "status") == nil {
-			captured = captured || (run.DataSetRef.Name == dataSet && phase.Phase == api.RunCaptured && b.GetDeletionTimestamp() == nil)
+			captured = captured || (run.DataSetRef.Name == dataSet && (phase.Phase == api.RunRunning || phase.Phase == api.RunCaptured) && b.GetDeletionTimestamp() == nil)
 		}
 	}
 	if !captured {
-		return fmt.Errorf("no Backup of %s/%s finished its capture", namespace, dataSet)
+		return fmt.Errorf("no Backup of %s/%s is capturing or finished its capture", namespace, dataSet)
 	}
 	tier, err := k.Dyn.Resource(api.BackupTiers).Get(ctx, status.Enrollment.Tier, metav1.GetOptions{})
 	if err != nil {

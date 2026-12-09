@@ -107,9 +107,12 @@ Before launching:
    Provide only their scoped credential mounts or environment variables.
 2. Run in an isolated process namespace as an unprivileged user, with a read-only image, no API token, bounded scratch
    and a hard container deadline.
-3. Mount the run's `/work` and `/point` at the same paths across its steps, and prepare parent directories for
-   declared artifacts.
-4. During restore and verification, fence the target and mount verified inputs read-only.
+3. Mount the run's `/work` and `/point` at the same paths across its steps, and the run's stream directory at
+   `/run/yoink/streams`, where the step asks the run's stream server for its artifact's stream
+   ([streams](procedure-runs.md#streams)); a replay's launcher passes `--stdio-streams` and connects the container's
+   standard input or output instead.
+4. During restore and verification, fence the target. The step's standard input streams its artifact, which the
+   runner checks against its `fileEvidence` while it feeds it.
 5. On capture, seal and independently verify the entire point after every required step succeeded. Direct file
    arguments and native tools that write multiple files rely on that point-level verification.
 

@@ -33,7 +33,7 @@ func sealedPoint(t *testing.T) (*platform, worker.Sealed, string) {
 	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
 	sealed, err := job.Seal(context.Background(), worker.SealInput{
-		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")},
 	})
 	if err != nil {
@@ -50,7 +50,7 @@ func TestTheCoordinatorReadsAPointsCatalogAndNobodyElse(t *testing.T) {
 	req := broker.CatalogRequest{Namespace: "web-app", DataSet: "orders", Point: sealed.Point}
 	code, body := call(t, p, "coordinator", "/v1/catalog", req)
 	var answer broker.CatalogAnswer
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || string(answer.Catalog) != `{"version":1}` || answer.Run != sealed.Run || len(answer.Evidence) == 0 {
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || string(answer.Catalog) != `{"version":1,"procedure":{"spec":{}}}` || answer.Run != sealed.Run || len(answer.Evidence) == 0 {
 		t.Fatalf("catalog: %d %s", code, body)
 	}
 	for _, token := range []string{"web-app-fetch", "web-app-seal"} {
@@ -83,7 +83,7 @@ func TestAFetchRestoresThePointAnOpenRestoreAsksFor(t *testing.T) {
 			t.Fatalf("%s differs after the fetch: %v", rel, err)
 		}
 	}
-	if c, _ := os.ReadFile(filepath.Join(out, "catalog.json")); string(c) != `{"version":1}` {
+	if c, _ := os.ReadFile(filepath.Join(out, "catalog.json")); string(c) != `{"version":1,"procedure":{"spec":{}}}` {
 		t.Fatal("the fetch must hand over the point's catalog")
 	}
 	if _, err := os.Stat(filepath.Join(out, "evidence.json")); err != nil {

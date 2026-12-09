@@ -15,6 +15,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
+	"github.com/Yoink-Backup/yoink/internal/stream"
 )
 
 // reportLimit is what Kubernetes keeps of a container's termination message.
@@ -50,13 +51,18 @@ func failedReport(err error) api.StepReport {
 func runProcedureStep(ctx context.Context, args []string) error {
 	fs := flagset.New("procedure-step", flag.ContinueOnError)
 	pin := fs.String("digest", "", "SHA-256 of the frozen step document supplied by the launcher")
+	stdio := fs.Bool("stdio-streams", false, "the step's artifact streams through this program's standard input and output (a replay's container), not the run's stream directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *pin == "" || fs.NArg() != 0 {
 		return errors.New("procedure-step needs --digest")
 	}
-	err := procedure.ExecuteFile(ctx, api.PlanDir+"/step.json", *pin, "/point", "/work", api.AttemptDir)
+	var streams stream.Endpoint = stream.Dir(api.StreamDir)
+	if *stdio {
+		streams = &stream.Stdio{In: os.Stdin, Out: os.Stdout}
+	}
+	err := procedure.ExecuteFile(ctx, api.PlanDir+"/step.json", *pin, streams, "/work", api.AttemptDir)
 	if _, statErr := os.Stat("/dev/termination-log"); statErr == nil {
 		if reportErr := writeStepReport(api.AttemptDir, "/dev/termination-log", err); reportErr != nil && err == nil {
 			return reportErr

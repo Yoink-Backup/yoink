@@ -117,7 +117,7 @@ func TestAPointOfAnotherClusterRestoresThroughAnImport(t *testing.T) {
 	// the coordinator reads the point's catalog through the import, naming steel's data set
 	code, body := call(t, labPlatform, "coordinator", "/v1/catalog", broker.CatalogRequest{Namespace: "web-app", DataSet: "orders", Point: sealed.Point, Import: "sw-1"})
 	var catalog broker.CatalogAnswer
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &catalog) != nil || string(catalog.Catalog) != `{"version":1}` || catalog.Run != sealed.Run {
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &catalog) != nil || string(catalog.Catalog) != `{"version":1,"procedure":{"spec":{}}}` || catalog.Run != sealed.Run {
 		t.Fatalf("catalog through the import: %d %s", code, body)
 	}
 	// lab's fetch Job restores steel's point, decrypted with the key the import holds

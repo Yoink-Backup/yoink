@@ -106,7 +106,9 @@ type Begin struct {
 	DataSet     string `json:"dataSet"`
 	Kind        string `json:"kind,omitempty"`   // backup, the only one (and the default)
 	DataSetKind string `json:"dataSetKind"`      // the data set's kind as the seal's Job names it (--kind): procedure
-	Backup      string `json:"backup,omitempty"` // the seal's Backup, which must have finished its capture
+	Backup      string `json:"backup,omitempty"` // the seal's Backup, which must be capturing or have finished its capture
+	// Run continues the run a capture's stream server began, which is current: its seal writes the point there.
+	Run string `json:"run,omitempty"`
 }
 
 // BeginAnswer names the run, the recipients and the namespace's chunker key (repository.ChunkerKey).
@@ -341,6 +343,12 @@ func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAn
 		return BeginAnswer{}, err
 	}
 	run := repository.NewRun(s.Now())
+	if in.Run != "" {
+		if err := s.fresh(in.Run); err != nil {
+			return BeginAnswer{}, err
+		}
+		run = in.Run
+	}
 	s.Log.Info("begin", "dataSet", d.String(), "run", run)
 	return BeginAnswer{
 		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,

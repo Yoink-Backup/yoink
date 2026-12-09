@@ -46,7 +46,7 @@ func chunkedPoint(t *testing.T) (*platform, string) {
 func trySeal(p *platform, t *testing.T, point string) error {
 	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
-	_, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`), Compression: repository.DefaultCompression})
+	_, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`), Compression: repository.DefaultCompression})
 	return err
 }
 

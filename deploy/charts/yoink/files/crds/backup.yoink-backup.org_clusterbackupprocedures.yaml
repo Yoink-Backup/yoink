@@ -383,7 +383,8 @@ spec:
                           properties:
                             artifact:
                               description: The file artifact of the point the output
-                                becomes.
+                                becomes, which streams into the seal while the step
+                                writes it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -888,8 +889,9 @@ spec:
                             properties:
                               artifact:
                                 description: |-
-                                  The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-                                  against the point's records while it feeds it.
+                                  The name of the artifact (spec.artifacts) whose file the step reads, as it streams from the repository; the runner
+                                  checks its length and SHA-256 against the point's records while it feeds it, and ends the step's program before it
+                                  sees the end of an input that differs.
                                 maxLength: 128
                                 minLength: 1
                                 type: string
@@ -907,7 +909,8 @@ spec:
                             properties:
                               artifact:
                                 description: The file artifact of the point the output
-                                  becomes.
+                                  becomes, which streams into the seal while the step
+                                  writes it.
                                 maxLength: 128
                                 minLength: 1
                                 type: string
@@ -1306,8 +1309,9 @@ spec:
                           properties:
                             artifact:
                               description: |-
-                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-                                against the point's records while it feeds it.
+                                The name of the artifact (spec.artifacts) whose file the step reads, as it streams from the repository; the runner
+                                checks its length and SHA-256 against the point's records while it feeds it, and ends the step's program before it
+                                sees the end of an input that differs.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -1325,7 +1329,8 @@ spec:
                           properties:
                             artifact:
                               description: The file artifact of the point the output
-                                becomes.
+                                becomes, which streams into the seal while the step
+                                writes it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2045,8 +2050,9 @@ spec:
                           properties:
                             artifact:
                               description: |-
-                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-                                against the point's records while it feeds it.
+                                The name of the artifact (spec.artifacts) whose file the step reads, as it streams from the repository; the runner
+                                checks its length and SHA-256 against the point's records while it feeds it, and ends the step's program before it
+                                sees the end of an input that differs.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2064,7 +2070,8 @@ spec:
                           properties:
                             artifact:
                               description: The file artifact of the point the output
-                                becomes.
+                                becomes, which streams into the seal while the step
+                                writes it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2566,8 +2573,9 @@ spec:
                           properties:
                             artifact:
                               description: |-
-                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-                                against the point's records while it feeds it.
+                                The name of the artifact (spec.artifacts) whose file the step reads, as it streams from the repository; the runner
+                                checks its length and SHA-256 against the point's records while it feeds it, and ends the step's program before it
+                                sees the end of an input that differs.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2585,7 +2593,8 @@ spec:
                           properties:
                             artifact:
                               description: The file artifact of the point the output
-                                becomes.
+                                becomes, which streams into the seal while the step
+                                writes it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2839,8 +2848,9 @@ spec:
                           properties:
                             artifact:
                               description: |-
-                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-                                against the point's records while it feeds it.
+                                The name of the artifact (spec.artifacts) whose file the step reads, as it streams from the repository; the runner
+                                checks its length and SHA-256 against the point's records while it feeds it, and ends the step's program before it
+                                sees the end of an input that differs.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2858,7 +2868,8 @@ spec:
                           properties:
                             artifact:
                               description: The file artifact of the point the output
-                                becomes.
+                                becomes, which streams into the seal while the step
+                                writes it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2917,8 +2928,10 @@ spec:
                       description: Permit zero bytes for this file artifact.
                       type: boolean
                     path:
-                      description: The file of the point, which a capture step writes
-                        (its stdout) and a restore, verify or into step reads.
+                      description: |-
+                        The file of the point, which a capture step writes (its stdout) and a restore, verify or into step reads (its
+                        stdin). It streams into the seal while its step writes it and out of the repository while a step reads it, so no
+                        volume holds it.
                       maxLength: 512
                       pattern: ^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                       type: string

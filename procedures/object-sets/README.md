@@ -24,7 +24,7 @@ SDK) and reads and writes the buckets through their bindings.
 
 | Phase | Step | What it does |
 | --- | --- | --- |
-| capture | `object_sets.py capture` | Lists the bucket's object versions through its read-only key and takes each key's current version (none for a key whose current version is a delete marker). Reads four at a time by version ID through `/work` and writes one uncompressed archive, the artifact `objects` |
+| capture | `object_sets.py capture` | Lists the bucket's object versions through its read-only key and takes each key's current version (none for a key whose current version is a delete marker). Reads four at a time by version ID, an object under 64 MiB through `/work` and a larger one twice, its SHA-256 first and then into the archive as it streams, and writes one uncompressed archive, the artifact `objects`, which streams into the seal: neither the run's volume nor `/work` holds the bucket |
 | restore | `object_sets.py restore` | Reads the archive and checks every object against the index and its SHA-256. Creates the bucket in the private store and writes a sample of at most 64 objects and 512 MiB, chosen by the SHA-256 of their keys, with their metadata. Lists the written keys in `/work/written.json` |
 | verify | `object_sets.py verify` | Reads the archive again and fails unless the store holds exactly the written keys, each with the archive's size, SHA-256 and metadata. Prints how many objects it checked, the output `verified` |
 | into | `object_sets.py restore --existing` | Writes the final point's every object into the existing bucket, which must be empty, through its writer key |
