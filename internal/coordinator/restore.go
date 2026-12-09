@@ -519,6 +519,19 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 	if err != nil {
 		return false, err
 	}
+	// the fetch serves the steps, which run on its node: it lands where their volumes can be attached together
+	if _, err := r.Kube.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		nodes, err := r.restoreNodes(ctx, restore, c, *status)
+		if isUnplaceable(err) {
+			return false, failStep(status, "fetch", failure.InvalidDeclaration, err, r.Now())
+		}
+		if err != nil {
+			return false, err
+		}
+		want.Spec.Template.Spec.Affinity = requireNodes(nodes)
+	} else if err != nil {
+		return false, err
+	}
 	job, err := r.createOrGetJob(ctx, want, restore.GetUID())
 	if err != nil {
 		return false, err

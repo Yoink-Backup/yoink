@@ -707,7 +707,7 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 			scalars["point.outputs."+k] = v
 		}
 	}
-	nodes, err := r.frozenClaimNodes(ctx, c, proc)
+	nodes, err := r.captureNodes(ctx, backup, c, proc)
 	if err != nil {
 		return err
 	}

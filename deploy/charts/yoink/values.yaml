@@ -120,7 +120,9 @@ coordinator:
   journalNamespace: yoink-journal
   # namespaces besides the system's and the platform's own where no DataSet's Jobs may run (such as a GitOps controller's)
   jobFreeNamespaces: []
-  storageClass: ""  # StorageClass of the runs' volumes, whose file system holds named pipes; empty: the cluster default
+  # StorageClass of the runs' volumes, whose file system holds named pipes and which waits for its first consumer
+  # (volumeBindingMode WaitForFirstConsumer), so a run volume lands where the run's zonal volumes are; empty: the default
+  storageClass: ""
   # each run's volume: /work and the files steps write into /point themselves. An artifact streams between its step and
   # the repository and takes no room here, however large it is
   runVolume: 10Gi

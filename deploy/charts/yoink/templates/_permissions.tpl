@@ -293,6 +293,13 @@ rewrites this file. */ -}}
   verbs:
   - get
 - apiGroups:
+  - storage.k8s.io
+  resources:
+  - storageclasses
+  verbs:
+  - get
+  - list
+- apiGroups:
   - ""
   resources:
   - configmaps

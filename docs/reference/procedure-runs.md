@@ -181,9 +181,14 @@ expires with the Job's deadline and at most after the grant's `expirationSeconds
 and is bound to the Job's own Secret `<job>-api-token`. The
 [security model](../security-model.md#admission-and-authorization) says why this exception exists.
 
-**`volumeSnapshot`.** A volume restored from a snapshot can only be attached where its source is. So a run that
-binds one requires its source volume's node affinity for every step Pod, from the first: the run volume is
-provisioned where that Pod lands, beside the frozen copy.
+**`volumeSnapshot`.** A volume restored from a snapshot can only be attached where its source is. Every Pod of a run
+that mounts its run volume runs on the node of its stream server ([streams](#streams)), so before a run starts its
+server, the coordinator reads where each of its volumes can be attached: the run volume (its bound volume's node
+affinity, else its StorageClass's allowed topologies) and every claim a capture, recover or into step of the run gets
+a frozen copy of (its bound volume's node affinity). The server and the steps require the nodes all of them allow,
+and the run volume, with a StorageClass that waits for its first consumer, is provisioned where the server lands. A
+run whose volumes no node can attach together, such as two zonal claims in different zones or a claim outside the
+run volume's StorageClass's zones, fails at once as `InvalidDeclaration` and names them, before it starts any Pod.
 
 **An input that does not exist yet.** A granted Secret, ConfigMap or key that does not exist yet, as while a new
 store is not ready and its provisioner has not written its credential, is waited for: the steps stay prepared, the
