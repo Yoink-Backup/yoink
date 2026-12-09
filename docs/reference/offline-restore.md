@@ -32,7 +32,7 @@ The offline commands that read a repository or a recovery bundle store (`status`
 | `--inventory <signed sites> --inventory-key <PEM>`, with `--inventory-digest sha256:<hex>` to pin the payload | A signed site inventory, whose every active and retired site is searched ([the signed site inventory](s3-recovery-stores.md#the-signed-site-inventory)) |
 
 `--bucket` and `--store` combine. A signed inventory stands on its own: a command that names `--inventory` beside
-`--bucket` or `--store` is refused.
+`--bucket` or `--store` is refused. `audit-versions` and `archive-recall` take a signed inventory only.
 
 ### Drivers and addressing
 
@@ -152,5 +152,5 @@ and verify steps on an isolated target.
 - The Google Cloud Storage XML API, which the `gcs` driver speaks, reports no holds, and Google Cloud Storage reads
   every storage class without a recall.
 - `restore` does not read a blob in Azure's archive tier before Azure's own tools rehydrated it.
-- `restore` writes the files of a point; it starts no application and changes no live target.
-  [Replay](replay.md) runs the point's restore and verify steps.
+- `restore` writes the files of a point and runs none of the point's steps. [Replay](replay.md) runs the point's
+  restore and verify steps.

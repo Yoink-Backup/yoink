@@ -18,7 +18,8 @@ Keep these with your recovery material, away from the cluster, before you need t
 - a signed site inventory, so that you know every site that may hold a point. Escrow the inventory, and keep the
   inventory signing public key in an independent recovery kit. Keep former locations in the inventory while they can
   hold recovery points. When you approve an inventory, record the SHA-256 of its payload with the independently
-  maintained recovery instructions ([the signed site inventory](../reference/s3-recovery-stores.md#the-signed-site-inventory)).
+  maintained recovery instructions
+  ([the signed site inventory](../reference/s3-recovery-stores.md#the-signed-site-inventory)).
 
 For the restore you need:
 
