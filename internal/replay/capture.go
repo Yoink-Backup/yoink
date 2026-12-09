@@ -80,7 +80,7 @@ func Capture(ctx context.Context, o CaptureOptions) (Captured, error) {
 	if err != nil {
 		return Captured{}, err
 	}
-	scalars, evidence := map[string]string{}, map[string]map[string]any{}
+	scalars := map[string]string{}
 	point := filepath.Join(dir, "point")
 	outputs := map[string]string{}
 	for _, g := range groups {
@@ -93,9 +93,6 @@ func Capture(ctx context.Context, o CaptureOptions) (Captured, error) {
 			request := map[string]any{"phase": "capture", "stepIndex": i + 1, "runID": "capture", "timeout": o.StepTimeout.String()}
 			if len(scalars) > 0 {
 				request["scalars"] = maps.Clone(scalars)
-			}
-			if len(evidence) > 0 {
-				request["fileEvidence"] = maps.Clone(evidence)
 			}
 			var b *bound
 			if a.Bind != "" {
@@ -115,13 +112,6 @@ func Capture(ctx context.Context, o CaptureOptions) (Captured, error) {
 			}
 			for k, v := range result.Outputs {
 				scalars["point.outputs."+k], outputs[k] = v, v
-			}
-			if result.Stdout != nil {
-				for name, art := range r.proc.Artifacts {
-					if art.Path == result.Stdout.Path {
-						evidence[name] = map[string]any{"bytes": result.Stdout.Bytes, "digest": result.Stdout.Digest}
-					}
-				}
 			}
 		}
 	}

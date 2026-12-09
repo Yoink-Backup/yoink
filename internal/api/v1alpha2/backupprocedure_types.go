@@ -68,7 +68,7 @@ type ClusterBackupProcedureList struct {
 
 // ---
 // BackupProcedureSpec is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.capture) || self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts)))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.capture) || self.actions.capture.all(s, !has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts)))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.verify) || self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts)))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind) || (has(self.prepareBindings) && s.bind in self.prepareBindings))`,message=`A prepare step binds only a declared prepare binding.`
@@ -923,10 +923,8 @@ type ProcedureStep struct {
 	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
-	// The file artifact of the point the step reads as its standard input.
-	// +optional
-	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
-	// Where the step's standard output goes: a file artifact of the point, a file of /work, or discard.
+	// Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. A capture step
+	// reads no artifact: the restore, verify and into steps do.
 	// +optional
 	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
 	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
@@ -1043,6 +1041,10 @@ type ProcedureStepStdin struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	Artifact string `json:"artifact,omitempty"`
+	// The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does.
+	// Without it, a step that exits without reading all of its input fails.
+	// +optional
+	Partial bool `json:"partial,omitempty"`
 }
 
 // ---

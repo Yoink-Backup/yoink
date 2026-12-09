@@ -103,8 +103,10 @@ func fixture() (*registrations, []kruntime.Object, *unstructured.Unstructured) {
 		"artifacts":       map[string]any{"dump": map[string]any{"path": "/point/database.dump"}},
 		"actions": map[string]any{
 			"capture": []any{
-				map[string]any{"bind": "sourceReader", "exec": []any{"pg_dump", "--format=custom"}, "stdout": map[string]any{"artifact": "dump"}},
-				map[string]any{"exec": []any{"pg_restore", "--list"}, "stdin": map[string]any{"artifact": "dump"}, "stdout": map[string]any{"discard": true}},
+				map[string]any{"bind": "sourceReader", "exec": []any{"pg_dump", "--format=custom"}, "stdout": map[string]any{"artifact": "dump"},
+					"outputs": map[string]any{"server": map[string]any{"type": "string", "file": "/work/server"}}},
+				// it reads what the first step reported, so it runs in a Pod of its own
+				map[string]any{"exec": []any{"psql", "--command=select 1", "--server=$(point.outputs.server)"}, "stdout": map[string]any{"discard": true}},
 			},
 			"restore": []any{map[string]any{"exec": []any{"pg_restore"}}},
 			"verify":  []any{map[string]any{"exec": []any{"psql"}}},
@@ -292,7 +294,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 		t.Fatalf("step 1 grant: %+v %v", grant, err)
 	}
 	dumpBytes := int64(4711)
-	finish(s.Steps[0], map[string]any{"stepDigest": s.Steps[0].Digest, "stdout": map[string]any{"path": "/point/database.dump", "bytes": dumpBytes, "digest": "sha256:" + strings.Repeat("f", 64)}})
+	finish(s.Steps[0], map[string]any{"stepDigest": s.Steps[0].Digest, "stdout": map[string]any{"path": "/point/database.dump", "bytes": dumpBytes, "digest": "sha256:" + strings.Repeat("f", 64)}, "outputs": map[string]any{"server": "17"}})
 	for range 3 { // record step 1, record step 2, release step 2
 		reconcile()
 	}
@@ -301,7 +303,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 		t.Fatalf("after step 1: %+v", s)
 	}
 	plan, err := kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[1].Job, metav1.GetOptions{})
-	if err != nil || !strings.Contains(stepPlan(plan), `"bytes":4711`) {
+	if err != nil || !strings.Contains(stepPlan(plan), `"point.outputs.server":"17"`) {
 		t.Fatalf("step 2 must read step 1's pinned output: %v", err)
 	}
 	finish(s.Steps[1], map[string]any{"stepDigest": s.Steps[1].Digest})

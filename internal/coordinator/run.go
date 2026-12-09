@@ -678,7 +678,7 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 			return err
 		}
 	}
-	scalars, evidence := map[string]string{}, map[string]map[string]any{}
+	scalars := map[string]string{}
 	if proc.Chain != nil {
 		previous, err := r.previousEnd(ctx, ns, c.DataSet.GetName())
 		if err != nil {
@@ -693,13 +693,6 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 		for k, v := range d.Outputs {
 			scalars["point.outputs."+k] = v
 		}
-		if d.Stdout != nil {
-			for name, a := range proc.Artifacts {
-				if a.Path == d.Stdout.Path {
-					evidence[name] = map[string]any{"bytes": d.Stdout.Bytes, "digest": d.Stdout.Digest}
-				}
-			}
-		}
 	}
 	nodes, err := r.frozenClaimNodes(ctx, c, proc)
 	if err != nil {
@@ -713,9 +706,6 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 		}
 		if len(scalars) > 0 {
 			request["scalars"] = scalars
-		}
-		if len(evidence) > 0 {
-			request["fileEvidence"] = evidence
 		}
 		label := fmt.Sprintf("capture-%d", m.Index)
 		release.Steps = append(release.Steps, releaseStep{Label: label, Attempt: fmt.Sprintf("capture-%d-%d", m.Index, m.Attempt), Request: request})

@@ -68,6 +68,7 @@ type action struct {
 	Env     map[string]string `json:"env"`
 	Stdin   *struct {
 		Artifact string `json:"artifact"`
+		Partial  bool   `json:"partial"`
 	} `json:"stdin"`
 	Stdout *struct {
 		Artifact string `json:"artifact"`
@@ -394,6 +395,9 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 	if l.Phase == "prepare" && (a.Stdin != nil || a.Stdout != nil) {
 		return errors.New("a prepare step has no streams: it never sees the point")
 	}
+	if a.Stdin != nil && l.Phase == "capture" {
+		return errors.New("a capture step reads no artifact: the steps after the capture read them")
+	}
 	if a.Stdin != nil {
 		artifact := spec.Artifacts[a.Stdin.Artifact]
 		e := l.Inputs[a.Stdin.Artifact]
@@ -401,6 +405,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 			return errors.New("stdin lacks declared file or pinned evidence")
 		}
 		s.Stdin = &Input{Path: artifact.Path, Bytes: *e.Bytes, Digest: e.Digest}
+		s.StdinPartial = a.Stdin.Partial
 	}
 	if a.Stdout != nil {
 		destinations := 0

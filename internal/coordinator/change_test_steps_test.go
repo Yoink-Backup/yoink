@@ -132,7 +132,7 @@ func TestAChangeTestsBackupCapturesWithItsStepImageAndRecordsItsDigest(t *testin
 		t.Fatalf("before its first step the run records digest %q image %q, want %q %q", s.ProcedureDigest, s.StepImage, want, changeTestStepImage)
 	}
 	s := e.status()
-	finish(fmt.Sprintf("capture-%d", s.Steps[0].Index), s.Steps[0], map[string]any{"stepDigest": s.Steps[0].Digest, "stdout": map[string]any{"path": "/point/database.dump", "bytes": 4711, "digest": "sha256:" + strings.Repeat("f", 64)}})
+	finish(fmt.Sprintf("capture-%d", s.Steps[0].Index), s.Steps[0], map[string]any{"stepDigest": s.Steps[0].Digest, "stdout": map[string]any{"path": "/point/database.dump", "bytes": 4711, "digest": "sha256:" + strings.Repeat("f", 64)}, "outputs": map[string]any{"server": "17"}})
 	reconcile(3)
 	s = e.status()
 	finish(fmt.Sprintf("capture-%d", s.Steps[1].Index), s.Steps[1], map[string]any{"stepDigest": s.Steps[1].Digest})

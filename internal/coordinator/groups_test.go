@@ -43,7 +43,7 @@ func TestGroupStepsSplitsAtEachBoundary(t *testing.T) {
 			want:  []stepGroupRange{{0, 1}, {1, 2}, {2, 4}},
 		},
 		"a step consuming what its group produced": {
-			steps: []stepTraits{{Produces: []string{"artifact:dump"}}, {}, {Consumes: []string{"artifact:dump"}}, {}},
+			steps: []stepTraits{{Produces: []string{"output:lsn"}}, {}, {Consumes: []string{"output:lsn"}}, {}},
 			want:  []stepGroupRange{{0, 2}, {2, 4}},
 		},
 		"a step consuming what an earlier group produced": {
@@ -87,7 +87,7 @@ func TestCaptureTraitsSeeWhatAStepConsumesAndProduces(t *testing.T) {
 	raw := []byte(`[
 		{"bind": "db", "exec": ["dump"], "stdout": {"artifact": "dump"}, "outputs": {"lsn": {"type": "string", "file": "/work/lsn"}}},
 		{"bind": "db", "exec": ["check", "--lsn=$(point.outputs.lsn)"]},
-		{"bind": "db", "exec": ["count"], "stdin": {"artifact": "dump"}},
+		{"bind": "db", "exec": ["count"]},
 		{"bind": "db", "exec": ["env"], "env": {"LSN": "at $(point.outputs.lsn)"}}
 	]`)
 	var actions []json.RawMessage
@@ -98,10 +98,10 @@ func TestCaptureTraitsSeeWhatAStepConsumesAndProduces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(traits[0].Produces, []string{"artifact:dump", "output:lsn"}) || len(traits[0].Consumes) != 0 {
+	if !slices.Equal(traits[0].Produces, []string{"output:lsn"}) || len(traits[0].Consumes) != 0 {
 		t.Fatalf("first step = %+v", traits[0])
 	}
-	if !slices.Equal(traits[1].Consumes, []string{"output:lsn"}) || !slices.Equal(traits[2].Consumes, []string{"artifact:dump"}) ||
+	if !slices.Equal(traits[1].Consumes, []string{"output:lsn"}) || len(traits[2].Consumes) != 0 ||
 		!slices.Equal(traits[3].Consumes, []string{"output:lsn"}) {
 		t.Fatalf("traits = %+v", traits)
 	}

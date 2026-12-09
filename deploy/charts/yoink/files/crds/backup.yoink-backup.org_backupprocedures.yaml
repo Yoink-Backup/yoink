@@ -378,23 +378,10 @@ spec:
                           maxItems: 8
                           type: array
                           x-kubernetes-list-type: set
-                        stdin:
-                          description: The file artifact of the point the step reads
-                            as its standard input.
-                          properties:
-                            artifact:
-                              description: |-
-                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
-                                against the point's records while it feeds it.
-                              maxLength: 128
-                              minLength: 1
-                              type: string
-                          required:
-                          - artifact
-                          type: object
                         stdout:
-                          description: 'Where the step''s standard output goes: a
-                            file artifact of the point, a file of /work, or discard.'
+                          description: |-
+                            Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. A capture step
+                            reads no artifact: the restore, verify and into steps do.
                           properties:
                             artifact:
                               description: The file artifact of the point the output
@@ -908,6 +895,11 @@ spec:
                                 maxLength: 128
                                 minLength: 1
                                 type: string
+                              partial:
+                                description: |-
+                                  The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does.
+                                  Without it, a step that exits without reading all of its input fails.
+                                type: boolean
                             required:
                             - artifact
                             type: object
@@ -1321,6 +1313,11 @@ spec:
                               maxLength: 128
                               minLength: 1
                               type: string
+                            partial:
+                              description: |-
+                                The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does.
+                                Without it, a step that exits without reading all of its input fails.
+                              type: boolean
                           required:
                           - artifact
                           type: object
@@ -2055,6 +2052,11 @@ spec:
                               maxLength: 128
                               minLength: 1
                               type: string
+                            partial:
+                              description: |-
+                                The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does.
+                                Without it, a step that exits without reading all of its input fails.
+                              type: boolean
                           required:
                           - artifact
                           type: object
@@ -2571,6 +2573,11 @@ spec:
                               maxLength: 128
                               minLength: 1
                               type: string
+                            partial:
+                              description: |-
+                                The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does.
+                                Without it, a step that exits without reading all of its input fails.
+                              type: boolean
                           required:
                           - artifact
                           type: object
@@ -2839,6 +2846,11 @@ spec:
                               maxLength: 128
                               minLength: 1
                               type: string
+                            partial:
+                              description: |-
+                                The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does.
+                                Without it, a step that exits without reading all of its input fails.
+                              type: boolean
                           required:
                           - artifact
                           type: object
@@ -3930,9 +3942,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: Command input and output streams must name declared file artifacts.
-              rule: '!has(self.actions.capture) || self.actions.capture.all(s, (!has(s.stdin)
-                || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact)
-                || (s.stdout.artifact in self.artifacts)))'
+              rule: '!has(self.actions.capture) || self.actions.capture.all(s, !has(s.stdout)
+                || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts))'
             - message: Command input and output streams must name declared file artifacts.
               rule: '!has(self.actions.restore) || self.actions.restore.all(s, (!has(s.stdin)
                 || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact)

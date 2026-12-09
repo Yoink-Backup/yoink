@@ -169,13 +169,10 @@ procedureCatalog:
           - bind: sourceReader
             exec: [pg_dump, --no-password, --format=custom, --compress=0]
             stdout: {artifact: dump}
-          - exec: [pg_restore, --list, /point/database.dump]
-            stdout: {discard: true}
 ```
 
-The first step runs `pg_dump` with the store's read-only login (`bind: sourceReader`), and its standard output
-becomes the artifact `dump`. The second reads the archive's table of contents, so a dump that cannot be read fails
-the backup rather than a later restore.
+The step runs `pg_dump` with the store's read-only login (`bind: sourceReader`), and its standard output becomes
+the artifact `dump`. A capture step reads no artifact: the restore and verify steps read them on their standard input.
 
 !!! warning
     Write the point uncompressed, as `--compress=0` does here. The platform compresses each chunk itself, and a
@@ -216,9 +213,11 @@ procedureCatalog:
           - bind: targetReader
             exec: [pg_dump, --no-password, '--dbname=$(target.database)', --format=custom, --compress=0]
             stdout: {discard: true}
-          - exec: [pg_restore, --schema-only, --list, /point/database.dump]
+          - stdin: {artifact: dump, partial: true}
+            exec: [pg_restore, --schema-only, --list]
             stdout: {file: /work/point.list}
-          - exec: [pg_restore, --schema-only, --file=/work/point.sql, /point/database.dump]
+          - stdin: {artifact: dump, partial: true}
+            exec: [pg_restore, --schema-only, --file=/work/point.sql]
           - bind: targetReader
             exec: [pg_dump, --no-password, '--dbname=$(target.database)', --schema-only, --format=custom, --file=/work/target.dump]
           - exec: [pg_restore, --schema-only, --list, /work/target.dump]
@@ -230,7 +229,8 @@ procedureCatalog:
 ```
 
 The first step reads the whole restored database, so unreadable data fails the restore. The next five write the
-tables of contents and the schemas of the point and of the copy to `/work`. The last step runs in another runtime,
+tables of contents and the schemas of the point and of the copy to `/work`. The two that read the dump take only its
+table of contents, which `partial: true` allows: a step that ends before it has read all of its input fails otherwise. The last step runs in another runtime,
 the upstream Python image with the procedure's `compare.py`, and fails when they differ. A step names its own
 `runtimeRef` whenever it needs another image than the procedure's.
 

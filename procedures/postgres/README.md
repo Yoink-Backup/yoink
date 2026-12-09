@@ -25,13 +25,12 @@ files in `/work`. The phases of the current procedure, `postgres-logical-v2`:
 | Phase | Step | What it does |
 | --- | --- | --- |
 | capture | `psql -f capture.sql` | Writes the database's roles, owner, privileges and extensions (`metadata.sql`) as metadata, and a custom-format `pg_dump` at one exported snapshot |
-| | `pg_restore --list` | Checks the archive |
 | restore | `psql` with `empty.sql`, `here.sql` | Checks for existing relations before any changes, and lists what the target offers |
 | | `bootstrap.py` | Writes the script that creates the captured roles, owner, privileges and extensions there |
 | | `psql` | Runs that script |
 | | `pg_restore` | Restores the archive |
 | verify | `pg_dump` | Reads the copy |
-| | `pg_restore`, `pg_dump`, `psql -f metadata.sql` | Write the schema-only tables of contents and scripts of the point's archive and of the copy's, and the copy's metadata, each to `/work` |
+| | `pg_restore`, `pg_dump`, `psql -f metadata.sql` | Write the schema-only tables of contents and scripts of the point's archive (its table of contents alone, `stdin: {partial: true}`) and of the copy's, and the copy's metadata, each to `/work` |
 | | `compare.py verify` | Compares relations, extensions and privileges (each ACL entry's grants in any order, owner comments aside) and the metadata |
 | into | `psql -f empty.sql` | Refuses a store with relations |
 | | `pg_restore --single-transaction --no-owner --no-acl` | Restores into the store as its owner |
@@ -76,7 +75,6 @@ procedureCatalog:
             resources: &stepSize
               requests: {cpu: 100m, memory: 128Mi}
               limits: {cpu: 500m, memory: 512Mi}
-          - &listDump {exec: [pg_restore, --list, /point/database.dump], stdout: {discard: true}, resources: *stepSize}
 ```
 
 The recipe file declares these entries of `procedureCatalog`:
