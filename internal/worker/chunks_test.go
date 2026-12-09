@@ -44,7 +44,7 @@ func sealAgain(t *testing.T, p *platform, point string, c repository.Compression
 	t.Helper()
 	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
-	sealed, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`), Compression: c})
+	sealed, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`), Compression: c})
 	if err != nil {
 		t.Fatal(err)
 	}

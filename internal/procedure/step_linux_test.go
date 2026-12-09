@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"time"
 
 	"filippo.io/age"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/stream"
 )
 
 func TestFrozenStepCaptureAndRestore(t *testing.T) {
@@ -27,7 +29,7 @@ func TestFrozenStepCaptureAndRestore(t *testing.T) {
 	t.Setenv("YOINK_TEST_SECRET", "must not reach command")
 	plan := Step{RunID: "test-run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc", RuntimeDigest: digest([]byte("runtime")), Phase: "capture", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "output", "literal $(hello); >x"}, Env: map[string]string{"YOINK_FIXTURE": "yes"}, Stdout: "/point/dump"}
 	run := func(s Step, a string) error {
-		return runStep(t.Context(), s, digest([]byte("test-step")), point, work, a)
+		return runStep(t.Context(), s, digest([]byte("test-step")), points(t, point), work, a)
 	}
 	if err := run(plan, attempt); err != nil {
 		t.Fatal(err)
@@ -77,6 +79,27 @@ func TestFixtureTool(t *testing.T) {
 		}
 	case "slow":
 		time.Sleep(30 * time.Second)
+	case "bulk":
+		// two MiB at once, then the program ends
+		if _, err := os.Stdout.Write(bytes.Repeat([]byte("x"), 2<<20)); err != nil {
+			os.Exit(17)
+		}
+	case "flood":
+		// more than any test's stream server takes
+		zero := make([]byte, 1<<20)
+		for range 4096 {
+			if _, err := os.Stdout.Write(zero); err != nil {
+				os.Exit(17)
+			}
+		}
+	case "drain-act":
+		// reads its input to its end, then acts on it
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			os.Exit(18)
+		}
+		if err := os.WriteFile("acted", nil, 0o600); err != nil {
+			os.Exit(16)
+		}
 	case "fail":
 		fmt.Print("partial")
 		os.Exit(12)
@@ -95,7 +118,7 @@ func TestInvalidAndFailedStepsDoNotPublish(t *testing.T) {
 	exe, _ := os.Executable()
 	plan := Step{RunID: "test-run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc", RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "5s", Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "fail"}, Env: map[string]string{"YOINK_FIXTURE": "yes"}, Stdout: "/point/dump"}
 	run := func(p Step, attempt string) error {
-		return runStep(t.Context(), p, digest([]byte("fixture")), point, work, attempt)
+		return runStep(t.Context(), p, digest([]byte("fixture")), points(t, point), work, attempt)
 	}
 	for _, change := range []func(*Step){func(p *Step) { p.DataSetUID = "" }, func(p *Step) { p.Phase = "verify" }, func(p *Step) { p.Stdout = "/point/../other" }, func(p *Step) { p.RuntimeDigest = "tag" }} {
 		bad := plan
@@ -109,15 +132,13 @@ func TestInvalidAndFailedStepsDoNotPublish(t *testing.T) {
 		}
 	}
 	a := t.TempDir()
-	if err := Execute(t.Context(), []byte("{}"), digest(nil), point, work, a); err == nil {
+	if err := Execute(t.Context(), []byte("{}"), digest(nil), points(t, point), work, a); err == nil {
 		t.Fatal("accepted wrong plan pin")
 	}
 	if err := run(plan, a); err == nil || strings.Contains(err.Error(), "partial") {
 		t.Fatalf("native failure: %v", err)
 	}
-	if files, _ := os.ReadDir(point); len(files) != 0 {
-		t.Fatal("failed output was published")
-	}
+	// what the program wrote before it failed went to the seal, which seals no step without a result
 	if _, err := os.Stat(filepath.Join(a, "result.json")); !os.IsNotExist(err) {
 		t.Fatal("failed step produced a successful result")
 	}
@@ -135,7 +156,7 @@ func TestCaptureOutputsAndTimedOutAttempt(t *testing.T) {
 		Phase: "capture", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "scalar"},
 		Env: map[string]string{"YOINK_FIXTURE": "yes"}, Outputs: map[string]string{"id": "/work/native-id"},
 	}
-	if err := runStep(t.Context(), s, digest(nil), point, work, attempt); err != nil {
+	if err := runStep(t.Context(), s, digest(nil), points(t, point), work, attempt); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(attempt, "result.json"))
@@ -144,10 +165,10 @@ func TestCaptureOutputsAndTimedOutAttempt(t *testing.T) {
 	}
 	s.Argv[3], s.Timeout = "slow", "100ms"
 	a := t.TempDir()
-	if err := runStep(t.Context(), s, digest(nil), point, work, a); !errors.Is(err, context.DeadlineExceeded) {
+	if err := runStep(t.Context(), s, digest(nil), points(t, point), work, a); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout: %v", err)
 	}
-	if err := runStep(t.Context(), s, digest(nil), point, work, a); !errors.Is(err, os.ErrExist) {
+	if err := runStep(t.Context(), s, digest(nil), points(t, point), work, a); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("replay: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(a, "result.json")); !os.IsNotExist(err) {
@@ -166,7 +187,7 @@ func TestAFailedStepIsClassed(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(point, "dump"), []byte("literal $(hello); >x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir())
+		return runStep(t.Context(), s, digest([]byte("fixture")), points(t, point), t.TempDir(), t.TempDir())
 	}
 	tool := base
 	tool.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "fail"}
@@ -205,7 +226,7 @@ func TestAProgramThatLeavesItsInputUnreadFailedItself(t *testing.T) {
 		RuntimeDigest: digest([]byte("rt")), Phase: "restore", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
 		Argv:  []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "ignores its input"},
 		Stdin: &Input{Path: "/point/dump", Bytes: int64(len(input)), Digest: digest(input)}}
-	err := runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir())
+	err := runStep(t.Context(), s, digest([]byte("fixture")), points(t, point), t.TempDir(), t.TempDir())
 	if failure.ClassOf(err) != failure.ToolFailed {
 		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
 	}
@@ -224,11 +245,11 @@ func TestAPartialReaderMayLeaveItsInputUnread(t *testing.T) {
 		RuntimeDigest: digest([]byte("rt")), Phase: "verify", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
 		Argv:  []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "ignores its input"},
 		Stdin: &Input{Path: "/point/dump", Bytes: int64(len(input)), Digest: digest(input)}, StdinPartial: true}
-	if err := runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir()); err != nil {
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), points(t, point), t.TempDir(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	s.Stdin = nil
-	if err := runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir()); err == nil {
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), points(t, point), t.TempDir(), t.TempDir()); err == nil {
 		t.Fatal("a partial stdin without stdin ran")
 	}
 }
@@ -242,7 +263,7 @@ func TestAProgramsDeclaredMessageClassesItsFailure(t *testing.T) {
 		Argv:     []string{exe, "-test.run=^TestFixtureTool$", "--", "refused"},
 		Failures: []failure.Declared{{Class: "SourceUnreachable", Pattern: "could not connect"}, {Class: "AuthenticationFailed", Pattern: `password authentication failed`}}}
 	run := func(s Step) error {
-		return runStep(t.Context(), s, digest([]byte("fixture")), t.TempDir(), t.TempDir(), t.TempDir())
+		return runStep(t.Context(), s, digest([]byte("fixture")), points(t, t.TempDir()), t.TempDir(), t.TempDir())
 	}
 	if err := run(s); failure.ClassOf(err) != failure.AuthenticationFailed {
 		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
@@ -263,13 +284,13 @@ func TestAProgramsStandardErrorReachesTheContainersAndItsOutputDoesNot(t *testin
 	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
 		RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
 		Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "refused"}}
-	_ = runStep(t.Context(), s, digest([]byte("fixture")), t.TempDir(), t.TempDir(), t.TempDir())
+	_ = runStep(t.Context(), s, digest([]byte("fixture")), points(t, t.TempDir()), t.TempDir(), t.TempDir())
 	if !strings.Contains(stderr.String(), "password authentication failed") {
 		t.Fatalf("the program's standard error did not reach the container's: %q", stderr.String())
 	}
 	stderr.Reset()
 	s.Argv, s.Stdout = []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "backup-bytes"}, "/point/dump"
-	if err := runStep(t.Context(), s, digest([]byte("fixture")), t.TempDir(), t.TempDir(), t.TempDir()); err != nil {
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), points(t, t.TempDir()), t.TempDir(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(stderr.String(), "backup-bytes") {
@@ -296,7 +317,7 @@ func TestAPrepareStepsSecretOutputLeavesEncryptedToTheCoordinator(t *testing.T) 
 		SecretRecipient: identity.Recipient().String(),
 	}
 	attempt := t.TempDir()
-	if err := runStep(t.Context(), s, digest(nil), t.TempDir(), t.TempDir(), attempt); err != nil {
+	if err := runStep(t.Context(), s, digest(nil), points(t, t.TempDir()), t.TempDir(), attempt); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
@@ -325,7 +346,7 @@ func TestAPrepareStepsSecretOutputLeavesEncryptedToTheCoordinator(t *testing.T) 
 	} {
 		bad := s
 		change(&bad)
-		if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+		if err := runStep(t.Context(), bad, digest(nil), points(t, t.TempDir()), t.TempDir(), t.TempDir()); err == nil {
 			t.Fatalf("%s: ran", name)
 		}
 	}
@@ -351,7 +372,7 @@ func TestAPrepareStepsStandardOutputIsASecretOutput(t *testing.T) {
 		SecretRecipient: identity.Recipient().String(),
 	}
 	work, attempt := t.TempDir(), t.TempDir()
-	if err := runStep(t.Context(), s, digest(nil), t.TempDir(), work, attempt); err != nil {
+	if err := runStep(t.Context(), s, digest(nil), points(t, t.TempDir()), work, attempt); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
@@ -386,7 +407,7 @@ func TestAPrepareStepsStandardOutputIsASecretOutput(t *testing.T) {
 	} {
 		bad := s
 		change(&bad)
-		if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+		if err := runStep(t.Context(), bad, digest(nil), points(t, t.TempDir()), t.TempDir(), t.TempDir()); err == nil {
 			t.Fatalf("%s: ran", name)
 		}
 	}
@@ -413,7 +434,7 @@ func TestAStepsArgumentNamesAVariableOfItsEnvironment(t *testing.T) {
 		SecretRecipient: identity.Recipient().String(),
 	}
 	attempt := t.TempDir()
-	if err := runStep(t.Context(), s, digest(nil), t.TempDir(), t.TempDir(), attempt); err != nil {
+	if err := runStep(t.Context(), s, digest(nil), points(t, t.TempDir()), t.TempDir(), attempt); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
@@ -435,14 +456,14 @@ func TestAStepsArgumentNamesAVariableOfItsEnvironment(t *testing.T) {
 	} {
 		bad := s
 		bad.Argv = []string{tool, "-test.run=^TestFixtureTool$", "--", "output", argument}
-		if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+		if err := runStep(t.Context(), bad, digest(nil), points(t, t.TempDir()), t.TempDir(), t.TempDir()); err == nil {
 			t.Fatalf("%s: ran", name)
 		}
 	}
 	// the program's name, which the step's log records, names no variable
 	bad := s
 	bad.Argv = append([]string{"$(env.KEY_ID)"}, s.Argv[1:]...)
-	if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+	if err := runStep(t.Context(), bad, digest(nil), points(t, t.TempDir()), t.TempDir(), t.TempDir()); err == nil {
 		t.Fatal("a program named by a variable ran")
 	}
 }
@@ -467,7 +488,7 @@ func TestAStepWritesItsStandardOutputToAWorkFile(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(work, "lists"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err != nil {
+			if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 			if b, err := os.ReadFile(filepath.Join(work, "lists", "target.list")); err != nil || string(b) != "the listing" {
@@ -477,14 +498,14 @@ func TestAStepWritesItsStandardOutputToAWorkFile(t *testing.T) {
 				t.Fatalf("a temporary file stayed: %v", entries)
 			}
 			// an existing file is never replaced
-			if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err == nil {
+			if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err == nil {
 				t.Fatal("replaced an existing work file")
 			}
 			// a failed program leaves no file
 			failed := plan
 			failed.StdoutFile = "/work/failed"
 			failed.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "fail"}
-			if err := runStep(t.Context(), failed, digest([]byte("step")), point, work, t.TempDir()); err == nil {
+			if err := runStep(t.Context(), failed, digest([]byte("step")), points(t, point), work, t.TempDir()); err == nil {
 				t.Fatal("a failing program succeeded")
 			}
 			if _, err := os.Lstat(filepath.Join(work, "failed")); !errors.Is(err, os.ErrNotExist) {
@@ -506,5 +527,126 @@ func TestAStepWritesItsStandardOutputToAWorkFile(t *testing.T) {
 		if _, err := s.validate(); err == nil {
 			t.Errorf("%s: accepted %+v", name, s)
 		}
+	}
+}
+
+// A capture whose seal stops taking the artifact fails with the seal's reason, and its program ends at once instead of
+// writing on.
+func TestACaptureWhoseSealFailsEndsItsProgram(t *testing.T) {
+	exe, _ := os.Executable()
+	seal := serveStreams(t, func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+		_, _ = io.CopyN(io.Discard, pipe, 8<<20)
+		return stream.Result{Error: "the repository is full: storage quota exceeded", Class: string(failure.StorageQuotaExceeded)}
+	})
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "60s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "flood"}, Stdout: "/point/dump"}
+	attempt := t.TempDir()
+	started := time.Now()
+	err := runStep(t.Context(), s, digest([]byte("fixture")), seal, t.TempDir(), attempt)
+	if failure.ClassOf(err) != failure.StorageQuotaExceeded || !strings.Contains(err.Error(), "quota") {
+		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+	}
+	if time.Since(started) > 20*time.Second {
+		t.Fatal("the program wrote on after the seal failed")
+	}
+	if _, err := os.Stat(filepath.Join(attempt, "result.json")); !os.IsNotExist(err) {
+		t.Fatal("the step reported a result")
+	}
+}
+
+// A capture whose seal took other bytes than the program wrote fails as data that is not what its record says.
+func TestACaptureTheSealTookOtherwiseFails(t *testing.T) {
+	exe, _ := os.Executable()
+	seal := serveStreams(t, func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+		_, _ = io.Copy(io.Discard, pipe)
+		return stream.Result{Bytes: 1, Digest: digest([]byte("x"))}
+	})
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "10s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "backup bytes"}, Stdout: "/point/dump"}
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), seal, t.TempDir(), t.TempDir()); failure.ClassOf(err) != failure.VerifyMismatch {
+		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+	}
+}
+
+// A restore step whose stream ends early, breaks or brings other bytes than the point's record fails as such, and its
+// program is ended before it sees the end of its input and acts on it.
+func TestARestoreStepsBrokenStreamEndsItsProgramFirst(t *testing.T) {
+	exe, _ := os.Executable()
+	artifact := bytes.Repeat([]byte("point bytes "), 1<<20)
+	record := Input{Path: "/point/dump", Bytes: int64(len(artifact)), Digest: digest(artifact)}
+	other := bytes.Clone(artifact)
+	other[len(other)-1] = '!'
+	for name, serve := range map[string]stream.Handler{
+		"short": func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+			_, _ = pipe.Write(artifact[:len(artifact)/2])
+			return stream.Result{Error: "a chunk does not match its SHA-256", Class: string(failure.VerifyMismatch)}
+		},
+		"other bytes": func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+			_, _ = pipe.Write(other)
+			return stream.Result{Bytes: int64(len(other)), Digest: digest(other)}
+		},
+		"longer": func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+			_, _ = pipe.Write(append(bytes.Clone(artifact), "more"...))
+			return stream.Result{}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			work := t.TempDir()
+			s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+				RuntimeDigest: digest([]byte("rt")), Phase: "restore", Timeout: "10s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+				Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "drain-act"}, Stdin: &record}
+			err := runStep(t.Context(), s, digest([]byte("fixture")), serveStreams(t, serve), work, t.TempDir())
+			if failure.ClassOf(err) != failure.VerifyMismatch {
+				t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+			}
+			if _, err := os.Stat(filepath.Join(work, "acted")); !os.IsNotExist(err) {
+				t.Fatal("the program acted on a broken input")
+			}
+		})
+	}
+	// the whole artifact as recorded
+	work := t.TempDir()
+	whole := serveStreams(t, func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+		_, _ = pipe.Write(artifact)
+		return stream.Result{Bytes: record.Bytes, Digest: record.Digest}
+	})
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "restore", Timeout: "10s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "drain-act"}, Stdin: &record}
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), whole, work, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "acted")); err != nil {
+		t.Fatal("the program did not act on its whole input")
+	}
+}
+
+// A program that ended before a slow seal took its last bytes still hands them over whole: the step waits for the
+// stream, not for a deadline of the program's own pipes.
+func TestASlowSealTakesTheWholeOutputOfAProgramThatEnded(t *testing.T) {
+	exe, _ := os.Executable()
+	var got bytes.Buffer
+	seal := serveStreams(t, func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+		// all but the last bytes at once, then a pause longer than exec's WaitDelay: the program ended meanwhile
+		c := stream.NewCounter()
+		if _, err := io.CopyN(io.MultiWriter(&got, c), pipe, 2<<20-96<<10); err != nil {
+			return stream.Result{Error: err.Error()}
+		}
+		time.Sleep(4 * time.Second)
+		_, _ = io.Copy(io.MultiWriter(&got, c), pipe)
+		return c.Result()
+	})
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "60s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "bulk"}, Stdout: "/point/dump"}
+	attempt := t.TempDir()
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), seal, t.TempDir(), attempt); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
+	if err != nil || got.Len() != 2<<20 || !strings.Contains(string(raw), fmt.Sprintf(`"bytes":%d`, 2<<20)) {
+		t.Fatalf("the seal took %d bytes: %s %v", got.Len(), raw, err)
 	}
 }

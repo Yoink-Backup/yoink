@@ -10,6 +10,7 @@ import (
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -68,7 +69,12 @@ func (d serviceDrill) fetched() {
 	if err := d.reconcile(); err != nil {
 		d.t.Fatal(err)
 	}
-	d.complete(shortName(string(d.restore.GetUID()), "fetch"), "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
+	fetch := shortName(string(d.restore.GetUID()), "fetch")
+	if _, err := d.e.kube.BatchV1().Jobs("shop").Get(d.t.Context(), fetch, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		// a Restore that failed before its fetch ended removed it
+		return
+	}
+	d.complete(fetch, "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
 	if err := d.reconcile(); err != nil {
 		d.t.Fatal(err)
 	}

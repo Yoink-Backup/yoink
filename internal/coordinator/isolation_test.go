@@ -15,6 +15,7 @@ import (
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -124,6 +125,10 @@ func (d *drill) fetchDone() {
 	t.Helper()
 	fetch := shortName(string(d.restore.GetUID()), "fetch")
 	j, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), fetch, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		// a Restore that failed before its fetch ended removed it
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

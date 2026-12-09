@@ -139,15 +139,15 @@ func TestAStepChecksItsFiles(t *testing.T) {
 		RuntimeDigest: digest([]byte("runtime")), Phase: "verify", Timeout: "10s",
 		Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "output", "ok"}, Env: map[string]string{"YOINK_FIXTURE": "yes"},
 		Files: &Files{MountPath: mounted, Items: map[string]string{"check.py": "print('ok')\n"}}}
-	if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err != nil {
+	if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	plan.Files.Items["check.py"] = "print('changed')\n"
-	if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err == nil || !strings.Contains(err.Error(), "check.py") {
+	if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err == nil || !strings.Contains(err.Error(), "check.py") {
 		t.Fatalf("ran with a file that differs from the frozen runtime's: %v", err)
 	}
 	plan.Files.Items = map[string]string{"check.py": "print('ok')\n", "missing.py": ""}
-	if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err == nil {
+	if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err == nil {
 		t.Fatal("ran without a declared file")
 	}
 }

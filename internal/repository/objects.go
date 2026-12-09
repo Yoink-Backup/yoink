@@ -141,3 +141,63 @@ func ReadChunkIndex(r io.Reader, checks map[string]string) (*ChunkIndex, error) 
 	}
 	return nil, nil
 }
+
+// PointContents is what a chunked point's archive holds: its frozen catalog, its chunk index and its evidence, the
+// list of its files with each one's length and SHA-256.
+type PointContents struct {
+	Catalog  []byte
+	Index    *ChunkIndex
+	Evidence []byte
+}
+
+// maxArchiveEntry bounds the catalog and the evidence a point's archive holds.
+const maxArchiveEntry = 64 << 20
+
+// ReadPointArchive reads a chunked point's archive, checked against the manifest's checks: its catalog first, its chunk
+// index and its evidence, and nothing else.
+func ReadPointArchive(r io.Reader, checks map[string]string) (*PointContents, error) {
+	t := tar.NewReader(r)
+	var a PointContents
+	for {
+		h, err := t.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case h.Typeflag != tar.TypeReg:
+			return nil, fmt.Errorf("point archive entry %q is no plain file", h.Name)
+		case h.Name == CatalogName && a.Catalog == nil:
+			if a.Catalog, err = readEntry(t); err != nil {
+				return nil, err
+			}
+		case h.Name == ChunkIndexEntry && a.Index == nil && a.Catalog != nil:
+			if a.Index, err = readChunkIndex(t, checks); err != nil {
+				return nil, err
+			}
+		case h.Name == EvidenceName && a.Evidence == nil:
+			if a.Evidence, err = readEntry(t); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("point archive entry %q is neither its catalog, its chunk index nor its evidence, or a second one", h.Name)
+		}
+	}
+	if a.Catalog == nil || checks["catalog"] == "" || Digest(a.Catalog) != checks["catalog"] {
+		return nil, errors.New("the point's catalog differs from its manifest")
+	}
+	if a.Index == nil || a.Evidence == nil {
+		return nil, errors.New("the point lacks its chunk index or its evidence")
+	}
+	return &a, nil
+}
+
+func readEntry(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxArchiveEntry+1))
+	if err == nil && len(b) > maxArchiveEntry {
+		err = fmt.Errorf("a point archive's entry exceeds %d bytes", maxArchiveEntry)
+	}
+	return b, err
+}

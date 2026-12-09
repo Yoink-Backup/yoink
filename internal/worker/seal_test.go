@@ -66,7 +66,7 @@ func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
 	in := worker.SealInput{
-		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")},
 	}
 	sealed, err := job.Seal(context.Background(), in)
@@ -116,7 +116,7 @@ func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 		files[h.Name] = b
 	}
 	// the files lie as chunks in the objects repository: the archive holds their index, never their bytes
-	if files["point/database.dump"] != nil || string(files["catalog.json"]) != `{"version":1}` || files["evidence.json"] == nil || files[repository.ChunkIndexEntry] == nil {
+	if files["point/database.dump"] != nil || string(files["catalog.json"]) != `{"version":1,"procedure":{"spec":{}}}` || files["evidence.json"] == nil || files[repository.ChunkIndexEntry] == nil {
 		t.Fatalf("point archive holds %v", keys(files))
 	}
 	if m.Checks[repository.ChunksCheck] != repository.Digest(files[repository.ChunkIndexEntry]) || len(m.References) != 2 || m.Checks["compression"] != "zstd:3" {

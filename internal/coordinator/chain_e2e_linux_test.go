@@ -1,8 +1,10 @@
 package coordinator
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
+	"github.com/Yoink-Backup/yoink/internal/stream"
 
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -73,7 +76,7 @@ func TestAChainedDataSetSealsItsFirstPointAndTheNextContinuesIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		attempt := t.TempDir()
-		if err := procedure.Execute(t.Context(), []byte(stepPlan(plan)), s.Steps[0].Digest, t.TempDir(), t.TempDir(), attempt); err != nil {
+		if err := procedure.Execute(t.Context(), []byte(stepPlan(plan)), s.Steps[0].Digest, sealStreams(t), t.TempDir(), attempt); err != nil {
 			t.Fatalf("the step executor runs the capture: %v", err)
 		}
 		result, err := os.ReadFile(filepath.Join(attempt, "result.json"))
@@ -105,4 +108,28 @@ func TestAChainedDataSetSealsItsFirstPointAndTheNextContinuesIt(t *testing.T) {
 	if got := sealed("2026-12-01T00:00:00Z"); got != `{"from":"2026-11-30T00:00:00Z","to":"2026-12-01T00:00:00Z"}` {
 		t.Fatalf("the second point continues where the first ends: %s", got)
 	}
+}
+
+// sealStreams is a capture's stream server that takes every stream as a seal does, keeping nothing of it.
+func sealStreams(t *testing.T) stream.Endpoint {
+	t.Helper()
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- stream.Serve(ctx, dir, 1, func(_ context.Context, _ stream.Request, pipe io.ReadWriter) stream.Result {
+			c := stream.NewCounter()
+			if _, err := io.Copy(c, pipe); err != nil {
+				return stream.Result{Error: err.Error()}
+			}
+			return c.Result()
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	return stream.Dir(dir)
 }

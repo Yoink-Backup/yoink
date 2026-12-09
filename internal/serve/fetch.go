@@ -34,3 +34,17 @@ func fetchPoint(ctx context.Context, job *worker.Job, point, dir, out string) er
 	}
 	return fetchErr
 }
+
+// serverEnded reports why a run's stream server failed as its container's termination message, where the coordinator
+// reads it, and answers the failure.
+func serverEnded(err error) error {
+	if err == nil {
+		return nil
+	}
+	if out, jerr := json.Marshal(failedReport(err)); jerr == nil {
+		if _, statErr := os.Stat("/dev/termination-log"); statErr == nil {
+			_ = os.WriteFile("/dev/termination-log", out, 0o644)
+		}
+	}
+	return err
+}

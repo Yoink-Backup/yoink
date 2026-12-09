@@ -20,7 +20,7 @@ func TestAPointRecordsItsCaptureOutputsForItsRestores(t *testing.T) {
 	p.server.Reviewer = reviewer{"web-app-seal": "web-app/yoink-seal", "coordinator": "backup/yoink-coordinator"}
 	job := p.job(t, "web-app-seal")
 	sealed, err := job.Seal(context.Background(), worker.SealInput{
-		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")}, Outputs: map[string]string{"nativeID": "1795994590_2026_11_29_19.6.2"},
 	})
 	if err != nil {
@@ -49,7 +49,7 @@ func TestASealRefusesAnOutputThatIsNoShortWord(t *testing.T) {
 	job := p.job(t, "web-app-seal")
 	for _, outputs := range []map[string]string{{"id": "a b"}, {"id": ""}, {"bad/name": "x"}} {
 		_, err := job.Seal(context.Background(), worker.SealInput{
-			Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+			Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 			Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")}, Outputs: outputs,
 		})
 		if err == nil {

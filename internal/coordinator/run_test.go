@@ -344,7 +344,7 @@ func TestCaptureRunFailsOnAForeignResult(t *testing.T) {
 	assignUIDs(kube)
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList"}, platformObjects...)
 	r := &Runner{Cluster: "east", Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Registrations: reg, Journal: "yoink-journal",
-		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"),
+		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"), Broker: "http://broker",
 		StepDeadline: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	get := func() *unstructured.Unstructured {
 		b, _ := platform.Resource(Backups).Namespace("shop").Get(t.Context(), backup.GetName(), metav1.GetOptions{})
@@ -581,7 +581,7 @@ func TestAStepsPodCarriesItsDataSet(t *testing.T) {
 	assignUIDs(kube)
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList"}, platformObjects...)
 	r := &Runner{Cluster: "east", Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Registrations: reg, Journal: "yoink-journal",
-		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"),
+		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"), Broker: "http://broker",
 		StepDeadline: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for range 3 {
 		b, _ := platform.Resource(Backups).Namespace("shop").Get(t.Context(), backup.GetName(), metav1.GetOptions{})

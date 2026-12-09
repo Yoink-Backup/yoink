@@ -20,7 +20,7 @@ func sealChained(t *testing.T, p *platform, point string, at time.Time, from, to
 	job := p.job(t, "web-app-seal")
 	job.Now = func() time.Time { return at }
 	sealed, err := job.Seal(context.Background(), worker.SealInput{
-		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")}, Chain: &repository.Chain{From: from, To: to},
 	})
 	if err != nil {
@@ -76,7 +76,7 @@ func TestASealRefusesAChainValueThatIsNoShortWord(t *testing.T) {
 	p, point := sealPlatform(t)
 	job := p.job(t, "web-app-seal")
 	_, err := job.Seal(context.Background(), worker.SealInput{
-		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")}, Chain: &repository.Chain{From: "a b", To: "2000"},
 	})
 	if err == nil {

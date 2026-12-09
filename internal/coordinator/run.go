@@ -407,6 +407,19 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 	if status.Phase == PhaseCaptured {
 		return r.seal(ctx, backup, spec.DataSetRef.Name, c, catalog, proc, status)
 	}
+	// the capture's stream server runs before the first step that streams and while the steps run
+	streams, err := proc.streams()
+	if err != nil {
+		return r.fail(ctx, backup, status, err)
+	}
+	if streams {
+		if err := r.captureServer(ctx, backup, c, proc); err != nil {
+			if transient(err) {
+				return err
+			}
+			return r.fail(ctx, backup, status, err)
+		}
+	}
 	index := 1 + len(slices.DeleteFunc(slices.Clone(status.Steps), func(s StepStatus) bool { return s.Phase != "capture" || s.State != StepSucceeded }))
 	if index > len(proc.Actions.Capture) {
 		status.Phase, status.Message = PhaseCaptured, "every capture step succeeded; sealing the point"
@@ -814,7 +827,14 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	if errs := validation.IsValidLabelValue(dataSet); len(errs) != 0 {
 		return released, declaration(fmt.Errorf("DataSet name %q cannot label its steps: %s", dataSet, strings.Join(errs, "; ")))
 	}
+	var beside map[string]string
+	if s.RunVolume != "" {
+		if beside, err = r.streamServerOf(ctx, s.Owner); err != nil {
+			return released, err
+		}
+	}
 	spec := StepJob{
+		Beside:    beside,
 		Namespace: s.Owner.GetNamespace(), Name: s.Name, Owner: owner(s.Owner), ServiceAccount: account,
 		Labels:        map[string]string{api.Key("run"): string(s.Owner.GetUID()), api.Key("step"): s.Steps[0].Label, api.Key("data-set"): dataSet},
 		PlatformImage: r.platformImageOf(s.Owner), PlanConfigMap: s.Name, Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume,
@@ -1388,6 +1408,10 @@ func (r *Runner) stop(ctx context.Context, backup *unstructured.Unstructured, st
 // otherwise keep. It runs before a run's final status, since the coordinator does not come back to a finished run.
 func (r *Runner) releaseRun(ctx context.Context, run *unstructured.Unstructured) error {
 	ns := run.GetNamespace()
+	// the stream servers first: their Jobs would start their Pods again
+	if err := r.removeStreamServers(ctx, run); err != nil {
+		return err
+	}
 	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + string(run.GetUID())}
 	if err := r.Kube.CoreV1().Pods(ns).DeleteCollection(ctx, metav1.DeleteOptions{}, selector); err != nil {
 		return err
@@ -1437,10 +1461,11 @@ func (r *Runner) removeSeal(ctx context.Context, backup *unstructured.Unstructur
 func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, dataSet string, c enrollment.CaptureCatalog, catalog []byte, proc procedureSpec, status RunStatus) error {
 	ns := backup.GetNamespace()
 	name := sealJobName(backup)
-	no := false
-	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().ServiceAccounts(ns), &core.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: SealAccount, Namespace: ns, Labels: map[string]string{api.Key("component"): "seal"}}, AutomountServiceAccountToken: &no,
-	}); err != nil {
+	// every capture step succeeded, so the stream server stored every stream: its records are on the run volume
+	if err := r.removeStreamServers(ctx, backup); err != nil {
+		return err
+	}
+	if err := r.ensureSealAccount(ctx, ns); err != nil {
 		return err
 	}
 	var evidence []procedure.Input

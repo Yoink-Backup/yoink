@@ -2,7 +2,8 @@
 // provider key and no secret of its own. A seal asks the broker, with
 // its projected ServiceAccount token, for the run's recipients and for one presigned request per object, encrypts the
 // captured point before it leaves the namespace, uploads it in parts to the in-region repository and writes the
-// manifest last. A fetch asks the broker for the point an open Restore names and decrypts it onto the run volume.
+// manifest last. A fetch asks the broker for the point an open Restore names and serves its artifacts to the steps;
+// neither holds an artifact on a run volume: they stream (stream.go).
 //
 // No tool's output is printed or recorded, since it may quote data: a failed step records its name and exit status only.
 package worker

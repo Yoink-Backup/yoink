@@ -92,6 +92,9 @@ type StepJob struct {
 	// RequiredNodes are the nodes the run's Pods must run on, if any: those that can attach the volume a step of the
 	// run gets a frozen copy of, so that the run volume, provisioned where the run's first Pod lands, is there too.
 	RequiredNodes *core.NodeSelector
+	// Beside are the labels of the run's stream server's Pod, whose node the steps' Pod runs on: they meet in a
+	// directory of the run volume through named pipes, which only Pods of one node share (internal/stream).
+	Beside map[string]string
 }
 
 // JobStep is one frozen step of a StepJob: its init container (named after the step, such as capture-1), the image it
@@ -226,6 +229,10 @@ func (s StepJob) Build() (*batch.Job, error) {
 		{Name: "run", MountPath: "/point", SubPath: "point"},
 		{Name: "run", MountPath: "/work", SubPath: "work"},
 	}
+	if s.RunVolumeClaim != "" {
+		// where a step asks the run's stream server for its artifact's stream
+		shared = append(shared, core.VolumeMount{Name: "run", MountPath: api.StreamDir, SubPath: streamSubPath})
+	}
 	// the binding's mounts and environment, which only the steps that bind receive
 	var bound []core.VolumeMount
 	var env []core.EnvVar
@@ -331,7 +338,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 				ObjectMeta: metav1.ObjectMeta{Labels: maps.Clone(labels)},
 				Spec: core.PodSpec{
 					RestartPolicy: core.RestartPolicyNever, ServiceAccountName: s.ServiceAccount, AutomountServiceAccountToken: &no,
-					EnableServiceLinks: &no, Affinity: requireNodes(s.RequiredNodes),
+					EnableServiceLinks: &no, Affinity: besideServer(requireNodes(s.RequiredNodes), s.Beside),
 					SecurityContext: &core.PodSecurityContext{
 						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
@@ -427,6 +434,12 @@ type platformJob struct {
 	Deadline                time.Duration
 	// Resources bound its container; TransferResources when unset
 	Resources *core.ResourceRequirements
+	// Server, when set, is a stream server that runs once the process succeeded, in a container of the Pod named
+	// after its first argument (the process then runs as an init container), with the same token and mounts and
+	// ServerMounts beside them, until the coordinator removes the Job.
+	Server       []string
+	ServerName   string
+	ServerMounts []core.VolumeMount
 }
 
 func (p platformJob) build() (*batch.Job, error) {
@@ -446,6 +459,23 @@ func (p platformJob) build() (*batch.Job, error) {
 	if p.Resources != nil {
 		resources = *p.Resources
 	}
+	process := core.Container{
+		Name: p.Process, Image: p.Image, Command: []string{"/yoink"}, Args: p.Args,
+		SecurityContext:        restrictedContainer(),
+		Resources:              resources,
+		VolumeMounts:           mounts,
+		TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
+	}
+	var inits []core.Container
+	containers := []core.Container{process}
+	if p.Server != nil {
+		inits = containers
+		containers = []core.Container{{
+			Name: p.ServerName, Image: p.Image, Command: []string{"/yoink"}, Args: p.Server,
+			SecurityContext: restrictedContainer(), Resources: resources, VolumeMounts: append(slices.Clone(mounts), p.ServerMounts...),
+			TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
+		}}
+	}
 	return &batch.Job{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
 		ObjectMeta: metav1.ObjectMeta{Namespace: p.Namespace, Name: p.Name, Labels: accountLabels(p.Labels, p.Account), OwnerReferences: []metav1.OwnerReference{p.Owner}},
@@ -459,14 +489,9 @@ func (p platformJob) build() (*batch.Job, error) {
 						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
 					},
-					Containers: []core.Container{{
-						Name: p.Process, Image: p.Image, Command: []string{"/yoink"}, Args: p.Args,
-						SecurityContext:        restrictedContainer(),
-						Resources:              resources,
-						VolumeMounts:           mounts,
-						TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
-					}},
-					Volumes: volumes,
+					InitContainers: inits,
+					Containers:     containers,
+					Volumes:        volumes,
 				},
 			},
 		},
@@ -547,11 +572,12 @@ func (s SealJob) Build() (*batch.Job, error) {
 		return nil, errors.New("a seal Job needs the broker and its Backup")
 	}
 	args := []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
-		"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", api.SealDir}
+		"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", api.SealDir, "--records", api.StreamRecordDir}
 	return platformJob{
 		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "seal",
-		Args:   args,
-		Mounts: []core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}},
+		Args: args,
+		Mounts: []core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true},
+			{Name: "run", MountPath: api.StreamRecordDir, SubPath: streamRecordSubPath, ReadOnly: true}},
 		Volumes: []core.Volume{
 			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
 			runVolume(s.RunVolumeClaim, true),
@@ -560,7 +586,9 @@ func (s SealJob) Build() (*batch.Job, error) {
 	}.build()
 }
 
-// FetchJob describes the Job that restores a sealed point onto a Restore's run volume.
+// FetchJob describes the Job that fetches a sealed point for a Restore: its init container writes the files a capture
+// step wrote into /point itself onto the Restore's run volume, and its container then serves the point's artifacts to
+// the Restore's steps (worker.ServeRestore).
 type FetchJob struct {
 	Namespace, Name       string
 	Labels                map[string]string
@@ -580,10 +608,70 @@ func (f FetchJob) Build() (*batch.Job, error) {
 		Namespace: f.Namespace, Name: f.Name, Labels: f.Labels, Owner: f.Owner, Image: f.PlatformImage, Account: FetchAccount, Process: "fetch",
 		Args: []string{"worker", "fetch", "--data-set", f.DataSet, "--broker", f.Broker,
 			"--recovery-point", f.Point, "--point", "/point", "--fetch-out", api.FetchDir},
-		Mounts:   []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: api.FetchDir, SubPath: "fetch"}},
-		Volumes:  []core.Volume{runVolume(f.RunVolumeClaim, false)},
+		Mounts:  []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: api.FetchDir, SubPath: "fetch"}},
+		Volumes: []core.Volume{runVolume(f.RunVolumeClaim, false)},
+		// the point's artifacts stream to the steps from the repository, never from the run volume
+		Server:     []string{"worker", "serve", "--data-set", f.DataSet, "--broker", f.Broker, "--recovery-point", f.Point, "--streams", api.StreamDir},
+		ServerName: "serve", ServerMounts: []core.VolumeMount{{Name: "run", MountPath: api.StreamDir, SubPath: streamSubPath}},
 		Deadline: f.Deadline,
 	}.build()
+}
+
+// besideServer adds to an affinity that the Pod runs on the node of the Pod with these labels, the run's stream server.
+func besideServer(a *core.Affinity, labels map[string]string) *core.Affinity {
+	if len(labels) == 0 {
+		return a
+	}
+	if a == nil {
+		a = &core.Affinity{}
+	}
+	a.PodAffinity = &core.PodAffinity{RequiredDuringSchedulingIgnoredDuringExecution: []core.PodAffinityTerm{{
+		LabelSelector: &metav1.LabelSelector{MatchLabels: maps.Clone(labels)}, TopologyKey: core.LabelHostname,
+	}}}
+	return a
+}
+
+// The run volume's directories of a run's streams: where its steps and its stream server meet, and where a capture's
+// stream server keeps its records for the seal, which no step mounts.
+const (
+	streamSubPath       = "streams"
+	streamRecordSubPath = "stream-records"
+)
+
+// StreamJob describes the Job of a capture's stream server, which stores each capture step's standard output while the
+// step writes it (worker.ServeCapture) and runs until the coordinator removes it once the capture ended.
+type StreamJob struct {
+	Namespace, Name       string
+	Labels                map[string]string
+	Owner                 metav1.OwnerReference
+	PlatformImage, Broker string
+	DataSet, Backup       string
+	Compression           []byte
+	RunVolumeClaim        string
+	Deadline              time.Duration
+	// RequiredNodes are the nodes the run's Pods must run on, if any (StepJob.RequiredNodes).
+	RequiredNodes *core.NodeSelector
+}
+
+// Build returns the stream server's Job.
+func (s StreamJob) Build() (*batch.Job, error) {
+	if s.Broker == "" || s.Backup == "" || len(s.Compression) == 0 {
+		return nil, errors.New("a stream Job needs the broker, its Backup and its compression")
+	}
+	job, err := platformJob{
+		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "stream",
+		Args: []string{"worker", "stream", "--data-set", s.DataSet, "--backup", s.Backup, "--broker", s.Broker,
+			"--streams", api.StreamDir, "--records", api.StreamRecordDir, "--compression", string(s.Compression)},
+		Mounts: []core.VolumeMount{{Name: "run", MountPath: api.StreamDir, SubPath: streamSubPath},
+			{Name: "run", MountPath: api.StreamRecordDir, SubPath: streamRecordSubPath}},
+		Volumes:  []core.Volume{runVolume(s.RunVolumeClaim, false)},
+		Deadline: s.Deadline,
+	}.build()
+	if err != nil {
+		return nil, err
+	}
+	job.Spec.Template.Spec.Affinity = requireNodes(s.RequiredNodes)
+	return job, nil
 }
 
 // requireNodes is an affinity that requires these nodes, or none.

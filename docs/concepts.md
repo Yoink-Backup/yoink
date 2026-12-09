@@ -88,9 +88,10 @@ tier's interval it:
 1. creates one **Backup**;
 2. freezes the declarations the run uses (procedure, runtimes, grants, target profile) into an immutable catalog;
 3. runs each capture step as a Job in the data's namespace, under the account `yoink-step`;
-4. seals the point: a seal Job (`yoink-seal`) cuts every file the steps wrote into content-defined chunks, stores
-   each chunk the data set's newest point does not hold already, compressed and encrypted, and writes the point's
-   index and, last, its manifest. The point is then immutable;
+4. seals the point: the seal's account (`yoink-seal`) cuts every file the steps wrote into content-defined chunks,
+   stores each chunk the data set's newest point does not hold already, compressed and encrypted, and writes the
+   point's index and, last, its manifest. An artifact a step writes on its standard output streams into the seal while
+   the step writes it, so no run volume holds it. The point is then immutable;
 5. removes what the steps needed in the cluster (the frozen catalog, each step group's plan and approval), so a kept
    Backup or Restore costs the cluster only its own object.
 

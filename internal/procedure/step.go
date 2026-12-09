@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,6 +24,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/commandlog"
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/stream"
 
 	"filippo.io/age"
 )
@@ -248,7 +248,7 @@ type result struct {
 }
 
 // ExecuteFile reads a bounded regular file from the launcher's read-only mount.
-func ExecuteFile(ctx context.Context, name, pin, point, work, attempt string) error {
+func ExecuteFile(ctx context.Context, name, pin string, streams stream.Endpoint, work, attempt string) error {
 	f, err := os.OpenFile(name, os.O_RDONLY|readNonblock, 0)
 	if err != nil {
 		return err
@@ -262,12 +262,13 @@ func ExecuteFile(ctx context.Context, name, pin, point, work, attempt string) er
 	if err != nil {
 		return err
 	}
-	return Execute(ctx, raw, pin, point, work, attempt)
+	return Execute(ctx, raw, pin, streams, work, attempt)
 }
 
-// Execute checks the launcher's pin and executes the literal argv. point, work and attempt
-// are mounts private to the run. A durable attempt directory prevents replay of uncertain work.
-func Execute(ctx context.Context, raw []byte, pin, point, work, attempt string) error {
+// Execute checks the launcher's pin and executes the literal argv. The step's artifacts pass through streams (a capture
+// step's standard output, a later step's standard input); work and attempt are mounts private to the run. A durable
+// attempt directory prevents replay of uncertain work.
+func Execute(ctx context.Context, raw []byte, pin string, streams stream.Endpoint, work, attempt string) error {
 	if runtime.GOOS != "linux" {
 		return errors.New("procedure steps require an isolated Linux tool runtime")
 	}
@@ -275,13 +276,13 @@ func Execute(ctx context.Context, raw []byte, pin, point, work, attempt string) 
 	if err != nil {
 		return err
 	}
-	return runStep(ctx, s, pin, point, work, attempt)
+	return runStep(ctx, s, pin, streams, work, attempt)
 }
 
 // runStep runs the step and classes its failure: the program's own failure, data that is not what its record says, its
 // deadline, and everything else the platform's.
-func runStep(ctx context.Context, s Step, pin, point, work, attempt string) error {
-	err := execute(ctx, s, pin, point, work, attempt)
+func runStep(ctx context.Context, s Step, pin string, streams stream.Endpoint, work, attempt string) error {
+	err := execute(ctx, s, pin, streams, work, attempt)
 	switch {
 	case err == nil || failure.ClassOf(err) != "":
 		return err
@@ -291,7 +292,7 @@ func runStep(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	return failure.Classed(failure.PlatformError, err)
 }
 
-func execute(ctx context.Context, s Step, pin, point, work, attempt string) error {
+func execute(ctx context.Context, s Step, pin string, streams stream.Endpoint, work, attempt string) error {
 	timeout, err := s.validate()
 	if err != nil {
 		return err
@@ -313,11 +314,6 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		return err
 	}
 	defer lease.Close()
-	files, err := os.OpenRoot(point)
-	if err != nil {
-		return err
-	}
-	defer files.Close()
 	workFiles, err := os.OpenRoot(work)
 	if err != nil {
 		return err
@@ -342,52 +338,34 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env, cmd.Dir, cmd.WaitDelay = env, work, 3*time.Second
-	inputHash := sha256.New()
-	var input *os.File
+	// a stream that fails ends the program at once, before it acts on what it read so far: its streams run only while
+	// it runs
+	kill := func() { _ = cmd.Process.Kill() }
+	var input *inputStream
 	if s.Stdin != nil {
-		in, err := files.OpenFile(strings.TrimPrefix(s.Stdin.Path, "/point/"), os.O_RDONLY|readNonblock, 0)
+		in, err := streams.Open(ctx, stream.Request{Direction: stream.Restore, Path: s.Stdin.Path})
 		if err != nil {
-			return err
+			return fmt.Errorf("the stream of %s: %w", s.Stdin.Path, err)
 		}
-		input = in
-		defer in.Close()
-		info, err := in.Stat()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || info.Size() != s.Stdin.Bytes {
-			return failure.Classed(failure.VerifyMismatch, errors.New("input file type or size mismatch"))
-		}
-		// Verify BEFORE giving a native restore process access to its target.
-		// Hash again while feeding stdin to catch an incomplete read or change.
-		if _, err := io.Copy(inputHash, in); err != nil {
-			return errors.New("could not read materialized input")
-		}
-		if fmt.Sprintf("sha256:%x", inputHash.Sum(nil)) != s.Stdin.Digest {
-			return failure.Classed(failure.VerifyMismatch, errors.New("input file digest mismatch"))
-		}
-		if _, err := in.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		inputHash.Reset()
-		cmd.Stdin = io.TeeReader(in, inputHash)
+		input = &inputStream{s: in, want: *s.Stdin, seen: stream.NewCounter(), kill: kill}
+		defer input.end()
 	}
 	record := result{StepDigest: pin}
 	tmp := ".yoink-" + rand.Text()
-	outputHash := sha256.New()
-	var output *os.File
+	var output *outputStream
 	if s.Stdout != "" {
-		if _, err := files.Lstat(strings.TrimPrefix(s.Stdout, "/point/")); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("capture destination exists or cannot be inspected")
-		}
-		output, err = files.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stepFileMode)
+		out, err := streams.Open(ctx, stream.Request{Direction: stream.Capture, Path: s.Stdout})
 		if err != nil {
-			return err
+			return fmt.Errorf("the stream of %s: %w", s.Stdout, err)
 		}
-		defer files.Remove(tmp)
-		defer output.Close()
-		cmd.Stdout = io.MultiWriter(output, outputHash)
+		output = &outputStream{s: out, seen: stream.NewCounter(), kill: kill}
+		defer output.end()
 	}
+	pipes := &programStreams{in: input, out: output}
+	if err := pipes.attach(cmd); err != nil {
+		return err
+	}
+	defer pipes.close()
 	// a prepare step's standard output that is a secret output stays in memory, at most maxSecret bytes, and never
 	// reaches /work or the step's evidence
 	var printed *boundedBuffer
@@ -417,9 +395,15 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	// Its standard output carries backup data and never goes there.
 	cmd.Stderr = io.MultiWriter(classes, toolStderr)
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("stepDigest", pin, "phase", s.Phase, "step", s.Index)
-	if err := commandlog.Run(cmd, logger); err != nil {
+	err = commandlog.RunStarted(cmd, logger, pipes.started)
+	pipes.ended(ctx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		// a stream that failed killed the program: the stream's failure is the step's
+		if err := errors.Join(input.failure(), output.failure()); err != nil {
+			return err
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -432,18 +416,8 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		return err
 	}
 	if input != nil {
-		count, err := input.Seek(0, io.SeekCurrent)
-		switch {
-		case err != nil:
+		if err := input.finish(s.StdinPartial); err != nil {
 			return err
-		case count != s.Stdin.Bytes && s.StdinPartial:
-			// a partial reader read what it needed of an input checked whole before it started
-		case count != s.Stdin.Bytes:
-			// the input matched its record before the program started: a program that exits without reading it all
-			// failed itself
-			return failure.Classed(failure.ToolFailed, fmt.Errorf("the native command read %d of its input's %d bytes", count, s.Stdin.Bytes))
-		case fmt.Sprintf("sha256:%x", inputHash.Sum(nil)) != s.Stdin.Digest:
-			return failure.Classed(failure.VerifyMismatch, errors.New("the native command's input changed while it read it"))
 		}
 	}
 	if len(s.Outputs) > 0 {
@@ -472,23 +446,14 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		record.Secrets[s.StdoutSecret] = sealed
 	}
 	if output != nil {
-		info, err := output.Stat()
+		written, err := output.finish(ctx)
 		if err != nil {
 			return err
 		}
-		if info.Size() == 0 && !s.AllowEmpty {
+		if written.Bytes == 0 && !s.AllowEmpty {
 			return failure.Classed(failure.ToolFailed, errors.New("capture produced an empty artifact"))
 		}
-		if err := output.Sync(); err != nil {
-			return err
-		}
-		if err := files.Link(tmp, strings.TrimPrefix(s.Stdout, "/point/")); err != nil {
-			return fmt.Errorf("publish capture artifact: %w", err)
-		}
-		if err := syncDirectory(files, path.Dir(strings.TrimPrefix(s.Stdout, "/point/"))); err != nil {
-			return err
-		}
-		record.Stdout = &Input{Path: s.Stdout, Bytes: info.Size(), Digest: fmt.Sprintf("sha256:%x", outputHash.Sum(nil))}
+		record.Stdout = &Input{Path: s.Stdout, Bytes: written.Bytes, Digest: written.Digest}
 	}
 	if workOutput != nil {
 		name := strings.TrimPrefix(s.StdoutFile, "/work/")

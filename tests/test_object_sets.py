@@ -56,6 +56,9 @@ class FakeS3:
         self.counter = 0
         self.requests: list[str] = []
         self.broken_once: set[str] = set()
+        # keys whose body reads otherwise at every GET after the first, as a store that broke would answer
+        self.changing: set[str] = set()
+        self.reads: dict[str, int] = {}
 
     def put(self, bucket: str, key: str, body: bytes, metadata: dict[str, str] | None = None) -> str:
         self.counter += 1
@@ -121,6 +124,10 @@ def handler(s3: FakeS3) -> type[BaseHTTPRequestHandler]:  # noqa: C901 one fake 
             if not found or found[0] is None:
                 return self.error(404, "NoSuchKey")
             _, body, metadata = found[0]
+            if self.command == "GET" and key in s3.changing:
+                s3.reads[key] = s3.reads.get(key, 0) + 1
+                if s3.reads[key] > 1:
+                    body = body[:-1] + b"!"
             if self.command == "GET" and key in s3.broken_once:
                 s3.broken_once.discard(key)
                 return self.error(503, "SlowDown")
@@ -272,9 +279,9 @@ def source(fake: FakeS3) -> dict[str, bytes]:
     return {k: v[1] for k, v in fake.current("source").items()}
 
 
-def capture(endpoint: str, tmp_path: Path, workers: int = 2) -> bytes:
+def capture(endpoint: str, tmp_path: Path, workers: int = 2, stage_below: int = object_sets.STAGE_BELOW) -> bytes:
     out = io.BytesIO()
-    object_sets.capture(bucket(endpoint, "source"), "", workers, str(tmp_path), out)
+    object_sets.capture(bucket(endpoint, "source"), "", workers, str(tmp_path), out, stage_below=stage_below)
     return out.getvalue()
 
 
@@ -319,6 +326,39 @@ def test_the_same_versions_make_the_same_archive(s3: tuple[FakeS3, str], tmp_pat
     fake, endpoint = s3
     source(fake)
     assert capture(endpoint, tmp_path, workers=1) == capture(endpoint, tmp_path, workers=4)
+
+
+def test_capture_streams_a_large_object_into_the_archive_without_staging_it(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # an object of stage_below bytes or more is read twice, its SHA-256 first and then into the archive as it streams:
+    # the scratch directory holds no copy of it, and the archive is the one a capture that stages every object writes
+    fake, endpoint = s3
+    source(fake)
+    fake.put("source", "large", bytes(range(256)) * 4096)
+    staged = capture(endpoint, tmp_path)
+    sizes: list[int] = []
+    unlink = Path.unlink
+
+    def counting_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        sizes.append(path.stat().st_size)
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", counting_unlink)
+    streamed = capture(endpoint, tmp_path, stage_below=8)
+    assert streamed == staged
+    assert sizes
+    assert max(sizes) < 8
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_large_object_that_reads_otherwise_the_second_time_fails_the_capture(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    fake.buckets["source"] = {}
+    fake.put("source", "large", b"x" * 64)
+    fake.changing.add("large")
+    with pytest.raises(object_sets.StepError, match="differs from its SHA-256"):
+        capture(endpoint, tmp_path, stage_below=8)
 
 
 def test_capture_retries_a_failed_read(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
@@ -510,7 +550,7 @@ def test_a_failed_read_closes_its_scratch_file(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(store, "send", refused)
     entry = {"key": "k", "versionId": "v1", "size": 1, "member": object_sets.member_of("k", "v1")}
     with patch_sleep(), pytest.raises(object_sets.StatusError):
-        object_sets.download(store, entry, str(tmp_path))
+        object_sets.download(store, entry, str(tmp_path), object_sets.STAGE_BELOW)
     assert len(opened) == object_sets.ATTEMPTS
     for fd in opened:
         with pytest.raises(OSError, match="Bad file descriptor"):

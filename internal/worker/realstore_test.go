@@ -91,7 +91,7 @@ func TestChunksSealIntoARealObjectStoreAndFetchBackFromIt(t *testing.T) {
 		t.Helper()
 		job := p.job(t, "web-app-seal")
 		job.HTTP = &http.Client{}
-		sealed, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`)})
+		sealed, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,7 @@ func TestAChainedDataSetsPointsSealIntoARealObjectStoreAndTheBrokerReadsTheirCha
 		job.HTTP = &http.Client{}
 		job.Now = func() time.Time { return at }
 		sealed, err := job.Seal(context.Background(), worker.SealInput{
-			Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+			Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
 			Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")}, Chain: &repository.Chain{From: from, To: to},
 		})
 		if err != nil {

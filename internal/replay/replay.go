@@ -32,7 +32,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/worker"
+	"github.com/Yoink-Backup/yoink/internal/stream"
 )
 
 // Options are a replay's inputs.
@@ -189,6 +189,8 @@ type run struct {
 	profile  profileSpec
 	evidence []procedure.Input
 	outputs  map[string]string
+	// point is where the point's files lie in its tar, which the steps read their artifacts from; nil for a capture
+	point *loadedPoint
 	// replacements are the current runtimes that replace frozen ones; runtimes every declaration a step may run.
 	replacements map[procedure.ReplacementKey]procedure.Replacement
 	runtimes     []*unstructured.Unstructured
@@ -288,11 +290,6 @@ func (r *run) load(ctx context.Context) error {
 	if r.o.Work != "" {
 		r.work = r.o.Work
 	}
-	f, err := os.Open(r.o.Point)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	point, err := os.OpenRoot(filepath.Join(r.dir, "point"))
 	if err != nil {
 		return err
@@ -303,17 +300,12 @@ func (r *run) load(ctx context.Context) error {
 		return err
 	}
 	defer meta.Close()
-	files, err := worker.UnpackPoint(f, point, meta, m.Checks)
-	if err != nil {
+	if r.point, err = loadPoint(r.o.Point, point, meta, m.Checks); err != nil {
 		return fmt.Errorf("the point %s: %w", r.o.Point, err)
 	}
-	if r.catalog, err = os.ReadFile(filepath.Join(r.dir, "meta", repository.CatalogName)); err != nil {
-		return err
-	}
-	rawEvidence, err := os.ReadFile(filepath.Join(r.dir, "meta", repository.EvidenceName))
-	if err != nil {
-		return err
-	}
+	files := r.point.files
+	r.catalog = r.point.catalog
+	rawEvidence := r.point.evidence
 	if err := json.Unmarshal(rawEvidence, &r.evidence); err != nil {
 		return fmt.Errorf("the point's evidence: %w", err)
 	}
@@ -746,7 +738,7 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 	}
 	security := coordinator.ContainerSecurity(frozen.User, frozen.Capabilities)
 	c := Container{
-		Name: r.name(label), Image: image, Network: network, Entrypoint: "/tools/yoink", Args: []string{"procedure-step", "--digest", pin}, Security: security,
+		Name: r.name(label), Image: image, Network: network, Entrypoint: "/tools/yoink", Args: []string{"procedure-step", "--digest", pin, "--stdio-streams"}, Security: security,
 		Mounts: []Mount{
 			{Source: r.o.Worker, Target: "/tools/yoink", ReadOnly: true},
 			{Source: plan, Target: api.PlanDir + "/step.json", ReadOnly: true},
@@ -812,7 +804,32 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 	}
 	defer logFile.Close()
 	rec.Log = logPath
-	code, err := r.o.Engine.Run(ctx, c, nil, io.Discard, io.MultiWriter(logFile, r.o.Err))
+	// the step's artifact streams through the step program's own standard input or output: its standard input reads
+	// the artifact from the point's tar, and a capture's output becomes a file of the capture's point
+	var stdin io.Reader
+	if frozen.Stdin != nil {
+		if r.point == nil {
+			return result, fmt.Errorf("a capture step reads no artifact")
+		}
+		in, err := r.point.artifact(r.o.Point, frozen.Stdin.Path)
+		if err != nil {
+			return result, err
+		}
+		defer in.Close()
+		stdin = in
+	}
+	var stdout io.Writer = io.Discard
+	var wrote *stream.Counter
+	if frozen.Stdout != "" {
+		out, err := os.OpenFile(filepath.Join(point, filepath.FromSlash(strings.TrimPrefix(frozen.Stdout, "/point/"))), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return result, err
+		}
+		defer out.Close()
+		wrote = stream.NewCounter()
+		stdout = io.MultiWriter(out, wrote)
+	}
+	code, err := r.o.Engine.Run(ctx, c, stdin, stdout, io.MultiWriter(logFile, r.o.Err))
 	if err != nil {
 		return result, fmt.Errorf("the container engine: %w", err)
 	}
@@ -829,6 +846,11 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 	}
 	if result.StepDigest != pin {
 		return result, errors.New("the step's result is of another step")
+	}
+	if wrote != nil {
+		if w := wrote.Result(); result.Stdout == nil || result.Stdout.Bytes != w.Bytes || result.Stdout.Digest != w.Digest {
+			return result, errors.New("the step's artifact is not what it reported")
+		}
 	}
 	return result, nil
 }

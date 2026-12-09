@@ -5,13 +5,15 @@ Every command talks to one bucket, named and reached through the binding's varia
 (https://s3.<region>.amazonaws.com when unset), AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optionally
 AWS_SESSION_TOKEN. Requests are signed with AWS Signature Version 4 and address the bucket by path.
 
-  capture [--prefix <prefix>] [--workers <n>] [--scratch <directory>]
+  capture [--prefix <prefix>] [--workers <n>] [--scratch <directory>] [--stage-below <bytes>]
       lists the bucket's object versions and takes each key's current version (none for a key whose current version is
       a delete marker), reads every one by its version ID and writes one uncompressed archive to standard output:
       index.json first (the bucket, and each object's key, version, size, Last-Modified, metadata and archive member),
       then every object in key order as the member objects/<SHA-256 of key and version>, whose PAX record YOINK.sha256
-      holds the SHA-256 of its bytes. Workers read that many objects at once into the scratch directory. The same
-      version always makes the same member, so the platform's chunks find what the previous point holds.
+      holds the SHA-256 of its bytes. Workers read that many objects at once: an object smaller than --stage-below
+      (64 MiB) into the scratch directory, a larger one twice, its SHA-256 first and then into the archive as it
+      streams, so the scratch directory holds no more than twice the workers' small objects however large the bucket.
+      The same version always makes the same member, so the platform's chunks find what the previous point holds.
   restore [--existing] [--sample-objects <n>] [--sample-bytes <n>] [--written <file>]
       reads that archive from standard input, checks every object against its index and its SHA-256, and writes the
       objects with their metadata under their keys into S3_BUCKET: every object, or with a sample limit the objects
@@ -68,6 +70,8 @@ ATTEMPTS = 5
 ERROR_STATUS = 300
 SERVER_ERROR = 500
 COPY_BUFFER = 1 << 20
+# an object of this size or more streams into the archive instead of a scratch file, read once more for its SHA-256
+STAGE_BELOW = 64 << 20
 
 
 class StepError(Exception):
@@ -297,32 +301,40 @@ def member_of(key: str, version: str) -> str:
     return "objects/" + hashlib.sha256(f"{key}\0{version}".encode()).hexdigest()
 
 
-def download(bucket: Bucket, entry: dict[str, Any], scratch: str) -> tuple[str, str, dict[str, str]]:
-    """Reads one version into a file of the scratch directory: its path, its SHA-256 and its metadata. A body of
-    another size than the listing's fails."""
+def download(bucket: Bucket, entry: dict[str, Any], scratch: str, stage_below: int) -> tuple[str | None, str, dict[str, str]]:
+    """Reads one version: its path in the scratch directory (None for an object of stage_below bytes or more, which only
+    its SHA-256 is read of now), its SHA-256 and its metadata. A body of another size than the listing's fails."""
+    staged = entry["size"] < stage_below
     for attempt in range(ATTEMPTS):
-        fd, name = tempfile.mkstemp(dir=scratch)
+        name = None
         try:
             digest = hashlib.sha256()
             size = 0
             # the file is closed on every path, also when the request fails before a byte is read
-            with os.fdopen(fd, "wb") as f:
+            with contextlib.ExitStack() as stack:
+                f = None
+                if staged:
+                    fd, name = tempfile.mkstemp(dir=scratch)
+                    f = stack.enter_context(os.fdopen(fd, "wb"))
                 conn, response = bucket.send("GET", entry["key"], {"versionId": entry["versionId"]})
                 with contextlib.closing(conn):
                     metadata = metadata_of(response.headers)
                     while chunk := response.read(COPY_BUFFER):
-                        f.write(chunk)
+                        if f is not None:
+                            f.write(chunk)
                         digest.update(chunk)
                         size += len(chunk)
             require_size(entry, size)
             return name, digest.hexdigest(), metadata
         except (OSError, http.client.HTTPException, StatusError) as e:
-            Path(name).unlink()
+            if name is not None:
+                Path(name).unlink()
             if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
                 raise
             time.sleep(min(2**attempt, 30))
         except BaseException:
-            Path(name).unlink()
+            if name is not None:
+                Path(name).unlink()
             raise
     raise AssertionError  # unreachable
 
@@ -342,7 +354,9 @@ def head_metadata(bucket: Bucket, entry: dict[str, Any]) -> dict[str, str]:
     return metadata_of(headers)
 
 
-def capture(bucket: Bucket, prefix: str, workers: int, scratch: str, out: IO[bytes]) -> int:
+def capture(  # noqa: PLR0913 the bucket, what of it and how it is read
+    bucket: Bucket, prefix: str, workers: int, scratch: str, out: IO[bytes], *, stage_below: int = STAGE_BELOW
+) -> int:
     """Writes the archive of the bucket's current versions to out; returns the number of objects."""
     entries = bucket.current_versions(prefix)
     if not entries:
@@ -361,17 +375,17 @@ def capture(bucket: Bucket, prefix: str, workers: int, scratch: str, out: IO[byt
             queue = iter(entries)
             try:
                 for entry in queue:
-                    pending.append((entry, pool.submit(download, bucket, entry, scratch)))
+                    pending.append((entry, pool.submit(download, bucket, entry, scratch, stage_below)))
                     if len(pending) >= 2 * workers:
-                        write_object(archive, *pending.popleft())
+                        write_object(archive, bucket, *pending.popleft())
                 while pending:
-                    write_object(archive, *pending.popleft())
+                    write_object(archive, bucket, *pending.popleft())
             finally:
                 for _, future in pending:
                     future.cancel()
                 for _, future in pending:
-                    if not future.cancelled() and future.exception() is None:
-                        Path(future.result()[0]).unlink()
+                    if not future.cancelled() and future.exception() is None and (name := future.result()[0]) is not None:
+                        Path(name).unlink()
     return len(entries)
 
 
@@ -384,17 +398,30 @@ def add_member(  # noqa: PLR0913, PLR0917 a tar member's header and body
 
 
 def write_object(
-    archive: tarfile.TarFile, entry: dict[str, Any], future: concurrent.futures.Future[tuple[str, str, dict[str, str]]]
+    archive: tarfile.TarFile,
+    bucket: Bucket,
+    entry: dict[str, Any],
+    future: concurrent.futures.Future[tuple[str | None, str, dict[str, str]]],
 ) -> None:
     name, digest, metadata = future.result()
     try:
         if metadata != entry["metadata"]:
             raise StepError(f"object {entry['member']}'s metadata differs between its HEAD and its GET")
         mtime = int(parse_time(entry["lastModified"]))
-        with Path(name).open("rb") as body:
-            add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)
+        if name is not None:
+            with Path(name).open("rb") as body:
+                add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)
+            return
+        # a large object streams from a second read of its version, which must bring the bytes the first one hashed: a
+        # body that differs fails the capture, whose stream then never becomes a point
+        conn, response = bucket.send("GET", entry["key"], {"versionId": entry["versionId"]})
+        with contextlib.closing(conn):
+            body = Hashing(response, entry["size"])  # type: ignore[arg-type]
+            add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)  # type: ignore[arg-type]
+        require_digest(entry, body, digest)
     finally:
-        Path(name).unlink()
+        if name is not None:
+            Path(name).unlink()
 
 
 def parse_time(value: str) -> float:
@@ -578,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--prefix", default="")
     c.add_argument("--workers", type=int, default=4)
     c.add_argument("--scratch", default=tempfile.gettempdir())
+    c.add_argument("--stage-below", type=int, default=STAGE_BELOW)
     r = sub.add_parser("restore")
     r.add_argument("--existing", action="store_true")
     r.add_argument("--sample-objects", type=int)
@@ -598,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         bucket = Bucket(os.environ)
         if args.command == "capture":
-            count = capture(bucket, args.prefix, args.workers, args.scratch, sys.stdout.buffer)
+            count = capture(bucket, args.prefix, args.workers, args.scratch, sys.stdout.buffer, stage_below=args.stage_below)
             print(f"captured {count} objects of bucket {bucket.name}", file=sys.stderr)
         elif args.command == "restore":
             keys = restore(

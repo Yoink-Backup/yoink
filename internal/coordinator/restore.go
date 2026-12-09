@@ -270,7 +270,7 @@ func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point strin
 
 func shortName(uid string, suffix string) string { return fmt.Sprintf("yk-%.12s-%s", uid, suffix) }
 
-// ReconcileRestore makes the next move of one procedure Restore. A drill fetches its point onto a run volume, starts the
+// ReconcileRestore makes the next move of one procedure Restore. A drill fetches its point for its steps, starts the
 // target profile's private services, runs the procedure's restore and verify steps through the dispatcher, then
 // removes the target; a beside writes its point into a new store next to the live data (reconcileBeside), an into a
 // final point into another existing store (reconcileInto).
@@ -365,7 +365,7 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 func (r *Runner) drillPoint(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, c enrollment.CaptureCatalog, declared PointDeclarations,
 	status *restoreStatus) (bool, error) {
 	catalog := declared.Catalog
-	fetched, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), status)
+	fetched, err := r.fetchPoint(ctx, restore, c, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), status)
 	if err != nil {
 		return false, err
 	}
@@ -498,9 +498,10 @@ func setAttempts(status *restoreStatus, name string, attempts []api.Attempt) {
 	}
 }
 
-// fetchPoint runs the fetch Job, which restores the point onto the run volume and checks every file against the
-// point's file list; its report must name the point and as many files as the list.
-func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructured, dataSet, point string, files int, status *restoreStatus) (bool, error) {
+// fetchPoint runs the fetch Job, which checks the point against its file list and restores the files a capture step
+// wrote into /point itself onto the run volume, then serves the point's artifacts to the steps (worker.ServeRestore);
+// its report must name the point and as many files as the list.
+func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, dataSet, point string, files int, status *restoreStatus) (bool, error) {
 	ns := restore.GetNamespace()
 	name := shortName(string(restore.GetUID()), "fetch")
 	if err := r.ensureAccount(ctx, ns, FetchAccount); err != nil {
@@ -508,7 +509,8 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 	}
 	want, err := FetchJob{
 		Namespace: ns, Name: name, Owner: owner(restore), PlatformImage: r.platformImageOf(restore), Broker: r.Broker,
-		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
+		// it serves while every step of the Restore may run
+		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline * time.Duration(1+restoreSteps(c)),
 		Labels: map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
 	}.Build()
 	if err != nil {
@@ -526,8 +528,10 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		return false, err
 	}
 	setAttempts(status, "fetch", attempts)
-	finished, failed := jobDone(job)
-	if !finished {
+	// the fetch ends with its init container; its Pod then serves the point's artifacts to the steps until the
+	// Restore ends, and a server that fails fails the Restore
+	_, failed := jobDone(job)
+	if !failed && !containerEnded(pods, "fetch") {
 		return false, nil
 	}
 	report, err := reportOf(pods, "fetch")
@@ -535,9 +539,13 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		Point string `json:"point"`
 		Files int    `json:"files"`
 	}
-	if err != nil || failed || report.Error != "" || json.Unmarshal(report.Result, &fetched) != nil {
+	if err != nil || !containerSucceeded(pods, "fetch") || report.Error != "" || json.Unmarshal(report.Result, &fetched) != nil {
 		class := stepClass(job, attempts, report.Class, failure.PlatformError)
 		return false, failStep(status, "fetch", class, errors.New(cmpOrError(report.Error, err, "the fetch Job failed")), r.Now())
+	}
+	if failed {
+		served := r.serverFailure(ctx, job, "serve")
+		return false, failStep(status, "fetch", classOf(served, failure.PlatformError), served, r.Now())
 	}
 	if fetched.Point != point || fetched.Files != files {
 		cause := fmt.Errorf("the fetch restored point %s with %d files, not point %s with %d", fetched.Point, fetched.Files, point, files)
