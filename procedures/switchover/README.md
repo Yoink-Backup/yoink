@@ -7,9 +7,9 @@ runs a [SwitchoverAction](../../docs/resources/switchoveraction.v1alpha2.md): on
 image, with parameters, the bindings it needs, its outputs, and optionally a `check` that tells whether the action
 already took effect and an `undo` that takes its effect back. The program knows none of the tools these actions drive.
 
-The switchover recipes declare actions for the tools in the table below. The actions are examples, written exactly as you would write
-your own, and starting points to change, not supported targets ([Recipes](../../docs/recipes.md)): a plan may name
-them, actions of your own, or both.
+The switchover recipes declare actions for the tools in the table below. The actions are examples, written exactly as
+you would write your own, and starting points to change, not supported targets ([Recipes](../../docs/recipes.md)): a
+plan may name them, actions of your own, or both.
 
 | Recipe | Actions | Definition |
 | --- | --- | --- |

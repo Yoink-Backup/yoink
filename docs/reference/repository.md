@@ -68,8 +68,8 @@ chunking hold their files in the tar and restore as before.
 - The seal references a chunk of that point only if the stored copy is reusable at the run's start: written at most
   the reuse window of 30 days, less a day, before that start. So the objects repository's lock outlasts the run's
   retention and no key needs a right to extend a lock.
-- The window is fixed in the program: the 60-day objects lock the program assumes less the 30-day point lock (`ObjectDays` and
-  `PointDays` in `internal/repository`).
+- The window is fixed in the program: the 60-day objects lock the program assumes less the 30-day point lock
+  (`ObjectDays` and `PointDays` in `internal/repository`).
 - When a plan's objects store at a copy's site locks for less than that copy's retention plus the window, the tiers
   that name the plan fail.
 - Chunks are never shared between data sets: another data set's points may be encrypted to another namespace's key,

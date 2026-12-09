@@ -3,9 +3,9 @@
 ## Overview
 
 The recipe `switchover-argo-cd` declares actions that read what Argo CD reports about its Applications, request syncs
-and register clusters with Argo CD. The recipe is an example to change, not a part of Yoink!: the program knows none of these actions.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and the recipes' tests.
+and register clusters with Argo CD. The recipe is an example to change, not a part of Yoink!: the program knows none of
+these actions. [Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared,
+their conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -81,8 +81,8 @@ with `exceptNamespaces` and `argo-sync` in one plan.
 
 ## The diff gate
 
-`argo-diff-gate` is for `adopt` mode: run it before the hold on automated sync is released. It reads `status.resources` of
-each Application, which is Argo CD's diff of the desired state against the live cluster, and decides for each
+`argo-diff-gate` is for `adopt` mode: run it before the hold on automated sync is released. It reads `status.resources`
+of each Application, which is Argo CD's diff of the desired state against the live cluster, and decides for each
 resource what a sync would do to it:
 
 | Resource | A sync would |
@@ -92,14 +92,14 @@ resource what a sync would do to it:
 | `OutOfSync` with `Replace=true` or `Force=true` in the Application's sync options or the object's `argocd.argoproj.io/sync-options` | delete and recreate it |
 
 If such a resource is protected, the gate fails and names it. A resource is protected when its kind matches
-`protectedKinds`, its API resource belongs to one of `protectedCategories`, or the live object carries `stampLabel`. Every
-other difference is listed under `differences` for the confirmation that follows the gate.
+`protectedKinds`, its API resource belongs to one of `protectedCategories`, or the live object carries `stampLabel`.
+Every other difference is listed under `differences` for the confirmation that follows the gate.
 
 !!! warning
     The gate reads live objects from the cluster of its binding, so the Applications' destination must be that cluster,
-    as it is for the target's own Argo CD in `adopt` mode. Argo CD computes `status.resources` at its refresh: make
-    sure Argo CD refreshed after the restore (wait with `argo-await-synced` for the revision, or a `confirm` step) before
-    the gate.
+    as it is for the target's own Argo CD in `adopt` mode. Argo CD computes `status.resources` at its refresh: make sure
+    Argo CD refreshed after the restore (wait with `argo-await-synced` for the revision, or a `confirm` step) before the
+    gate.
 
 ## Registering a cluster
 
@@ -110,8 +110,8 @@ other difference is listed under `differences` for the confirmation that follows
 | Label | `argocd.argoproj.io/secret-type: cluster` |
 | Keys | `name`, `server`, `config` (`bearerToken` and `tlsClientConfig.caData`) and optionally `project` |
 
-It refuses to replace a Secret of that name that a configuration manager tracks. Before it changes anything it records the
-Secret it replaces, if any, so that `undo` deletes the new Secret or puts the old one back. A second run that finds
+It refuses to replace a Secret of that name that a configuration manager tracks. Before it changes anything it records
+the Secret it replaces, if any, so that `undo` deletes the new Secret or puts the old one back. A second run that finds
 the Secret already registered keeps the first run's record.
 
 ## Releasing held Applications
@@ -133,9 +133,9 @@ An Application that is synced and healthy gets no `operation`, so a second run c
 
 ## A precheck after a restore
 
-After a restore every Application should be synced already. An `argo-await-synced` precheck that only waits would
-wait until its timeout for a drift the restore caused, so give it `failOn: [pendingPrune, outOfSync]`. The summary names what failed the step
-(`pendingPrune`, `outOfSync`).
+After a restore every Application should be synced already. An `argo-await-synced` precheck that only waits would wait
+until its timeout for a drift the restore caused, so give it `failOn: [pendingPrune, outOfSync]`. The summary names what
+failed the step (`pendingPrune`, `outOfSync`).
 
 | An Application | The step |
 | --- | --- |

@@ -7,9 +7,9 @@ archive in a point, how to restore-test a sample of them in a private S3 store p
 them beside the live bucket or into an empty one. Use it when your hosting provisions buckets as a custom resource
 with Secrets of a read-only and a writer key.
 
-The recipe is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change, not a part of
-Yoink! ([Recipes](../../docs/recipes.md)). For another object store, or to keep more than the current versions, change
-the script or write a procedure of your own on the same pattern
+The recipe is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change, not a
+part of Yoink! ([Recipes](../../docs/recipes.md)). For another object store, or to keep more than the current versions,
+change the script or write a procedure of your own on the same pattern
 ([Write a procedure](../../docs/write-a-procedure.md)).
 
 | Definition | Where |

@@ -2,10 +2,10 @@
 
 ## Overview
 
-The recipe `switchover-flux` declares actions that read Flux's Kustomizations and their sources. The recipe is an example to
-change, not a part of Yoink!: the program knows none of these actions.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and the recipes' tests.
+The recipe `switchover-flux` declares actions that read Flux's Kustomizations and their sources. The recipe is an
+example to change, not a part of Yoink!: the program knows none of these actions. [Switchover actions](../README.md)
+covers what all switchover recipes share: how actions are declared, their conventions, how to install and change a
+recipe, and the recipes' tests.
 
 | | |
 | --- | --- |

@@ -3,10 +3,9 @@
 ## Overview
 
 The recipe `switchover-opentofu` declares actions that plan an OpenTofu configuration into a plan file, write the plan
-as text for a confirmation to show, and apply exactly that file. The recipe is an example to change, not a part of Yoink!: the program knows none
-of these actions.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and the recipes' tests.
+as text for a confirmation to show, and apply exactly that file. The recipe is an example to change, not a part of
+Yoink!: the program knows none of these actions. [Switchover actions](../README.md) covers what all switchover recipes
+share: how actions are declared, their conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -76,8 +75,8 @@ phases:
 ```
 
 `tofu apply` refuses a plan whose state changed after it was made, so the apply step changes exactly what the person
-confirmed, or nothing. The action's `check` finds nothing to change once the plan was applied, so a resumed run does not apply
-twice.
+confirmed, or nothing. The action's `check` finds nothing to change once the plan was applied, so a resumed run does not
+apply twice.
 
 !!! warning
     `tofu-apply-plan` has no undo. To take a change back, plan the earlier configuration and apply that plan, or plan

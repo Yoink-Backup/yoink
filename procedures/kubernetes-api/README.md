@@ -56,8 +56,8 @@ copy a recipe.
 ## Its declaration
 
 The recipe file declares one entry of `procedureCatalog`, a
-[ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md). The format has a `description` and nothing
-else: no variables (`env`) and no other paths.
+[ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md). The format has a `description` and
+nothing else: no variables (`env`) and no other paths.
 
 ```yaml
 procedureCatalog:

@@ -4,10 +4,9 @@
 
 The recipe `switchover-git` declares the action `git-commit-and-wait`, which asks a configuration manager for a change
 where the manager reads its desired state: it commits the change to the manager's Git repository and waits until the
-manager reports it applied. The recipe is an example to change, not a part of Yoink!: the program knows nothing of Git or of
-the managers it waits for.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and the recipes' tests.
+manager reports it applied. The recipe is an example to change, not a part of Yoink!: the program knows nothing of Git
+or of the managers it waits for. [Switchover actions](../README.md) covers what all switchover recipes share: how
+actions are declared, their conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |

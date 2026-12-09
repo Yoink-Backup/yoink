@@ -61,9 +61,9 @@ The output `names` of `crossplane-external-names`, for the two buckets of the re
 
 ## The external names and the observe check
 
-`names` is a JSON object that maps `"<group>/<Kind> [<namespace>/]<name>"` to the value of
-`crossplane.io/external-name` (`null` for an object without one). Take `names` in the source before the freeze, or from the restored objects while they
-are still paused, and pass it to `crossplane-observe-check` as the parameter `expected`.
+`names` is a JSON object that maps `"<group>/<Kind> [<namespace>/]<name>"` to the value of `crossplane.io/external-name`
+(`null` for an object without one). Take `names` in the source before the freeze, or from the restored objects while
+they are still paused, and pass it to `crossplane-observe-check` as the parameter `expected`.
 
 `crossplane-observe-check` fails, and names the object and the reason, when a selected object:
 

@@ -33,8 +33,8 @@ logs/<namespace>/<run uid>/<step>/<pod>.json                 names and counts, w
 logs/<namespace>/<run uid>/<step>/<pod>.<StepLog UID>.age    the log itself, encrypted with age
 ```
 
-- The UID ties the ciphertext to the writer that published the metadata. Logs archived by earlier versions are named `<pod>.age` and remain
-  readable and removable.
+- The UID ties the ciphertext to the writer that published the metadata. Logs archived by earlier versions are named
+  `<pod>.age` and remain readable and removable.
 - Only `yoink api` holds the decryption identity, which it derives with HKDF-SHA-256 from a seed of at least 32 random
   characters, which the hosting generates, so no key is made by hand.
 
@@ -53,9 +53,10 @@ A StepLog is kept as long as its run:
 ## Recovery points
 
 A `RecoveryPoint` is named `<data set>.<run>` and labelled with the data set's `yoink-backup.org/data-set` and the
-manifest's `kind`. A RecoveryPoint is read from the repositories, never stored: `yoink api` lists `<cluster>/<namespace>/` in the
-in-region and the remote repository (and each region's objects repository, for the points that reference stored
-objects) and reads each point's manifest, its clear catalog and its file list, never a part.
+manifest's `kind`. A RecoveryPoint is read from the repositories, never stored: `yoink api` lists
+`<cluster>/<namespace>/` in the in-region and the remote repository (and each region's objects repository, for the
+points that reference stored objects) and reads each point's manifest, its clear catalog and its file list, never a
+part.
 
 | A RecoveryPoint carries | Detail |
 | --- | --- |

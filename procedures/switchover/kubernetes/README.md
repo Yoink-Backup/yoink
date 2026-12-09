@@ -3,10 +3,9 @@
 ## Overview
 
 The recipe `switchover-kubernetes` declares actions that wait for a cluster, change it where no configuration manager
-owns what changes, and test what it serves. The recipe is an example to change, not a part of Yoink!: the program knows none
-of these actions.
-[Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and the recipes' tests.
+owns what changes, and test what it serves. The recipe is an example to change, not a part of Yoink!: the program knows
+none of these actions. [Switchover actions](../README.md) covers what all switchover recipes share: how actions are
+declared, their conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |

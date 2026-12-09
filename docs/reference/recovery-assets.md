@@ -81,7 +81,8 @@ yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-
    standard error and stops at the first complete copy.
 2. It prints the new OCI layout path. The layout contains only the pinned image and is independent of subsequent
    changes to the source media.
-3. Import from the printed path and remove the layout after the restore test. Use access-controlled scratch throughout the import.
+3. Import from the printed path and remove the layout after the restore test. Use access-controlled scratch throughout
+   the import.
 
 For a guest that imports OCI archives, add `--format oci-archive`. The printed directory then contains a private
 `image.tar`, which you import by its pinned manifest digest. The command writes each distinct blob directly into the
@@ -156,9 +157,9 @@ its lock ends and the next run writes it again ([store backends](store-backends.
 - a day after the last success (`every`);
 - an hour after a failure (`retryAfter`).
 
-The Job installs the program into its container of the tool image and runs `yoink bundle` with the cluster's runtimes, the platform's
-image (and `extraImages`), and every image a succeeded Backup froze (`Backup.status.runtimeImages`) as `--require`. The Job
-needs no ServiceAccount token. A finished bundle Job is removed with its Pod an hour after it ended
+The Job installs the program into its container of the tool image and runs `yoink bundle` with the cluster's runtimes,
+the platform's image (and `extraImages`), and every image a succeeded Backup froze (`Backup.status.runtimeImages`) as
+`--require`. The Job needs no ServiceAccount token. A finished bundle Job is removed with its Pod an hour after it ended
 (`ttlSecondsAfterFinished`).
 
 **What the coordinator records.**
@@ -201,8 +202,8 @@ A run works in this order:
 An image no declared source supplies is left out and named, as is a required image no store holds. The run then fails
 after publishing the rest.
 
-**Further images.** Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the
-image of the platform itself. Its manifest's digest is the one the deployment pins, so a person who has only `sha256sum` and
+**Further images.** Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the image
+of the platform itself. Its manifest's digest is the one the deployment pins, so a person who has only `sha256sum` and
 `tar` checks the binary against that pin (the manifest's SHA-256, then each layer's against the manifest) and extracts
 it. Repeat the same digest with another repository for a fallback source. `--image-platform` names their platform
 (default the running binary's Linux architecture).

@@ -110,8 +110,8 @@ To opt out of the recipe, set `recipes.cluster-state.enabled: false` ([Recipes](
 
 !!! note
     The capture reads with paginated, consistent lists (500 objects a page, no `resourceVersion`), which current API
-    servers serve from their watch cache, and sends at most ten requests a second. It never lists with `resourceVersion=0`,
-    which makes the API server answer a whole resource at once.
+    servers serve from their watch cache, and sends at most ten requests a second. It never lists with
+    `resourceVersion=0`, which makes the API server answer a whole resource at once.
 
 ## Its declaration
 
@@ -166,9 +166,9 @@ switchover plan's `procedure` step (`set`) sets them for one run.
 | `checks` | `[]` | The verify's further checks (`--expect-cold`, `--stamp-check`) |
 | `expect` | `[--expect, disjoint]` | What `compare` expects of the external names |
 
-`policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy
-<file>...`, `--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to them without
-naming the script's options ([Cluster switchover](../../docs/switchover.md#procedure-steps)). The others hold the options with
+`policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy <file>...`,
+`--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to them without naming the
+script's options ([Cluster switchover](../../docs/switchover.md#procedure-steps)). The others hold the options with
 their values.
 
 The runtime carries each document of [`policies/`](./policies) as `/procedure/policy-<name>.json`: `argo-cd`, `base`,
@@ -227,8 +227,8 @@ After a disaster, build the new cluster and let it run its base components. Then
      --set 'mode=["fresh"]' --set 'unmatched=["fail"]'
    ```
 
-   The action writes its report to `classify.json` in the replay's work directory (`work/` of the directory `report.json`
-   names). The same `--set` values choose the mode of a replayed restore.
+   The action writes its report to `classify.json` in the replay's work directory (`work/` of the directory
+   `report.json` names). The same `--set` values choose the mode of a replayed restore.
 2. Replay the newest point against the new cluster's API server with `yoink --offline replay`. The target binding
    `targetWriter` is a directory holding the keys `server`, `token` and `ca.crt` of an account that may create every
    object. The restore skips what the new cluster already has.

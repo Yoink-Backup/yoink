@@ -3,8 +3,8 @@
 ## Overview
 
 `--offline restore` writes a procedure point's files; `--offline replay` runs the point's frozen restore and verify
-steps on them, on the workstation, as a restore test runs them in the cluster. A replay needs podman (preferred) or docker
-and nothing else of the platform.
+steps on them, on the workstation, as a restore test runs them in the cluster. A replay needs podman (preferred) or
+docker and nothing else of the platform.
 
 ```shell
 yoink --offline restore <namespace>/<data set> $stores --bucket region-a/<bucket> --to <dir on an encrypted disk>
@@ -79,9 +79,9 @@ declares it replaced:
 | `--value <binding>=<value>` | A scalar binding | The value |
 | `--network <name>` | | The engine network that reaches the endpoint |
 
-**Prepare steps** run before the target starts, on the engine's default network (or `--network`), with the binding you name
-with `--bind`. They hand their secret outputs to the target encrypted to an identity that exists only in the replay's
-memory.
+**Prepare steps** run before the target starts, on the engine's default network (or `--network`), with the binding you
+name with `--bind`. They hand their secret outputs to the target encrypted to an identity that exists only in the
+replay's memory.
 
 ## One action
 
