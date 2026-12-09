@@ -1,0 +1,1 @@
+- A run whose step gets a frozen copy of a zonal claim runs its stream server, its run volume and its steps in that claim's zone, for recover and into steps as for capture steps, instead of leaving the step Pending beside a server in another zone; a run whose volumes no node can attach together fails at once as `InvalidDeclaration` and names them.

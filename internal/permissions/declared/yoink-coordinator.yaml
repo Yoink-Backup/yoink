@@ -38,6 +38,8 @@ cluster:
   - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, create, delete]}
   # the node affinity of the volume a step gets a frozen copy of, which the run's Pods require
   - {apiGroups: [""], resources: [persistentvolumes], verbs: [get]}
+  # where a claim that is not bound yet may be attached: its StorageClass's allowed topologies, or the default class's
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses], verbs: [get, list]}
   - {apiGroups: [""], resources: [configmaps], verbs: [get, create, delete]}
   - {apiGroups: [""], resources: [secrets], verbs: [get, create, delete, deletecollection]}
   - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, delete, deletecollection]}

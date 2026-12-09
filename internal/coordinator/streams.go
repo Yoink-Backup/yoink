@@ -101,9 +101,9 @@ func (r *Runner) captureServer(ctx context.Context, backup *unstructured.Unstruc
 	if err != nil {
 		return err
 	}
-	nodes, err := r.frozenClaimNodes(ctx, c, proc)
+	nodes, err := r.captureNodes(ctx, backup, c, proc)
 	if err != nil {
-		if transient(err) {
+		if transient(err) || isUnplaceable(err) {
 			return err
 		}
 		// the steps' binding does not resolve: their preparation fails them with the reason

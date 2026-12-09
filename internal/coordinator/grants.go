@@ -29,7 +29,9 @@ var VolumeSnapshots = schema.GroupVersionResource{Group: "snapshot.storage.k8s.i
 
 // bindingRef is a procedure binding's declaration: its source and its grant and format.
 type bindingRef struct {
-	From, GrantRef, ConfigRef string
+	From      string `json:"from"`
+	GrantRef  string `json:"grantRef"`
+	ConfigRef string `json:"configRef"`
 }
 
 // grantedBinding is a step's binding resolved from its grant and format, and what its Job's release creates for it.
