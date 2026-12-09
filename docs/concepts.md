@@ -10,25 +10,25 @@ Yoink! separates three roles:
 
 | Role | Decides | Through |
 | --- | --- | --- |
-| Platform admin | Where backups go, how often, how long they are kept, how they are tested, how much they may store | Cluster-scoped tiers, plans, sites, stores, retention strategies, procedures, enrollment policies, storage quotas |
+| Platform admin | Where backups go, how often, how long they are kept, how they are tested, how much they may store | Cluster-scoped tiers, plans, sites, backup stores, retention strategies, procedures, enrollment policies, storage quotas |
 | App operator | Which tier protects the app's data, and how much one data set may store within the namespace's quota | The annotation `yoink-backup.org/tier` on the namespace or the store; the DataSet's `spec.quota` |
 | Person restoring | When to test or restore, and why | A `Restore` (or a `Backup` on demand) made with their own identity |
 
-Every resource is in the API group `backup.yoink-backup.org/v1alpha2`, except the archive API's
+Every kind has the API version `backup.yoink-backup.org/v1alpha2`, except the archive API's kinds
 (`archive.yoink-backup.org/v1alpha1`). The [resources](resources.md) pages list every field of every kind.
 
 ## What is protected
 
 | Term | Meaning |
 | --- | --- |
-| **Store** | A Kubernetes object that holds data: a database cluster of an operator, a bucket claim, a volume claim. Which kinds count is the hosting's choice ([hosting contract](hosting-contract.md#subject-kinds)) |
+| **Store** | A Kubernetes object that stands for stored data, such as an operator's database cluster, a bucket claim or a volume claim. Which kinds count is the hosting's choice ([hosting contract](hosting-contract.md#subject-kinds)) |
 | **DataSet** | Registers one store for protection: its subject (the store's `apiVersion`, `kind` and `name`), its inputs (the credentials and other objects a backup reads), its procedure and its tier |
 | **Enrollment** | `yoink enrollment` reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through the metadata API and registers each as a DataSet. You rarely write a DataSet by hand |
 
 Enrollment takes a DataSet's tier from the first of these that is set:
 
 1. the store's own annotation `yoink-backup.org/tier`,
-2. its namespace's annotation,
+2. the annotation of the store's namespace,
 3. the policy's cluster default.
 
 ```shell
@@ -36,11 +36,12 @@ kubectl annotate namespace <namespace> yoink-backup.org/tier=<tier>          # e
 kubectl -n <namespace> annotate <kind>/<name> yoink-backup.org/tier=<tier>   # one store, wins over the namespace
 ```
 
-A value that names no tier leaves the DataSet `InvalidAnnotation`. An opt-out keeps the DataSet and its points.
+An annotation value that names no tier leaves the DataSet in the state `InvalidAnnotation`. After an opt-out, the
+DataSet and its points are kept.
 
 ### Points someone else makes
 
-A DataSet's points are the platform's own (`Sealed`) unless it declares `spec.points: External`: someone else makes
+Yoink! makes a DataSet's points (`Sealed`) unless the DataSet declares `spec.points: External`: then a provider makes
 them, such as the snapshots a store's provider takes on its own schedule.
 
 | | Sealed | External | External, observed only |
@@ -55,21 +56,21 @@ them, such as the snapshots a store's provider takes on its own schedule.
     An External DataSet is no backup of record. It registers no protection of its store: only the store's Sealed
     DataSet does. A DataSet stays Sealed or External for good.
 
-- An **observed** data set lets the alert that judges your backups' age judge a foreign backup too: Yoink! reads how
-  old the newest point at the source is and serves it against the interval you expect. The one source so far is
+- With an **observed** data set, the alert on your backups' age also covers a backup someone else makes: the reader
+  reads the age of the newest point at the source and serves it as a metric beside the interval you expect. The one source so far is
   `objectPrefix`, the newest object under a prefix of a bucket
   ([reference](reference/copier-and-age-reader.md#observed-data-sets)).
-- An **ExternalPointPolicy** observes the points a provider makes of a whole kind of store. It names the stores, a
-  procedure whose `list` action lists the points with the provider's own tool, and the credential the listing runs
-  with. Enrollment registers one External DataSet per store beside its Sealed one. The coordinator records in each
-  how many points there are, how old the newest is, where they lie and the schedule the provider follows; it reads
-  that schedule and never sets it ([reference](reference/external-points.md)).
+- An **ExternalPointPolicy** declares how Yoink! observes the points a provider makes of every store of a kind. The
+  policy names the stores, a procedure whose `list` action lists the points with the provider's own tool, and the
+  credential the listing runs with. Enrollment registers one External DataSet per store beside the store's Sealed one.
+  The coordinator records in each External DataSet how many points there are, how old the newest is, where they lie
+  and the schedule the provider follows; the coordinator reads that schedule and never sets it ([reference](reference/external-points.md)).
 
 ## How a backup is made
 
 ![The coordinator runs the capture steps in the data's namespace, the seal stores the encrypted point through the broker, the copier writes the other copies and the reader checks them](figures/backup-flow.svg)
 
-A **procedure** says how to back up and restore one kind of store. It is data in resources, and Yoink! builds no
+A **procedure** declares how to back up and restore one kind of store. It is data in resources, and Yoink! builds no
 image for any store ([Procedures](procedures.md)):
 
 | Part | Kind | What it declares |
@@ -82,24 +83,24 @@ image for any store ([Procedures](procedures.md)):
 A step is one command in one runtime. Steps hand each other files in `/work`. Neither the procedure nor the app
 operator names a Secret.
 
-The **coordinator** (`yoink coordinator`) runs the schedule. For every registered DataSet and every slot of its
+The **coordinator** (`yoink coordinator`) makes the scheduled backups. For every registered DataSet and every slot of its
 tier's interval it:
 
 1. creates one **Backup**;
 2. freezes the declarations the run uses (procedure, runtimes, grants, target profile) into an immutable catalog;
 3. runs each capture step as a Job in the data's namespace, under the account `yoink-step`;
-4. seals the point: the seal's account (`yoink-seal`) cuts every file the steps wrote into content-defined chunks,
+4. seals the point: a seal Job, under the account `yoink-seal`, cuts the steps' files into content-defined chunks,
    stores each chunk the data set's newest point does not hold already, compressed and encrypted, and writes the
    point's index and, last, its manifest. An artifact a step writes on its standard output streams into the seal while
    the step writes it, so no run volume holds it. The point is then immutable;
 5. removes what the steps needed in the cluster (the frozen catalog, each step group's plan and approval), so a kept
-   Backup or Restore costs the cluster only its own object.
+   Backup or Restore leaves only its own object in the cluster.
 
-The **broker** is the one holder of the cluster's writer key. Steps hold no storage key: the seal and fetch Jobs ask
+Only the **broker** holds the cluster's writer key. Steps hold no storage key: the seal and fetch Jobs ask
 the broker, which checks their ServiceAccount token and hands out presigned requests for exactly one run's objects.
 
-Points of one data set share chunks: three backups of a database that changed a little need about one copy of it
-plus the changed chunks.
+Points of one data set share chunks: three backups of a database that changed a little store about one copy of the
+database plus the changed chunks.
 
 !!! warning
     Procedures must not compress backup data. Write dumps and archives uncompressed (`pg_dump --compress=0`, a plain
@@ -109,7 +110,7 @@ plus the changed chunks.
     ([reference](reference/repository.md#chunks-and-compression)).
 
 A procedure or a runtime that changes may declare its earlier generations or images replaced (`replaces`), so the
-points they froze restore with the new one. The coordinator proves each replacement: it restore-tests the oldest and
+points taken with them restore with the new one. The coordinator verifies each replacement: it restore-tests the oldest and
 the newest retained point of every replaced generation or image of every data set, one at a time, and records the
 results on the declaration's status (condition `ReplacementsVerified`).
 
@@ -120,14 +121,14 @@ results on the declaration's status (condition `ReplacementsVerified`).
 | Resource | Scope | What it is |
 | --- | --- | --- |
 | `BackupStore` | cluster | One bucket: its backend's driver (`s3`, `azureBlob`, `gcs`), endpoint and its compliance lock in days |
-| `BackupSite` | cluster | A failure domain with its stores by store class (the chart's `points`, `objects` and `records`) |
-| `BackupPlan` | cluster | The copies of a point: each copy names a site and a store class, and where it reads from |
-| `RetentionStrategy` | cluster | Which points each copy keeps for how long (`calendar/v1`: daily, weekly, monthly windows) |
+| `BackupSite` | cluster | A failure domain with its backup stores by store class (the chart's `points`, `objects` and `records`) |
+| `BackupPlan` | cluster | The copies of a point: each copy names a site and a store class, and what it is copied from (`from`) |
+| `RetentionStrategy` | cluster | Which points are kept in each copy, and for how long (`calendar/v1`: daily, weekly, monthly windows) |
 | `BackupTier` | cluster | What an app operator chooses: an interval (`captureEvery`), a plan, a retention strategy and restore-test rules |
 
 The chart renders them from its values. This is the placement of the [quickstart](quickstart.md)'s lab
-([examples/kind/values.yaml](../examples/kind/values.yaml)): two copies of every point in two failure domains, kept
-for a day, backed up every six hours and restore-tested daily.
+([examples/kind/values.yaml](../examples/kind/values.yaml)): a backup every six hours, two copies of every point in two failure
+domains, each kept for a day, and a daily restore test of the latest point.
 
 ```yaml
 storageCatalog:
@@ -148,20 +149,20 @@ storageCatalog:
     lab: {interval: 6h, planRef: lab, retentionRef: lab, restoreTest: {interval: 24h, select: [latest]}}
 ```
 
-- A plan has exactly one copy that reads from `capture`: the copy at the cluster's own site, which the seal writes.
-- The **copier** (`yoink copier`) writes every other copy, unchanged, from the copies it reads from. It sends no
-  lock headers: each bucket's default compliance lock locks the copy from the copier's write.
+- A plan has exactly one copy whose `from` is `capture`: the copy at the cluster's own site, which the seal writes.
+- The **copier** (`yoink copier`) writes every other copy, unchanged, from the copies its `from` names. The copier
+  sends no lock headers: each bucket's default compliance lock locks the copy from the copier's write.
 - The **reader** (`yoink reader`) checks every copy's presence and lock and serves metrics on the backups' age,
   their copies and their restore tests.
-- A **repository** is a bucket of one site and one retention class. It is its own catalog, so one program finds and
-  restores a point from the bucket alone.
+- A **repository** is a bucket of one site and one retention class. The bucket is also the repository's catalog, so
+  the program finds and restores a point from the bucket alone.
 - A point's objects are encrypted with [age](https://age-encryption.org/v1) to two recipients: the escrow key of the
   trust zone, whose private half lies only in your escrow, and the namespace's key, which the broker derives for the
   scheduled restore tests ([security model](security-model.md#keys-and-encryption)).
 
 ## How much is stored
 
-Every recovery point has sizes of three kinds:
+Every point has three sizes:
 
 | Size | Counts |
 | --- | --- |
@@ -179,7 +180,7 @@ Every recovery point has sizes of three kinds:
 A **storage quota** limits the stored bytes of a scope: what the platform's own repositories hold of it, all copies
 at all sites. No quota means no limit. Points the platform only observes count toward no quota.
 
-| Level | Set by | Through |
+| Scope | Set by | Through |
 | --- | --- | --- |
 | The cluster | Platform admin | A `BackupQuota` of scope `Cluster` |
 | A namespace | Platform admin | A `BackupQuota` of scope `Namespace`, for the namespaces it names or for every one |
@@ -193,7 +194,7 @@ only narrow its namespace's.
     A quota never deletes a backup. The repositories lock every object until its retention ends, so nothing over a
     quota can be removed early.
 
-A quota reports first and stops only when you ask it to:
+A quota only reports, unless it declares `enforcement: Refuse`:
 
 | State | When | Effect |
 | --- | --- | --- |
@@ -201,38 +202,38 @@ A quota reports first and stops only when you ask it to:
 | `Exceeded` | At the limit | None, unless the quota says `enforcement: Refuse` |
 | `Exceeded` with `enforcement: Refuse` | At the limit | New captures in the scope are refused, and for a cluster's or namespace's quota also the enrollment of new data sets. The DataSet's status names the quota. Existing points stay restorable, and backups start again once the scope is below its limit |
 
-Each scope also shows its **projected** size: what it will hold once as much expires as is written, from its recent
-growth and its repositories' locks. A projection over the limit says the quota will be exceeded before it is
-([reference](reference/storage-quotas.md)).
+Each quota's status also reports its scope's **projected** size: what the scope is expected to hold once as much
+expires as is written, computed from its recent growth and its repositories' locks. A projection over the limit
+announces that the quota will be exceeded, before it is ([reference](reference/storage-quotas.md)).
 
 ## How a backup is tested and restored
 
-A **Restore** asks for one recovery point of one DataSet, in one mode:
+A **Restore** asks for one point of one DataSet, in one mode:
 
 | Mode | What happens |
 | --- | --- |
 | `drill` | Restores into a throwaway target that can reach nothing, verifies it, removes it, and writes a record |
-| `beside` | Restores into a new copy next to the live data; only for kinds whose procedure declares `beside`, the new store it creates |
-| `into` | Takes a final point and restores it into another existing, empty store of the namespace; with `spec.import`, restores another cluster's point into the data set's own store instead, and takes no final point; only on a person's request with a reason |
+| `beside` | Restores into a new copy next to the live data; only for kinds whose procedure declares `beside`, the new store the coordinator creates |
+| `into` | Takes a final point of the data set and restores that point into another existing, empty store of the namespace; with `spec.import`, restores another cluster's point into the data set's own store instead, and takes no final point; only on a person's request with a reason |
 | `recover` | Overwrites the data set's own store with a chosen point, after a final point of what it holds and a restore test of the chosen one; only for kinds whose procedure declares `recover`, on a person's request with a reason |
 
-A **restore test** is a Restore in mode `drill`. The coordinator schedules them from the tier's `restoreTests` rules,
-and a person can ask for one. Either way it runs these steps:
+A **restore test** is a Restore in mode `drill`. The coordinator schedules restore tests from the tier's
+`restoreTests` rules, and a person can ask for one. Either way these steps follow:
 
 1. The coordinator fetches the point (`yoink-fetch`).
-2. It runs the procedure's `prepare` steps.
-3. It starts the services of the **target profile** (`RecoveryTargetProfile`, `ClusterRecoveryTargetProfile`): the
+2. The coordinator runs the procedure's `prepare` steps.
+3. The coordinator starts the services of the **target profile** (`RecoveryTargetProfile`, `ClusterRecoveryTargetProfile`): the
    **recovery services** (`RecoveryService`, `ClusterRecoveryService`), each one Pod on a request-scoped volume with
    generated credentials.
-4. Before a service starts, its first init container runs `yoink isolation-check`, which proves from inside the
-   target that it reaches no DNS server, no API server and none of the endpoints you name. A target that reaches
+4. Before a service starts, the service's first init container runs `yoink isolation-check`, which proves from inside
+   the target that the target reaches no DNS server, no API server and none of the endpoints you name. A target that reaches
    anything fails the restore as `TargetNotIsolated` before any data is restored
    ([security model](security-model.md#restore-targets)).
-5. It runs the `restore` and `verify` steps against the services.
+5. The coordinator runs the `restore` and `verify` steps against the services.
 
 | Part | What it adds |
 | --- | --- |
-| **Restore admission** (`yoink restore-admission`) | Checks every new Restore: the person must be allowed to update the store the DataSet protects. The webhook stamps the data set's identity onto the request |
+| **Restore admission** (`yoink restore-admission`) | A webhook that checks every new Restore: the person must be allowed to update the store the DataSet protects. The webhook stamps the data set's identity onto the Restore |
 | `spec.restoredCount` of a procedure | Names the step output that counts what the restore wrote. A restore whose count is 0 succeeds with the reason `RestoredNothing` instead of `Verified`, in a Restore's status, a replay's report and a switchover's step, so a restore that took nothing of its point is never mistaken for a full one |
 
 ## Reading the history
@@ -251,6 +252,6 @@ the command line.
 
 ## Further reading
 
-- [Hosting contract](hosting-contract.md): what your platform must provide.
+- [Hosting contract](hosting-contract.md): what your hosting must provide.
 - [Security model](security-model.md): the boundaries these parts keep.
 - [Reference](reference.md): every component, command and format.
