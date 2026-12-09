@@ -2,9 +2,9 @@
 
 ## Overview
 
-This page runs Yoink! on a local [kind](https://kind.sigs.k8s.io/) cluster: object storage with versioning and
-compliance locks, the chart, one tier, a PostgreSQL database enrolled by annotation, a backup and a restore test into an
-isolated target. It takes about 20 minutes. Use it to learn how the parts fit before you plan a real installation
+With this page you set up Yoink! on a local [kind](https://kind.sigs.k8s.io/) cluster: object storage with versioning
+and compliance locks, the chart, one tier and a PostgreSQL database enrolled by annotation. You then make a backup and
+test its restore in an isolated target. It takes about 20 minutes. Use it to learn how the parts fit before you plan a real installation
 against the [hosting contract](hosting-contract.md).
 
 ![The lab: a kind cluster backs up to an S3-compatible server outside it, and the workstation restores from there once the cluster is gone](figures/quickstart-lab.svg)
