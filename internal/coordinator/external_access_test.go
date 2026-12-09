@@ -296,6 +296,61 @@ func TestAHoldStartsAnAccessReadingAtOnce(t *testing.T) {
 	}
 }
 
+// A hold is read without waiting for the lister's pass: ReadHolds, which the coordinator runs every few seconds beside
+// its long passes, starts the hold's reading, and the pass that follows starts no second one for the same hold. A
+// pass that runs longer than the hold missed it before (stg, 2026-12-07: passes of about two minutes read 4 of 17
+// holds of 30 seconds).
+func TestAHoldIsReadBetweenPasses(t *testing.T) {
+	e := newAccessEnv(t)
+	opened := e.watchedOpen()
+	e.now = opened.Add(8 * time.Second)
+	e.accessed(externalpoints.Access{}, false)
+	e.now = opened.Add(9 * time.Second)
+	e.holds("4", "copy-1")
+	if err := e.lister.ReadHolds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	running := e.runningAccess()
+	if len(running) != 1 || !strings.Contains(running[0].Name, "-hold-4") {
+		t.Fatalf("the access Jobs once the restore holds: %v", e.jobNames())
+	}
+	if err := e.lister.ReadHolds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if n := len(e.accessJobs()); n != 2 {
+		t.Fatalf("%d access Jobs beside the ended one, for one hold: %v", n, e.jobNames())
+	}
+	e.now = opened.Add(14 * time.Second)
+	e.accessed(readRestricted, true)
+	e.now = opened.Add(61 * time.Second)
+	if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {
+		t.Fatalf("a copy the hold's reading showed restricted: %+v %+v", st.Steps, st.External)
+	}
+}
+
+// A hold of a policy whose copies are not watched, or a policy without an access action, starts no reading.
+func TestReadHoldsReadsOnlyWhatThePassWould(t *testing.T) {
+	e := newAccessEnv(t)
+	e.restricts()
+	e.move()
+	e.listed()
+	e.move()
+	// no copy is open yet in the ledger's data set status: nothing is watched
+	e.holds("4", "copy-1")
+	if err := e.lister.ReadHolds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	want := len(e.accessJobs())
+	if err := e.lister.ReadHolds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.accessJobs()); n != want {
+		t.Fatalf("ReadHolds started %d access Jobs where the pass started %d: %v", n, want, e.jobNames())
+	}
+}
+
 // A hold's reading that shows the copy open ends nothing early: the coordinator ends the restore once the stretch is
 // longer than the policy allows. A hold that names another copy's name starts no reading.
 func TestAHoldsOpenReadingEndsTheRestoreAfterAMinute(t *testing.T) {

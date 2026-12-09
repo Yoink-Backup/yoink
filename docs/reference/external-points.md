@@ -463,7 +463,9 @@ The coordinator records every ended reading before it judges, as it does the lis
 A restore step with `restricts: true` is the step whose output first shows the copy restricted: it writes the file
 `copy.state.restricted` reads, such as the read of the access list right after the step that sets it. It is followed
 by a `hold-<n>` container that names the copy and holds the restore for 30 seconds. The coordinator reads the copy at
-once while its maker shows it stable, and the restore goes on after the hold whatever that reading shows. The steps
+once while its maker shows it stable, and the restore goes on after the hold whatever that reading shows. The
+coordinator looks for holds every 2 seconds, beside its passes, so a pass that takes longer than the hold does not miss
+it. The steps
 count the copy exposed until a step's file shows it restricted, so a hold before that step would count as exposure.
 
 Admission refuses:
