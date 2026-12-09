@@ -119,8 +119,8 @@ With `--action <name>` the replay runs that action alone instead of the restore 
 - For a point whose frozen procedure lacks the action, the replay runs it only from a current declaration
   (`--catalog`) that declares the frozen generation replaced.
 - `--set <parameter>=<JSON list of strings>` replaces a declared parameter's value for this run, such as
-  `--set 'scope=["--namespace","shop"]'`. A parameter the procedure does not declare is refused. `report.json` records
-  the action and each value set.
+  `--set 'mode=["fresh"]'` for the parameter `mode` of the procedure `cluster-state-v1`. A parameter the procedure
+  does not declare is refused. `report.json` records the action and each value set.
 
 ## Current declarations
 

@@ -17,7 +17,7 @@ copies a data set is expected to have are readable. The planner needs no credent
 1. Run the planner with the selectors of the test, `latest`, `oldest` or both:
 
     ```shell
-    yoink --offline plan-drill shop/orders --cluster lab --dataset-uid "$dataset_uid" \
+    yoink --offline plan-drill <namespace>/<data set> --cluster <cluster> --dataset-uid "$dataset_uid" \
       --cutoff "$scheduled_cutoff" --history history.json --receipt history.dsse \
       --history-key history-authority.pem --select latest --select oldest
     ```
@@ -38,7 +38,7 @@ copies a data set is expected to have are readable. The planner needs no credent
    and its `site` as `--data-site`:
 
     ```shell
-    yoink --offline restore shop/orders --point point.dsse --point-key point-authority.pem \
+    yoink --offline restore <namespace>/<data set> --point point.dsse --point-key point-authority.pem \
       --inventory sites.dsse --inventory-key inventory-authority.pem \
       --selection-digest <pointID> --data-site <site> --verify-only
     ```
@@ -56,7 +56,7 @@ copies a data set is expected to have are readable. The planner needs no credent
 | `history receipt differs from requested DataSet identity or cutoff` | The data set, `--cluster`, `--dataset-uid` or `--cutoff` is not the receipt's | Use the values the receipt binds, or the receipt of this cutoff |
 | `expected online recovery history has uncovered intervals` | The history has a gap between expected online source times | The plan is printed; report the gap, which the plan's `coverageGaps` lists |
 | `a selected site is past its latest safe start` | The test started too late for a selected site | The plan is printed; report the target, whose `windowMissed` is true |
-| `a drill selection needs its --data-site` | `--selection-digest` stands without `--data-site` | Add the target's `site` |
+| `a restore test selection needs its --data-site` | `--selection-digest` stands without `--data-site` | Add the target's `site` |
 | `authenticated recovery point differs from the selected digest` | The signed point is not the one the plan selected | Take the point whose payload digest is the target's `pointID` |
 
 ## Related

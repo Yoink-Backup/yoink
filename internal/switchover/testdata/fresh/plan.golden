@@ -52,7 +52,7 @@ verify:
   3. first-backups                action wait-condition, network default (undo: none)
 
 confirmations:
-  activate.nothing-to-switch: A drill moves no traffic. Confirm to go on to the checks.
+  activate.nothing-to-switch: An exercise moves no traffic. Confirm to go on to the checks.
   before the first step of freeze (the first write to the source)
   before retire and discard
 

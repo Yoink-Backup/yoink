@@ -14,7 +14,7 @@ or operate the enrollment. [Concepts](../concepts.md) says what enrollment is, a
 identity:
 
 ```text
-yoink preview-enrollment --cluster staging --context staging --policy postgres-policy.yaml
+yoink preview-enrollment --cluster <cluster> [--context <context>] [--policy <policy.yaml>]
 ```
 
 - `--policy` is optional: a YAML or JSON proposal that replaces a live policy of the same name for this evaluation. All

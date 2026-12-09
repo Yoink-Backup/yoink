@@ -144,8 +144,8 @@ that omits a site:
 
 ```shell
 yoink --offline status --inventory sites.dsse.json --inventory-key recovery-root.pem --inventory-digest sha256:<hex>
-yoink --offline restore shop/orders --inventory sites.dsse.json --inventory-key recovery-root.pem \
-  --inventory-digest sha256:<hex> --cluster staging --run 20261126t120000z --to /recovery/orders
+yoink --offline restore <namespace>/<data set> --inventory sites.dsse.json --inventory-key recovery-root.pem \
+  --inventory-digest sha256:<hex> --cluster <cluster> --run <run> --to <dir>
 ```
 
 The program prints the inventory's signed issuance time and the SHA-256 of its payload. The pin is only as fresh as
