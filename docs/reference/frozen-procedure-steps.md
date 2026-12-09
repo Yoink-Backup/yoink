@@ -489,8 +489,9 @@ The ticket expires at `expires-at`, or 10 minutes after the Pod's start when tha
 The dispatcher (`procedure-dispatch`, and the coordinator in its own process) releases an approval in this order:
 
 1. It reads the live Job and compares its UID and its spec, apart from `suspend`, with the approval's `job`.
-2. It reads the ticket and compares the annotations of a ticket that exists with the approval's. When the Job is already released
-   with this approval's digest, the release ends here without an error: a retry after a lost answer changes nothing.
+2. It reads the ticket and compares the annotations of a ticket that exists with the approval's. When the Job is
+   already released with this approval's digest, the release ends here without an error: a retry after a lost answer
+   changes nothing.
 3. It requires a Job that is suspended, carries no `dispatch-approval` annotation and has no start time and no
    active, failed or succeeded Pod, and an approval that has not expired.
 4. It checks the current registration of the steps' DataSet. For a capture, the current DataSet's UID and generation
