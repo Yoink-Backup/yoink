@@ -39,14 +39,14 @@ Where the keys come from depends on who runs the step:
 | --- | --- |
 | A backup's capture | `token` and `ca.crt` from a grant with an `apiServerToken`, as the recipe `cluster-state`'s grant `cluster-state-reader` gives them. The procedure names the server itself (its parameter `server`) |
 | A restore test | `server`, `token` and `ca.crt` from its recovery service's output, as the recipe `cluster-state`'s throwaway API server `empty-kubernetes-api` offers them |
-| A switchover or a replay | The directory you give with `--bind <binding>=<dir>`: the three files, or a `kubeconfig` whose user is an exec credential plugin, from which the program hands the step a token it renews, with `expires` beside it ([API bindings](../../docs/switchover.md#api-bindings)) |
+| A switchover or a replay | The directory you give with `--bind <binding>=<dir>`: the three files, or a `kubeconfig` whose user is an exec credential plugin, from which the program hands the step a token it renews, with `expires` beside it ([Forms of a Kubernetes API binding](../../docs/reference/switchover-plans.md#forms-of-a-kubernetes-api-binding)) |
 
 The scripts that read the binding are `cluster_state.py --credentials <dir>` and the switchover actions' shared
 [`kube.py`](../switchover/kubernetes/kube.py).
 
 ## Install
 
-The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)). It
+The chart installs the recipe by default ([install the chart](../../docs/how-to/install.md)). It
 requires no other recipe.
 
 To opt out, set `recipes.kubernetes-api.enabled: false` together with every recipe that requires it. The chart fails

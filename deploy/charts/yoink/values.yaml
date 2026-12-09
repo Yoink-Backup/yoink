@@ -148,7 +148,7 @@ coordinator:
     limits: {memory: 256Mi}
 
 # A fresh switchover's target: the namespaces of its data map whose writers are held until its data step restored their
-# stores (docs/switchover.md "Hold a fresh target's writers"): there only Yoink! creates or changes workloads (the
+# stores (docs/how-to/switchover/hold-writers.md): there only Yoink! creates or changes workloads (the
 # policy yoink-restore-hold). Empty, as a cluster normally runs, it holds none.
 switchover:
   holdNamespaces: []

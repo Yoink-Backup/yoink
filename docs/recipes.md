@@ -87,4 +87,4 @@ and target profile its restore runs. The table of recipes above names each recip
 - [Procedures](procedures.md): why a procedure is data and what it declares.
 - [Write a procedure](write-a-procedure.md): a procedure built piece by piece, from the recipe `postgres`.
 - [Chart values](../deploy/charts/yoink/values.yaml): the keys `recipes` and `procedureCatalog`.
-- [Cluster switchover](switchover.md): the plans that name the switchover recipes' actions.
+- [How a switchover works](switchover.md): the plans that name the switchover recipes' actions.

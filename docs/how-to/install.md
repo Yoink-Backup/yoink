@@ -106,7 +106,7 @@ context `<cluster>`.
 
 ## Related
 
-- [Hosting contract](../hosting-contract.md): what the hosting must provide, and the order of the chart's objects.
+- [Hosting contract](../hosting-contract.md): what the hosting must provide, and the [order](../hosting-contract.md#install-order) in which the chart's objects are applied.
 - [Enroll data](enroll-data.md): the next task after an installation.
 - [Monitor backups and restore tests](monitor.md): the chart's metrics and alerts, which are off by default.
 - [Commands](../reference/commands.md): every command of `yoink`. `yoink permissions` prints the roles each

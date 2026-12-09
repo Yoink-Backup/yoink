@@ -55,4 +55,4 @@ step in its image.
 
 - [Concepts](concepts.md): the resources and how they fit.
 - [Resources](resources.md): every field of every kind.
-- [Coordinate procedure runs](reference/procedure-runs.md): how the coordinator runs a procedure's steps.
+- [Procedure runs](reference/procedure-runs.md): how the coordinator runs a procedure's steps.

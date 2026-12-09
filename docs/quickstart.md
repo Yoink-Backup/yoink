@@ -256,7 +256,7 @@ no cluster, from the copy the copier wrote to the second site.
 
 - [Concepts](concepts.md): the resources and parts you just used, and how they fit.
 - [Hosting contract](hosting-contract.md): what a real installation needs from your hosting.
-- [Operations](operations.md): the guides for installing, enrolling, restoring and monitoring.
+- [How-to guides](operations.md): one page per task, such as installing, enrolling, restoring and monitoring.
 - [Run the cluster-loss exercise](how-to/run-the-cluster-loss-exercise.md): the same loss and recovery as one Go
   test, with an optional handoff to another operator.
 - [Write a procedure](write-a-procedure.md): back up a store of your own kind.

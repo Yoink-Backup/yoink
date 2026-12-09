@@ -22,7 +22,7 @@ or shorten its lock before its retention ends ([compliance](docs/compliance.md))
 ## Get started
 
 Try Yoink! on a kind cluster with the [quickstart](docs/quickstart.md). To install it, check your hosting against the
-[hosting contract](docs/hosting-contract.md), then follow [operations](docs/operations.md#install-and-upgrade).
+[hosting contract](docs/hosting-contract.md), then follow [Install the platform](docs/how-to/install.md).
 
 ## Documentation
 
@@ -30,7 +30,7 @@ The documentation is also published as a website: <https://yoink-backup.github.i
 
 - [Concepts](docs/concepts.md): the resources and how they fit
 - [Hosting contract](docs/hosting-contract.md): what your hosting must provide
-- [Operations](docs/operations.md): install, enroll, watch, restore, recover from a workstation
+- [How-to guides](docs/operations.md): one page per task, from installing the chart to switching a cluster over
 - [Security model](docs/security-model.md): the boundaries Yoink! keeps and how it proves them
 - [Procedures](docs/procedures.md): what a procedure declares, the recipes this repository ships, and how to write
   your own ([tutorial](docs/write-a-procedure.md))

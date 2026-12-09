@@ -2,7 +2,7 @@
 
 This page explains the resources and parts of Yoink!, why they are divided as they are and how they fit together. It
 is for anyone who is about to install, operate or use the platform: the [quickstart](quickstart.md) and the
-[operations](operations.md) guides use these terms, and the [reference](reference.md) describes each part in full.
+[how-to guides](operations.md) use these terms, and the [reference](reference.md) describes each part in full.
 
 Yoink! separates three roles:
 

@@ -46,7 +46,7 @@ The `into` steps run on a person's request only: a Restore of `mode` `into` or `
 
 ## Install
 
-The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)).
+The chart installs the recipe by default ([install the chart](../../docs/how-to/install.md)).
 
 Opt out with `recipes.postgres.enabled: false`. The recipe `opentofu-states` requires it, so opt out of that one too.
 [Recipes](../../docs/recipes.md) explains how entries of your values merge over the recipe's and how to copy it.

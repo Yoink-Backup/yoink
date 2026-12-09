@@ -368,4 +368,4 @@ quickstart from [Restore without the cluster](quickstart.md#restore-without-the-
 - [PostgreSQL procedure](../procedures/postgres/README.md): the full procedure, with `postgres-logical-v2`.
 - [Change a recipe](how-to/change-a-recipe.md): start from a shipped recipe instead of an empty file.
 - [BackupProcedure](resources/backupprocedure.v1alpha2.md): every field of a procedure.
-- [Coordinate procedure runs](reference/procedure-runs.md): how the coordinator runs the steps.
+- [Procedure runs](reference/procedure-runs.md): how the coordinator runs the steps.

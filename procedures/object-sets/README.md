@@ -44,7 +44,7 @@ always makes the same archive member, so an unchanged object costs the next poin
 
 ## Install
 
-The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)).
+The chart installs the recipe by default ([install the chart](../../docs/how-to/install.md)).
 
 The recipe declares no enrollment policy. Register your buckets as DataSets with `procedureRef` `object-set-v1`, or
 add a [BackupEnrollmentPolicy](../../docs/resources/backupenrollmentpolicy.v1alpha2.md) as the recipe `postgres`

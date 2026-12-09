@@ -249,8 +249,18 @@ restore test, a copy that does not arrive and a store whose lock is wrong go unn
 ## Install order
 
 The chart orders its objects for Argo CD with `argocd.argoproj.io/sync-wave` annotations. A tool without sync waves
-must apply the objects in the same order: [Install Yoink!](how-to/install.md) describes the order and the values
-`crds.install` and `crds.annotations`.
+must apply the objects in the same order, lowest wave first.
+
+| Wave | Objects |
+| --- | --- |
+| -6 | The platform's namespaces |
+| -3 | The cert-manager `Issuer`s and `Certificate`s of the restore admission and the archive API |
+| -2 | The restore admission's webhook configurations, and the `ValidatingAdmissionPolicy` objects and bindings that guard the coordinator's identities and the restore API |
+| -1 | The CRDs, by the default of `crds.annotations` |
+| 0 | Every other object, among them the admission policies for run requests and run stops |
+
+With `crds.install: false` the chart renders no CRDs, and you apply the build's `crds.yaml` before the release
+([Install Yoink!](how-to/install.md)).
 
 ## Further reading
 

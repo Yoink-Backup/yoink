@@ -42,7 +42,7 @@ step reads no artifact.
 
 ## Install
 
-The chart installs the recipe by default, with the recipe `postgres` ([install the chart](../../docs/operations.md#install-and-upgrade)).
+The chart installs the recipe by default, with the recipe `postgres` ([install the chart](../../docs/how-to/install.md)).
 
 Opt out with `recipes.opentofu-states.enabled: false`. [Recipes](../../docs/recipes.md) explains how entries of your
 values merge over the recipe's and how to copy it.

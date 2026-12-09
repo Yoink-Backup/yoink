@@ -168,7 +168,7 @@ switchover plan's `procedure` step (`set`) sets them for one run.
 
 `policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy <file>...`,
 `--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to them without naming the
-script's options ([Cluster switchover](../../docs/switchover.md#procedure-steps)). The others hold the options with
+script's options ([The `objects` settings](../../docs/reference/switchover-plans.md#the-objects-settings)). The others hold the options with
 their values.
 
 The runtime carries each document of [`policies/`](./policies) as `/procedure/policy-<name>.json`: `argo-cd`, `base`,
