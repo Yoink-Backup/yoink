@@ -2,13 +2,14 @@
 
 ## Overview
 
-The recipe `postgres` backs up one PostgreSQL database with `pg_dump`, restores it into an empty PostgreSQL server
-that runs isolated beside the Restore, and verifies the copy before the run counts as a success. Use it when your
-hosting provisions PostgreSQL databases as a custom resource with a read-only login Secret.
+The recipe `postgres` declares how to back up one PostgreSQL database with `pg_dump`, restore it into an empty
+PostgreSQL server that runs isolated beside the Restore, and verify the copy before the run counts as a success. Use
+it when your hosting provisions PostgreSQL databases as a custom resource with a read-only login Secret.
 
-It is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change, not a part of
-Yoink! ([Recipes](../../docs/recipes.md)). For other data, write a procedure of your own on the same pattern:
-[Write a procedure](../../docs/write-a-procedure.md) builds this recipe's simpler procedure piece by piece.
+The recipe is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change, not a
+part of Yoink! ([Recipes](../../docs/recipes.md)). For other data, write a procedure of your own on the same pattern:
+[Write a procedure](../../docs/write-a-procedure.md) shows how to build this recipe's simpler procedure piece by
+piece.
 
 | Definition | Where |
 | --- | --- |
@@ -84,23 +85,23 @@ The recipe file declares these entries of `procedureCatalog`:
 | `postgres-17` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The PostgreSQL image by digest with the SQL files at `/procedure` |
 | `python-3` | ClusterBackupRuntime | The Python image by digest with `bootstrap.py` and `compare.py` at `/procedure` |
 | `postgres-17-server` | ClusterBackupRuntime | The same PostgreSQL image without files: the restore target's server |
-| `database-backup-reader` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | Reads the Secret `<database>-readonly`, the store's read-only login, which cannot change live data. The capture reads through it |
-| `database-owner-writer` | ClusterBackupGrant | Reads `<database>-owner`, the owner login, which only the `into` steps get, and only on their target |
-| `libpq-environment` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Hands a grant's keys to the steps as the variables libpq's tools read (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`), so no step names a host or a password |
+| `database-backup-reader` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | The Secret `<database>-readonly`, the store's read-only login, which cannot change live data. The capture reads with it |
+| `database-owner-writer` | ClusterBackupGrant | The Secret `<database>-owner`, the owner login, which only the `into` steps get, and only on their target |
+| `libpq-environment` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Maps a grant's keys to the variables libpq's tools read (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`), so no step names a host or a password |
 | `source-compatible-postgres` | [ClusterRecoveryService](../../docs/resources/clusterrecoveryservice.v1alpha2.md) | An empty server of the runtime `postgres-17-server` with a password generated per Restore, ready once `pg_isready` answers. Its outputs are the database's name and a writer and a reader connection |
 | `empty-compatible-postgres` | [ClusterRecoveryTargetProfile](../../docs/resources/clusterrecoverytargetprofile.v1alpha2.md) | A private, encrypted target with that one service, whose outputs become the bindings `database`, `targetWriter` and `targetReader` of the restore and verify steps |
 | `postgres-logical-v2` | [ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md) | The current procedure. Its artifacts are the dump and the database's metadata |
-| `postgres-logical-v1` | ClusterBackupProcedure | Restores and verifies points of the first generation, which hold the archive alone |
-| `postgres` | [BackupEnrollmentPolicy](../../docs/resources/backupenrollmentpolicy.v1alpha2.md) | Registers the databases of the kind as DataSets with `postgres-logical-v2` (`procedureRef`) |
+| `postgres-logical-v1` | ClusterBackupProcedure | The restore and verify steps for points of the first generation, which hold the archive alone |
+| `postgres` | [BackupEnrollmentPolicy](../../docs/resources/backupenrollmentpolicy.v1alpha2.md) | That enrollment registers the databases of the kind as DataSets with `postgres-logical-v2` (`procedureRef`) |
 
-Each runtime lists the recovery bundle as a second source, from which an offline restore takes its copy of the image.
+Each runtime lists the recovery bundle as a second source, from which an offline replay takes its copy of the image.
 
 Three keys of `postgres-logical-v2` let a person restore outside the restore test:
 
 | Key | What it allows |
 | --- | --- |
 | `into` | Names the kinds of store a Restore with `mode: into` may write to |
-| `intoBindings` | Names the owner login it writes with |
+| `intoBindings` | Names the owner login such a Restore writes with |
 | `beside` | A Restore with `mode: beside` creates a new database of the subject's kind next to the live one, taking over the subject's `spec.instanceRef`, and restores into it with the `into` steps |
 
 The enrollment policy decides which databases are backed up, and in which tier:
@@ -112,8 +113,8 @@ The enrollment policy decides which databases are backed up, and in which tier:
 | `namespaceAnnotation` | `yoink-backup.org/postgres` | An annotation on a namespace chooses otherwise |
 | `tierAssignment` | `otherwise: standard` | The tier, unless the annotation `yoink-backup.org/tier` names another |
 
-Points an earlier generation of a procedure froze keep restoring with the current one once it declares them replaced,
-as `postgres-logical-v2` does:
+Points an earlier generation of a procedure froze keep restoring with the current generation once the current one
+declares the earlier generations replaced, as `postgres-logical-v2` does:
 
 ```yaml
 procedureCatalog:

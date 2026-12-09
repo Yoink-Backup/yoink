@@ -3,10 +3,10 @@
 ## Overview
 
 The recipe `switchover-kubernetes` declares actions that wait for a cluster, change it where no configuration manager
-owns what changes, and test what it serves. It is an example to change, not a part of Yoink!: the program knows none
+owns what changes, and test what it serves. The recipe is an example to change, not a part of Yoink!: the program knows none
 of these actions.
 [Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -24,10 +24,10 @@ All four are `idempotent`. Those with a binding take `api` (`kubernetes-api`).
 | `wait-rollouts` | Waits until every Deployment, StatefulSet and DaemonSet of the namespaces is rolled out: its controller observed its generation and every replica runs the current revision and is available | `api` | nothing | yes | no |
 | `wait-condition` | Waits until the named object, or every object the label selector matches (at least one), has the condition and the field value | `api` | nothing | yes | no |
 | `apply-manifest` | Applies objects with server-side apply | `api` | the objects | yes: every object holds the manifest's fields | yes |
-| `smoke-http` | Requests a URL until it answered as expected several times in a row | none | nothing | no | no |
+| `smoke-http` | Requests a URL until it has answered as expected several times in a row | none | nothing | no | no |
 
 `wait-condition` declares `waits: {resource: resource, condition: condition}`, so `switchover plan` refuses a
-condition the resource's kind never sets, as its CRD declares.
+condition the resource's kind never sets, according to the kind's CRD.
 
 ## Parameters
 
@@ -39,7 +39,7 @@ condition the resource's kind never sets, as its CRD declares.
 | | `namespace`, `name`, `selector` | `""` | One object by name, or every object the label selector matches (at least one) |
 | | `condition` | `Ready=True` | `<type>=<status>`; a condition written for an older generation does not count |
 | | `field` | `""` | `<path>=<value>`, such as `status.phase=Bound` or `metadata.annotations[example.org/key]=a` |
-| | `observedGeneration` | `""` | Field path that must equal the object's current generation, e.g. `status.enrollment.observedGeneration` |
+| | `observedGeneration` | `""` | Field path that must equal the object's current generation, such as `status.enrollment.observedGeneration` |
 | | `timeout` | `5m` | How long to wait |
 | `apply-manifest` | `manifest` | required | One object, an array or a `List`, in JSON |
 | | `namespace` | `""` | The namespace of namespaced objects that name none (`default` when empty) |
@@ -82,6 +82,6 @@ Its `undo` deletes the objects the run created and puts back the earlier content
 
 ## Where `smoke-http` runs
 
-`smoke-http` reaches only what its container can reach. Run it where the URL is served from, with `where: target`
-and `network: default` in the plan step. With `resolve`, you test the target under the name it will answer to
+`smoke-http` reaches only what its container can reach. Run it where the URL is reachable, with `where: target`
+or `network: default` in the plan step. With `resolve`, you test the target under the name it will answer to
 before DNS points there.

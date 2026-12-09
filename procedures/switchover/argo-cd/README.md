@@ -2,10 +2,10 @@
 
 ## Overview
 
-The recipe `switchover-argo-cd` declares actions that read Argo CD's own view of its Applications and register
-clusters with it. It is an example to change, not a part of Yoink!: the program knows none of these actions.
+The recipe `switchover-argo-cd` declares actions that read what Argo CD reports about its Applications, request syncs
+and register clusters with Argo CD. The recipe is an example to change, not a part of Yoink!: the program knows none of these actions.
 [Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -15,8 +15,8 @@ conventions, how to install and change a recipe, and its tests.
 | Unit tests | `tests/test_switchover_argo_cd.py` |
 
 The actions reach Argo CD through the Kubernetes API of the cluster it runs in. They never refresh or patch what an
-Application manages: Argo CD stays the only one that acts on it. `argo-sync` alone writes an Application, its
-`operation`, to request the sync Argo CD then runs.
+Application manages: Argo CD alone acts on those resources. Only `argo-sync` writes to an Application: it sets
+`operation`, to request the sync that Argo CD then runs.
 
 ## Actions
 
@@ -24,13 +24,13 @@ All four are `idempotent`.
 
 | Action | What it does | Bindings | Changes | `check` | `undo` |
 | --- | --- | --- | --- | --- | --- |
-| `argo-await-synced` | Waits until Applications are synced, at the revision when one is given, have the health and run no operation | `api` | nothing | yes | no |
+| `argo-await-synced` | Waits until the selected Applications are synced (at `revision` when it is given), report the health `health` and run no operation | `api` | nothing | yes | no |
 | `argo-sync` | Requests a sync of the Applications that need one and waits until that sync has run and each is synced and healthy | `api` | the Applications' `operation`, with the binding's identity | yes: `sync --check`, which requests no sync | no |
 | `argo-diff-gate` | Fails on any protected resource a sync would prune, create anew or recreate | `api` | nothing | yes: the same command | no |
 | `argo-register-cluster` | Registers the cluster of the binding `cluster` as a destination of the Argo CD of the binding `hub`: a declarative cluster Secret | `hub`, `cluster` | the Secret | yes: the Secret is registered | yes |
 
 All bindings have the format `kubernetes-api`. `argo-register-cluster` puts the `server`, `token` and `ca.crt` of
-`cluster` into the Secret. Argo CD keeps that token, so `cluster` is the static form with a lasting token; a token
+`cluster` into the Secret. Argo CD keeps that token, so `cluster` must be the static form with a lasting token; a token
 that expires (a binding given as a kubeconfig, with `expires`) is refused.
 
 ## Parameters
@@ -81,7 +81,7 @@ with `exceptNamespaces` and `argo-sync` in one plan.
 
 ## The diff gate
 
-`argo-diff-gate` runs in `adopt` mode before the hold on automated sync is released. It reads `status.resources` of
+`argo-diff-gate` is for `adopt` mode: run it before the hold on automated sync is released. It reads `status.resources` of
 each Application, which is Argo CD's diff of the desired state against the live cluster, and decides for each
 resource what a sync would do to it:
 
@@ -92,13 +92,13 @@ resource what a sync would do to it:
 | `OutOfSync` with `Replace=true` or `Force=true` in the Application's sync options or the object's `argocd.argoproj.io/sync-options` | delete and recreate it |
 
 If such a resource is protected, the gate fails and names it. A resource is protected when its kind matches
-`protectedKinds`, its resource belongs to one of `protectedCategories`, or the live object carries `stampLabel`. Every
+`protectedKinds`, its API resource belongs to one of `protectedCategories`, or the live object carries `stampLabel`. Every
 other difference is listed under `differences` for the confirmation that follows the gate.
 
 !!! warning
     The gate reads live objects from the cluster of its binding, so the Applications' destination must be that cluster,
     as it is for the target's own Argo CD in `adopt` mode. Argo CD computes `status.resources` at its refresh: make
-    sure it refreshed after the restore (wait with `argo-await-synced` for the revision, or a `confirm` step) before
+    sure Argo CD refreshed after the restore (wait with `argo-await-synced` for the revision, or a `confirm` step) before
     the gate.
 
 ## Registering a cluster
@@ -110,18 +110,18 @@ other difference is listed under `differences` for the confirmation that follows
 | Label | `argocd.argoproj.io/secret-type: cluster` |
 | Keys | `name`, `server`, `config` (`bearerToken` and `tlsClientConfig.caData`) and optionally `project` |
 
-It refuses a Secret of that name that a configuration manager tracks. Before it changes anything it records the
+It refuses to replace a Secret of that name that a configuration manager tracks. Before it changes anything it records the
 Secret it replaces, if any, so that `undo` deletes the new Secret or puts the old one back. A second run that finds
 the Secret already registered keeps the first run's record.
 
 ## Releasing held Applications
 
-`argo-sync` releases the Applications of namespaces held for a data restore
+`argo-sync` syncs the Applications of namespaces that were held for a data restore, once the hold is released
 ([Hold a fresh target's writers](../../../docs/switchover.md#hold-a-fresh-targets-writers)).
 
 A hold needs this explicit sync: a held Application's sync fails fast on its refused workloads, Argo CD's retries may
-run out while the hold lasts, and its automated sync does not try a revision again whose sync failed. However long
-the hold lasted, the release syncs the held Applications again:
+run out while the hold lasts, and Argo CD's automated sync does not retry a revision whose sync failed. However long
+the hold lasted, `argo-sync` syncs the held Applications again:
 
 1. For each Application that is not synced and healthy, or whose last operation failed, and that runs no operation,
    it sets `operation` as `argocd app sync` does: the Application's own `syncOptions`, its automated sync's `prune`
@@ -129,17 +129,17 @@ the hold lasted, the release syncs the held Applications again:
 2. It requests one sync per Application per run, then waits until each is synced and healthy.
 3. It fails at once when a requested sync failed after Argo CD's retries.
 
-An Application that is synced and healthy gets nothing, so a run again changes nothing.
+An Application that is synced and healthy gets no `operation`, so a second run changes nothing.
 
 ## A precheck after a restore
 
-After a restore every Application should be synced already. A precheck that waits for it would wait out a drift the
-restore caused, so give it `failOn: [pendingPrune, outOfSync]`. The summary names what failed the step
+After a restore every Application should be synced already. An `argo-await-synced` precheck that only waits would
+wait until its timeout for a drift the restore caused, so give it `failOn: [pendingPrune, outOfSync]`. The summary names what failed the step
 (`pendingPrune`, `outOfSync`).
 
 | An Application | The step |
 | --- | --- |
 | Would prune a resource | Fails at once (`pendingPrune`) |
 | Reports `OutOfSync` while no sync of it runs or is requested | Fails at once (`outOfSync`); without `outOfSync` it waits until its timeout |
-| Has a sync running or requested: its `operation` is set, or its `status.operationState.phase` is `Running` | Waits until it is synced or the timeout ends the wait. It rolls out a change of its source, such as a release that has nothing to do with the restore |
+| Has a sync running or requested: its `operation` is set, or its `status.operationState.phase` is `Running` | Waits until the Application is synced or the timeout ends the wait. Such an Application is rolling out a change of its source, such as a release that has nothing to do with the restore |
 | Has a finished hook that Argo CD flags as requiring pruning | Does not count it, and neither does `argo-diff-gate`: a sync never prunes a hook, its delete policy removes it |

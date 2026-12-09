@@ -280,7 +280,7 @@ classes and says, per mode, which classes a restore takes. It also says how a re
 what the restore creates.
 
 `cluster_state.py` merges the documents of the procedure's parameter `policy` in the order given. It takes each as
-`--policy <file>`, or a document inline as `--policy-json <document>`, in any order.
+`--policy <file>`, or a document inline as `--policy-json <document>`, and you may mix both forms.
 
 ### Modes
 

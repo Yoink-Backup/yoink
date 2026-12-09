@@ -3,9 +3,9 @@
 ## Overview
 
 The recipe `switchover-crossplane` declares actions that read crossplane.io's managed resources, composites and
-claims. It is an example to change, not a part of Yoink!: the program knows none of these actions.
+claims. The recipe is an example to change, not a part of Yoink!: the program knows none of these actions.
 [Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -15,8 +15,8 @@ conventions, how to install and change a recipe, and its tests.
 | Unit tests | `tests/test_switchover_crossplane.py` |
 
 In `adopt` mode the actions are the gates of the release waves: before a wave unpauses the restored managed
-resources, and after it, they prove that every resource still binds the external resource it bound in the source and
-that no provider created one anew.
+resources, and after it, they check that every resource still binds the external resource it bound in the source and
+that no provider created an external resource anew.
 
 ## Actions
 
@@ -26,7 +26,7 @@ All three are `idempotent`, take the binding `api` (`kubernetes-api`) and write 
 | --- | --- | --- | --- |
 | `crossplane-await-ready` | Waits until every selected object is `Synced` and `Ready` | yes | `summary` |
 | `crossplane-external-names` | Lists the selected objects' external names | no | `summary`, `names` (`/work/out/external-names.json`) |
-| `crossplane-observe-check` | The gate of a release wave: fails on any selected object that is not `Synced`, bound another name, is new or gone, or was created by its provider | yes: the same command | `summary` |
+| `crossplane-observe-check` | The gate of a release wave: fails when a selected object is not `Synced`, has another external name than expected or is new, when an expected object is gone, or when a provider created an external resource | yes: the same command | `summary` |
 
 ## Parameters
 
@@ -61,8 +61,8 @@ The output `names` of `crossplane-external-names`, for the two buckets of the re
 
 ## The external names and the observe check
 
-`names` is a JSON object from `"<group>/<Kind> [<namespace>/]<name>"` to the value of `crossplane.io/external-name`
-(`null` for an object without one). Take it in the source before the freeze, or from the restored objects while they
+`names` is a JSON object that maps `"<group>/<Kind> [<namespace>/]<name>"` to the value of
+`crossplane.io/external-name` (`null` for an object without one). Take `names` in the source before the freeze, or from the restored objects while they
 are still paused, and pass it to `crossplane-observe-check` as the parameter `expected`.
 
 `crossplane-observe-check` fails, and names the object and the reason, when a selected object:

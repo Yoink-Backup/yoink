@@ -2,11 +2,11 @@
 
 ## Overview
 
-The recipe `switchover-opentofu` declares actions that plan an OpenTofu configuration to a file, show the plan for a
-confirmation, and apply exactly that file. It is an example to change, not a part of Yoink!: the program knows none
+The recipe `switchover-opentofu` declares actions that plan an OpenTofu configuration into a plan file, write the plan
+as text for a confirmation to show, and apply exactly that file. The recipe is an example to change, not a part of Yoink!: the program knows none
 of these actions.
 [Switchover actions](../README.md) covers what all switchover recipes share: how actions are declared, their
-conventions, how to install and change a recipe, and its tests.
+conventions, how to install and change a recipe, and the recipes' tests.
 
 | | |
 | --- | --- |
@@ -33,10 +33,11 @@ The recipe declares both binding formats:
 
 | Binding | Format | Files of `/bindings/<binding>` |
 | --- | --- | --- |
-| `backend` | `opentofu-environment` | One file per environment variable, named as the variable: the backend's and the providers' credentials as they document them (`TF_HTTP_PASSWORD`, `AWS_ACCESS_KEY_ID`, ...). `tofu.sh` exports every file as a variable |
+| `backend` | `opentofu-environment` | One file per environment variable, named as the variable: the backend's and the providers' credentials as they document them (such as `TF_HTTP_PASSWORD` or `AWS_ACCESS_KEY_ID`). `tofu.sh` exports every file as a variable |
 | `plan` | `opentofu-plan` | `plan.tfplan`, the output `planFile` of `tofu-plan` or `tofu-destroy-plan` |
 
-The configuration declares its backend itself. The actions copy it from the module source into a scratch directory,
+The configuration declares its backend itself. The actions copy the configuration from the module source into a
+scratch directory,
 run `tofu init` with the backend's credentials from the binding, and keep nothing between steps but the plan.
 
 ## Parameters
@@ -75,7 +76,7 @@ phases:
 ```
 
 `tofu apply` refuses a plan whose state changed after it was made, so the apply step changes exactly what the person
-confirmed, or nothing. Its `check` finds nothing to change once the plan was applied, so a resumed run does not apply
+confirmed, or nothing. The action's `check` finds nothing to change once the plan was applied, so a resumed run does not apply
 twice.
 
 !!! warning
