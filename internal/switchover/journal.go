@@ -130,13 +130,13 @@ type StepRecord struct {
 	// (api.RestoredNothing): its state stays Succeeded, and the reason says what to know about it.
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
-	// EarlierPlan is the digest of the plan a completed step ran under, when a discard or a rollback took a plan that
-	// changed the step's definition since (checkPlan): the step ran as that plan defined it.
+	// EarlierPlan is the digest of the plan a step ran under, when a discard or a rollback took a plan that changed the
+	// definition of the step since (checkPlan): one that completed, or a failed or an interrupted action with an undo.
+	// The step ran as that plan defined it; a rollback undoes it as the plan now defines it.
 	EarlierPlan string `json:"earlierPlan,omitempty"`
 }
 
-// earlierPlanStep is the first step (<phase>.<step>) that completed under an earlier plan than the run's, empty when none
-// did.
+// earlierPlanStep is the first step (<phase>.<step>) that ran under an earlier plan than the run's, empty when none did.
 func (j *Journal) earlierPlanStep() string {
 	for _, p := range j.Phases {
 		for _, s := range p.Steps {

@@ -36,7 +36,9 @@ Each command takes the options of `switchover run`
       --bind <binding>=<directory of key files>...
     ```
 
-2. Read the lines `<phase>.<step>: no undo, left as it is`: the rollback leaves what those steps did in place.
+2. Read the lines `<phase>.<step>: no undo, left as it is`: the rollback leaves what those steps did in place. A line
+   `<phase>.<step>: undo, as the plan now defines it` names a failed or interrupted action whose definition changed
+   since it ran, which a rollback with `--accept-plan-change` undoes with the plan's undo as it is now.
 3. Check the last line: `run <ID>: RolledBack`.
 
 In `adopt` mode, a rollback cannot undo what the target did to the external stores
@@ -86,13 +88,14 @@ its delete or by hand. Such a target no longer answers. An unanswered API is no 
 without a check the discard fails, as it does on a target that is only unreachable for a while
 ([The check that a target is gone](../../reference/switchover-plans.md#the-check-that-a-target-is-gone)).
 
-If a discard step needs a fix of an action's code after an earlier step used the action, run the discard with
-`--accept-plan-change` ([A changed plan](../../reference/switchover-plans.md#a-changed-plan)).
+If a discard step needs a fix of an action's code after an earlier step used the action, or the plan changed in a
+failed action with an undo, run the discard with `--accept-plan-change`
+([A changed plan](../../reference/switchover-plans.md#a-changed-plan)).
 
 ## Abandon a run
 
-Abandon a run that cannot go on, such as one whose plan changed in a failed action with an undo, which neither `run`
-nor `rollback` nor `discard` takes.
+Abandon a run that cannot go on, such as an `adopt` run whose plan changed in a step that succeeded and whose undo a
+rollback would run, which neither `run` nor `rollback` takes, and `discard` takes only in `fresh` mode.
 
 1. If the run has actions whose undo has not run, take their effects back with `rollback`, or remove a fresh run's
    target with `discard`, instead. `abandon` refuses such a run and names the actions: those that succeeded, failed
