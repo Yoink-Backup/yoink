@@ -22,6 +22,7 @@ The action: its runtime, parameters, bindings and outputs, the command it runs, 
 | --- | --- | --- |
 | `spec.bindings` | map of object | The bindings the action needs, by its own names, which a plan step maps to the plan's. |
 | `spec.bindings.*.formatRef` | string | The ClusterBindingFormat of its keys. Required. |
+| `spec.bindings.*.optional` | boolean | Whether a step runs without it when the plan's binding it names comes from a step's output (from) and that step has not succeeded in the run: the step then sees no /bindings/&lt;name&gt;. A succeeded step's secret output that the run does not hold is still given with --bind, and a binding given with --bind always reaches the step. |
 | `spec.check` | object | Exits 0 when what run does is done already, which makes the step resumable. |
 | `spec.check.exec` | list of string | The program and its arguments, with $(parameters.&lt;name&gt;) and $(parameters.&lt;name&gt;\[\*\]) expanded. Required. |
 | `spec.description` | string | What the action does, and how it asks the owner of what it changes. |

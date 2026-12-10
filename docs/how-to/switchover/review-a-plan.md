@@ -28,7 +28,8 @@ you [wrote](write-a-plan.md) or changed it, and again before the first run with 
 2. If you have the clusters' API bindings at hand, add `--bind <binding>=<dir>` for each. The review then also checks
    that each cluster's Yoink! accepts what this program writes there.
 3. Read the review document. It lists every step with what it runs and its undo, every confirmation point, and the
-   bindings to give with `--bind`.
+   bindings to give with `--bind`. Under a step, it names each optional binding that the step runs without when the
+   step providing it has not succeeded.
 4. Read the object classes, the unmatched objects and each transform's changes against what you expect of the point.
    The classification is only as good as the policy.
 5. Fix each problem the review names, and run the review again until it exits 0.

@@ -1,0 +1,1 @@
+- A switchover action may declare a binding `optional: true`: a step then runs without it when the plan binding comes from a step that has not succeeded in the run, so a discard after a run that failed early still runs its checks.

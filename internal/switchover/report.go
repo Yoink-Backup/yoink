@@ -51,6 +51,9 @@ type StepReport struct {
 	Runs    string `json:"runs"`
 	Undo    string `json:"undo"`
 	Confirm string `json:"confirm,omitempty"`
+	// Optional are the step's optional bindings (an action binding's optional) whose plan binding comes from a step's
+	// output: each runs absent when that step has not succeeded in the run.
+	Optional []string `json:"optional,omitempty"`
 }
 
 // BuiltInConfirmations are the confirmations every run makes whatever its plan says.
@@ -112,7 +115,7 @@ func Report(b *Bundle) PlanReport {
 		pr := PhaseReport{Name: phase}
 		for _, s := range steps {
 			ref := StepRef{phase, s.Name}
-			sr := StepReport{Name: s.Name, Type: s.Type, Runs: runs(b, s), Undo: undo(b, s), Confirm: s.Confirm}
+			sr := StepReport{Name: s.Name, Type: s.Type, Runs: runs(b, s), Undo: undo(b, s), Confirm: s.Confirm, Optional: optionalBindings(b, s)}
 			if sr.Undo == "none" {
 				r.WithoutUndo = append(r.WithoutUndo, ref.String())
 			}
@@ -127,6 +130,27 @@ func Report(b *Bundle) PlanReport {
 	}
 	r.Confirmations = append(r.Confirmations, BuiltInConfirmations...)
 	return r
+}
+
+// optionalBindings are an action step's optional bindings whose plan binding comes from a step's output, each with
+// when the step runs without it.
+func optionalBindings(b *Bundle, s v1alpha2.SwitchoverPlanStep) []string {
+	action := b.Actions[s.ActionRef]
+	if s.Type != "action" || action == nil {
+		return nil
+	}
+	var out []string
+	for _, own := range sortedKeys(action.Spec.Bindings) {
+		if !action.Spec.Bindings[own].Optional {
+			continue
+		}
+		for _, bd := range b.Plan.Spec.Bindings {
+			if bd.Name == s.Bind[own] && bd.From != nil {
+				out = append(out, fmt.Sprintf("%s (%s): absent when %s.%s has not succeeded", own, bd.Name, bd.From.Phase, bd.From.Step))
+			}
+		}
+	}
+	return out
 }
 
 func orDefault(v, d string) string {
@@ -227,6 +251,9 @@ func (r PlanReport) WriteText(w io.Writer) {
 				confirm = ", confirmed " + s.Confirm
 			}
 			fmt.Fprintf(w, "  %d. %-28s %s (undo: %s%s)\n", i+1, s.Name, s.Runs, s.Undo, confirm)
+			for _, line := range s.Optional {
+				fmt.Fprintf(w, "     optional binding %s\n", line)
+			}
 		}
 	}
 	list := func(title string, lines []string) {
