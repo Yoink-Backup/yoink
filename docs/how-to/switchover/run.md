@@ -72,7 +72,7 @@ what happens to each step.
 | `before provision:` and a list of problems | The newest point of the objects' data set does not restore under the plan's policy | Fix the policy, [review](review-a-plan.md) the plan, and run again |
 | A data step fails, and a failed Restore's store is no longer empty | A Restore never runs twice, and a `Restore` with `mode: into` needs an empty store | Have the store's owner empty the store, then resume |
 | A data step refuses because the target store is not empty in a `fresh` target | The target's own apps wrote before the data step | [Hold the target's writers](hold-writers.md) |
-| The run refuses a changed plan, with `--accept-plan-change` too | The plan changed in what already took effect | Run with the plan the run ran, start a new run, or [abandon](end-a-run.md#abandon-a-run) this one |
+| The run refuses a changed plan, with `--accept-plan-change` too | The plan changed in what already took effect | Run with the plan the run ran, [roll back or discard](end-a-run.md) the run with `--accept-plan-change`, or [abandon](end-a-run.md#abandon-a-run) it |
 
 ## Related
 

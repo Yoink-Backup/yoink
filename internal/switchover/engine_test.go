@@ -33,6 +33,8 @@ type fakeEngine struct {
 	onAct func(name string)
 	// failAct is the name of an act program that exits 1, as a step that fails
 	failAct string
+	// failsInPart has the failing act program write its record first, as a step that acted in part before it failed
+	failsInPart bool
 	// mounted are the mount targets of each act program's last container, by its name
 	mounted map[string][]string
 }
@@ -87,6 +89,11 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 			f.onAct(name)
 		}
 		if f.failAct != "" && name == f.failAct {
+			if f.failsInPart {
+				if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"part of `+name+`"}`), 0o600); err != nil {
+					return 1, err
+				}
+			}
 			fmt.Fprintf(stdout, "%s failed\n", name)
 			return 1, nil
 		}
@@ -1029,8 +1036,10 @@ kind: SwitchoverPlan
 
 // A discard or a rollback runs no step of the run again: with --accept-plan-change it takes a plan that changed in steps
 // that completed (an action's code fixed after its step succeeded), and the journal records each as completed under an
-// earlier plan. A forward run still refuses such a change, a rollback refuses one in a step whose undo it would run with
-// the changed definition, and a failed action with an undo keeps its definition for every command.
+// earlier plan. A forward run still refuses such a change, and a rollback refuses one in a step that succeeded whose undo it
+// would run with the changed definition. A failed action with an undo keeps its definition for a forward run; a discard
+// and a rollback take its changed definition, record it as failed under an earlier plan, and a rollback says that it
+// undoes it as the plan now defines it.
 func TestADiscardOrRollbackTakesAChangedPlanInStepsThatCompleted(t *testing.T) {
 	plan := enginePlan + retirePhases
 	// the code of the kubeconfig action, which has no undo, and the parameters of provision.first, which has one
@@ -1102,15 +1111,60 @@ func TestADiscardOrRollbackTakesAChangedPlanInStepsThatCompleted(t *testing.T) {
 	})
 
 	t.Run("failed action with an undo", func(t *testing.T) {
-		dir, f := t.TempDir(), &fakeEngine{failAct: "third"}
-		if err := open(t, engineBundle(t, plan), dir, f, p, func(o *Options) { o.Bind = bind }).Run(context.Background()); err == nil {
+		failed := t.TempDir()
+		if err := open(t, engineBundle(t, plan), failed, &fakeEngine{failAct: "third", failsInPart: true}, p, func(o *Options) { o.Bind = bind }).Run(context.Background()); err == nil {
 			t.Fatal("the failing step ran")
 		}
 		changed := engineBundle(t, strings.Replace(plan, "with: {what: third}", "with: {what: third-fixed}", 1))
-		for _, command := range []string{"discard", "rollback"} {
-			if _, err := Open(Options{Bundle: changed, Dir: dir, Engine: f, Command: command, AcceptPlanChange: true}); err == nil || !strings.Contains(err.Error(), "a failed action with an undo") {
-				t.Fatalf("%s of a changed failed action with an undo: %v", command, err)
+		copied := func(t *testing.T) string {
+			t.Helper()
+			dir := t.TempDir()
+			if err := os.CopyFS(dir, os.DirFS(failed)); err != nil {
+				t.Fatal(err)
 			}
+			return dir
+		}
+		if _, err := Open(Options{Bundle: changed, Dir: copied(t), Engine: &fakeEngine{}, AcceptPlanChange: true}); err == nil ||
+			!strings.Contains(err.Error(), "precheck.third, a failed action with an undo") || !strings.Contains(err.Error(), "start a new run instead") {
+			t.Fatalf("a forward run of a changed failed action with an undo: %v", err)
+		}
+		for _, command := range []string{"discard", "rollback"} {
+			t.Run(command, func(t *testing.T) {
+				dir, f, out := copied(t), &fakeEngine{}, &strings.Builder{}
+				if _, err := Open(Options{Bundle: changed, Dir: dir, Engine: f, Command: command}); err == nil ||
+					!strings.Contains(err.Error(), "precheck.third") || !strings.Contains(err.Error(), "--accept-plan-change") {
+					t.Fatalf("a %s of a changed failed action with an undo without accept: %v", command, err)
+				}
+				e := open(t, changed, dir, f, p, func(o *Options) { o.Command, o.AcceptPlanChange, o.Bind, o.Out = command, true, bind, out })
+				var err error
+				if command == "discard" {
+					err = e.Discard(context.Background())
+				} else {
+					err = e.Rollback(context.Background())
+				}
+				if err != nil {
+					t.Fatalf("the %s with the accepted plan: %v", command, err)
+				}
+				j, _ := ReadJournal(dir)
+				third := j.findPhase("precheck").findStep("third")
+				if third.EarlierPlan == "" {
+					t.Fatalf("the failed step keeps no earlier plan: %+v", third)
+				}
+				switch command {
+				case "discard":
+					if j.Outcome != Discarded || f.called("act discarded") != 1 || f.called("undo") != 0 {
+						t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
+					}
+				case "rollback":
+					// the undo of the failed step is the plan's as it is now
+					if want := []string{"undo third-fixed", "undo once", "undo first"}; j.Outcome != RolledBack || !slices.Equal(f.calls, want) {
+						t.Fatalf("rollback: %s, undo %v, want %v", j.Outcome, f.calls, want)
+					}
+					if !strings.Contains(out.String(), "precheck.third: undo, as the plan now defines it: the step failed under the earlier plan") {
+						t.Fatalf("the rollback did not say the undo changed:\n%s", out)
+					}
+				}
+			})
 		}
 	})
 }

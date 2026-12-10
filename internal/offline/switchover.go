@@ -103,7 +103,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	fs.Var(resolves, "resolve", "<phase>.<step>=done|redo: whether an interrupted step that cannot tell took effect (repeatable)")
 	fs.Var(&bundles, "bundle", "an OCI layout of the recovery bundle, tried before any registry (repeatable, in order)")
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
-	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in steps the run has not done; for rollback and discard also in steps that completed")
+	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in steps the run has not done; for rollback and discard also in steps that completed and in failed actions with an undo")
 	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease that holds each cluster for the run; empty takes none")
 	points := pairs{}
 	fs.Var(points, "point", "<namespace>/<data set>=<point>.tar: a point restored before (--offline restore), taken instead of fetching it (repeatable)")

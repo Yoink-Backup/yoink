@@ -41,7 +41,7 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `--identity <file>` | The escrowed key the points are fetched with; without the option the program asks for the key |
 | `--point <namespace>/<data set>=<point>.tar` | A point restored before (`--offline restore`), taken instead of fetching it (repeatable) |
 | `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); with `""` the run takes no Lease |
-| `--accept-plan-change` | Takes a plan that changed in steps the run has not done ([A changed plan](#a-changed-plan)) |
+| `--accept-plan-change` | Takes a plan that changed in steps the run has not done; for `rollback` and `discard` also in steps that ran ([A changed plan](#a-changed-plan)) |
 
 `abandon` also takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catalog`, `--worker` and
 `--engine` as above, and two options of its own:
@@ -358,23 +358,26 @@ The journal pins the plan's digest. The digest covers what the run executes:
   the plan.
 
 An action, runtime or format no step names is not part of the digest. The journal also pins each step's digest, and
-`--accept-plan-change` takes a plan that changed only in what the run has not done:
+`--accept-plan-change` takes a plan that changed only in what the run has not done, and for `rollback` and `discard`
+also in some steps that ran:
 
 | What changed | With `--accept-plan-change` |
 | --- | --- |
 | A phase the run has not started | Taken |
 | A pending, failed or interrupted step of a started phase | Taken; a failed or interrupted step may have acted in part and runs again |
-| A failed or interrupted action with an undo, in a phase `run` takes | Refused: a rollback undoes it as it ran |
+| A failed or interrupted action with an undo, in a phase `run` takes | Refused by `run`, which would run it again and leave a later rollback to undo with the changed undo what the earlier definition may have done in part; taken by `rollback`, which undoes it as the plan now defines it, and by `discard`, which runs it no more |
 | A failed or interrupted step of `retire`, `rollback` or `discard` | Taken: no rollback undoes these steps |
 | A step that is running, or a new order of the steps that ran | Refused |
 | A step that succeeded or was skipped | Refused by `run` and `retire`; taken by `rollback` and `discard`, which run none of the run's steps again |
-| A step whose undo a rollback would run | Refused by `rollback`, which would run the changed undo |
+| A step that succeeded and whose undo a rollback would run | Refused by `rollback`, which would run the changed undo |
 | Any step of a started phase, when an older program wrote the journal (no step digests) | Refused |
 
-A `discard` or `rollback` that took a change of a finished step, such as a fix of an action's code that a discard step
+A `discard` or `rollback` that took a change of a step that ran, such as a fix of an action's code that a discard step
 needs after an earlier step used the action, records each such step with the digest of the plan it ran under
-(`earlierPlan`). `switchover status` names each such step, and `run` refuses the run from then on. `abandon` takes
-the plan of the run's name as it is now.
+(`earlierPlan`). `switchover status` names each such step, and `run` refuses the run from then on. A rollback that
+undoes a failed or interrupted action as the plan now defines it prints
+`<phase>.<step>: undo, as the plan now defines it: the step failed under the earlier plan <digest>` (`interrupted` for an
+interrupted action). `abandon` takes the plan of the run's name as it is now.
 
 ## Confirmations
 
