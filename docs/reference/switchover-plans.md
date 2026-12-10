@@ -87,7 +87,7 @@ network unless the step names one.
 | `/work/out` | Its outputs |
 | `/work/record.json` | Its record for the undo |
 | `/tmp` | A private directory |
-| `/bindings/<name>` | Each binding's keys, with its format's environment variables |
+| `/bindings/<name>` | Each binding's keys, with its format's environment variables; absent for an optional binding whose source step has not succeeded ([Bindings](#bindings)) |
 
 | Output | Where it goes |
 | --- | --- |
@@ -203,6 +203,12 @@ names as `from`.
 - `required: false` only shows a binding as optional in the review. The run asks for a binding only when a step uses
   it.
 - A binding that came from a secret output is gone once the program exits; a resumed run takes it from `--bind`.
+- An action's binding marked `optional: true` is absent from a step when the plan binding it names comes from a step's
+  output (`from`), no `--bind` gives it, and that step has not succeeded in the run (it never ran, failed or was
+  skipped). The step then runs without `/bindings/<name>` and its format's environment variables, and its log says so
+  in one line. The review document lists such a binding under its step. A binding that is not optional fails the step
+  in that case, and a secret output of a step that succeeded still needs `--bind`, optional or not, because its value
+  exists.
 
 ### Forms of a Kubernetes API binding
 

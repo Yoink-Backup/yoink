@@ -578,6 +578,11 @@ type SwitchoverActionBinding struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	FormatRef string `json:"formatRef,omitempty"`
+	// Whether a step runs without it when the plan's binding it names comes from a step's output (from) and that
+	// step has not succeeded in the run: the step then sees no /bindings/<name>. A succeeded step's secret output that
+	// the run does not hold is still given with --bind, and a binding given with --bind always reaches the step.
+	// +optional
+	Optional bool `json:"optional,omitempty"`
 }
 
 // ---

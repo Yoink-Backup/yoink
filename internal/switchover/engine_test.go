@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,8 @@ type fakeEngine struct {
 	onAct func(name string)
 	// failAct is the name of an act program that exits 1, as a step that fails
 	failAct string
+	// mounted are the mount targets of each act program's last container, by its name
+	mounted map[string][]string
 }
 
 func (f *fakeEngine) Pull(context.Context, string) error { return nil }
@@ -68,6 +71,10 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 	name := c.Args[0]
 	f.mu.Lock()
 	f.calls = append(f.calls, filepath.Base(c.Entrypoint)+" "+name)
+	if f.mounted == nil {
+		f.mounted = map[string][]string{}
+	}
+	f.mounted[name] = slices.Sorted(maps.Keys(mounts))
 	f.mu.Unlock()
 	work := mounts["/work"]
 	switch filepath.Base(c.Entrypoint) {

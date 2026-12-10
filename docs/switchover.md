@@ -85,7 +85,9 @@ procedure, a data restore, a backup, or a confirmation by a person.
 An action step runs in its runtime's image as the platform runs a step: a read-only root, every capability dropped
 but the runtime's, and no network unless the step names one (`network: default` or an engine network). The step sees
 the runtime's files, a work directory and the keys of the bindings it declares, and nothing else of the workstation
-([the paths](reference/switchover-plans.md#action-steps)).
+([the paths](reference/switchover-plans.md#action-steps)). A binding the action declares as optional is absent when
+the step that provides it has not succeeded, so that a step of a discard can still run after a run that failed before
+that step ([Bindings](reference/switchover-plans.md#bindings)).
 
 What an action reports, it writes as files. The run takes each output by its kind: a plain output goes into the
 journal, an output marked as a binding becomes a binding of the plan for later steps, and a secret output never

@@ -50,6 +50,12 @@ spec:
                       maxLength: 253
                       minLength: 1
                       type: string
+                    optional:
+                      description: |-
+                        Whether a step runs without it when the plan's binding it names comes from a step's output (from) and that
+                        step has not succeeded in the run: the step then sees no /bindings/<name>. A succeeded step's secret output that
+                        the run does not hold is still given with --bind, and a binding given with --bind always reaches the step.
+                      type: boolean
                   required:
                   - formatRef
                   type: object

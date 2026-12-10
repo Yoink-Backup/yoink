@@ -117,6 +117,12 @@ func (e *Engine) inCluster(ctx context.Context, ref StepRef, s v1alpha2.Switchov
 		secret := &core.Secret{ObjectMeta: meta, Data: map[string][]byte{}}
 		var items []core.KeyToPath
 		for _, own := range sortedKeys(action.Spec.Bindings) {
+			if why := e.absentBinding(action, s, own); why != "" {
+				if err := e.logAbsent(ref, kind, why); err != nil {
+					return err
+				}
+				continue
+			}
 			bkeys, renew, err := e.StepKeys(ctx, s.Bind[own])
 			if err != nil {
 				return fmt.Errorf("binding %s: %w", own, err)

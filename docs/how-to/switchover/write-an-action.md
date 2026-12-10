@@ -17,7 +17,10 @@ which classify the objects of the tools they are named after, are written the sa
 1. Declare the runtime, a `ClusterBackupRuntime` with the image's digest and registry. Put a script the action needs
    inline in the runtime's `files`; the step sees the files read-only at the runtime's mount path.
 2. Declare the `SwitchoverAction` with its `runtimeRef`, its `parameters` and the `bindings` it needs, each binding
-   with the `ClusterBindingFormat` of its keys. The step finds each binding's keys at `/bindings/<name>`.
+   with the `ClusterBindingFormat` of its keys. The step finds each binding's keys at `/bindings/<name>`. Mark a
+   binding `optional: true` when the command can do its work without it, such as a check for leftovers that needs the
+   target's API only when a step of the run provided it; the command then tests whether `/bindings/<name>` exists
+   ([Bindings](../../reference/switchover-plans.md#bindings)).
    [What the complete plan needs of your hosting](write-a-plan.md#what-the-complete-plan-needs-of-your-hosting) shows
    a runtime, three binding formats and an action.
 3. Write the command in `run.exec`, with `$(parameters.<name>)` where a parameter's value goes. For a parameter that

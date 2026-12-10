@@ -50,7 +50,7 @@ func (e *Engine) logFile(ref StepRef, kind string) (*os.File, error) {
 // action runs an action step's run, check or undo command in its runtime's image: the runtime's files read-only at
 // their mount path, the step's work directory at /work, a private /tmp, each binding's keys at /bindings/<name>
 // (and its format's environment variables), on the step's network, as the platform runs a step (read-only root,
-// every capability dropped but the runtime's).
+// every capability dropped but the runtime's). An optional binding that is absent (absentBinding) is left out.
 func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord, kind string) error {
 	if err := e.takeLeases(ctx, &s); err != nil {
 		return err
@@ -137,6 +137,12 @@ func (e *Engine) runAction(ctx context.Context, ref StepRef, s v1alpha2.Switchov
 	}
 	defer os.RemoveAll(bindings)
 	for _, own := range sortedKeys(action.Spec.Bindings) {
+		if why := e.absentBinding(action, s, own); why != "" {
+			if err := e.logAbsent(ref, kind, why); err != nil {
+				return err
+			}
+			continue
+		}
 		planName := s.Bind[own]
 		step, renew, err := e.StepKeys(ctx, planName)
 		if err != nil {
@@ -257,6 +263,54 @@ func (e *Engine) keys(name string) (map[string][]byte, error) {
 		return src.keys, nil
 	}
 	return readKeys(src.dir)
+}
+
+// absentBinding says why a step runs without its action's binding own, empty when the step receives it (or fails for
+// want of it): the binding is optional, the plan's binding it names comes from a step's output, the run holds no keys
+// of it (neither from --bind nor from that output), and that step has not succeeded in this run. A succeeded step's
+// secret output that the run does not hold is not absent: its value exists, and the person gives it with --bind.
+func (e *Engine) absentBinding(action *v1alpha2.SwitchoverAction, s v1alpha2.SwitchoverPlanStep, own string) string {
+	if !action.Spec.Bindings[own].Optional {
+		return ""
+	}
+	planName := s.Bind[own]
+	if _, held := e.bindings[planName]; held {
+		return ""
+	}
+	for _, bd := range e.o.Bundle.Plan.Spec.Bindings {
+		if bd.Name != planName || bd.From == nil {
+			continue
+		}
+		if e.succeeded(StepRef{bd.From.Phase, bd.From.Step}) {
+			return ""
+		}
+		return fmt.Sprintf("binding %s is optional and absent: %s comes from output %s of %s.%s, which has not succeeded in this run", own, planName, bd.From.Output, bd.From.Phase, bd.From.Step)
+	}
+	return ""
+}
+
+// succeeded tells whether a step of the plan succeeded in this run.
+func (e *Engine) succeeded(ref StepRef) bool {
+	if p := e.Journal.findPhase(ref.Phase); p != nil {
+		if rec := p.findStep(ref.Step); rec != nil {
+			return rec.State == Succeeded
+		}
+	}
+	return false
+}
+
+// logAbsent writes why a step runs without a binding (absentBinding) into the step's log and the run's progress.
+func (e *Engine) logAbsent(ref StepRef, kind, why string) error {
+	fmt.Fprintf(e.o.Out, "%s: %s\n", ref, why)
+	log, err := e.logFile(ref, kind)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(log, why)
+	if cerr := log.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // readKeys are a binding's keys: the files of a directory, or a file of KEY=value lines (KEY=@<file> for a value that
