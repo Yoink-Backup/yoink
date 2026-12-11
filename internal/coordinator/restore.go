@@ -912,10 +912,7 @@ func (r *Runner) serviceRuntime(ctx context.Context, c enrollment.CaptureCatalog
 	}
 	var spec struct {
 		Image struct {
-			Digest  string `json:"digest"`
-			Sources []struct {
-				Registry string `json:"registry"`
-			} `json:"sources"`
+			Digest string `json:"digest"`
 		} `json:"image"`
 		Files        any      `json:"files"`
 		Capabilities []string `json:"capabilities"`
@@ -926,12 +923,17 @@ func (r *Runner) serviceRuntime(ctx context.Context, c enrollment.CaptureCatalog
 	if spec.Files != nil {
 		return serviceRunner{}, fmt.Errorf("the recovery service's runtime %s adds files, which only procedure steps take: a service runs its image alone", ref.Name)
 	}
-	for _, s := range spec.Image.Sources {
-		if s.Registry != "" && digestPattern.MatchString(spec.Image.Digest) {
-			return serviceRunner{Image: s.Registry + "@" + spec.Image.Digest, Capabilities: spec.Capabilities}, nil
-		}
+	if !digestPattern.MatchString(spec.Image.Digest) {
+		return serviceRunner{}, errors.New("the recovery service's runtime names no registry source")
 	}
-	return serviceRunner{}, errors.New("the recovery service's runtime names no registry source")
+	registry, err := pullRegistry(ctx, rt, spec.Image.Digest, r.liveDeclaration)
+	if err != nil {
+		return serviceRunner{}, err
+	}
+	if registry == "" {
+		return serviceRunner{}, errors.New("the recovery service's runtime names no registry source")
+	}
+	return serviceRunner{Image: registry + "@" + spec.Image.Digest, Capabilities: spec.Capabilities}, nil
 }
 
 // servicePod is a private service's Pod: no API token, no privilege, credentials from its Secret, data on its volume,
