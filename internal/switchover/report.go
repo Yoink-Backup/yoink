@@ -104,7 +104,11 @@ func Report(b *Bundle) PlanReport {
 			point = p.Data.Defaults.Point
 		}
 		for _, pair := range p.Data.Map {
-			r.Data = append(r.Data, fmt.Sprintf("%s -> %s (point %s, via %s)", pair.From, pair.To, point, orDefault(p.Data.Via, "cluster")))
+			line := fmt.Sprintf("%s -> %s (point %s, via %s", pair.From, pair.To, point, orDefault(p.Data.Via, "cluster"))
+			if len(pair.After) > 0 {
+				line += ", after " + strings.Join(pair.After, ", ")
+			}
+			r.Data = append(r.Data, line+")")
 		}
 	}
 	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {

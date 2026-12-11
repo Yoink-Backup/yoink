@@ -73,6 +73,9 @@ func Validate(b *Bundle) []string {
 			}
 			seen[pair.From] = true
 		}
+		for _, problem := range afterProblems(p.Data.Map) {
+			add("data: %s", problem)
+		}
 	}
 	// the order steps run in, so that a binding from an output is checked to come from an earlier step
 	position := map[StepRef]int{}
@@ -106,9 +109,15 @@ func Validate(b *Bundle) []string {
 		}
 		provided[bd.Name] = from
 	}
+	selectedBefore := map[string]bool{}
 	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
 		for _, s := range PhaseSteps(b.Plan, phase) {
 			ref := StepRef{phase, s.Name}
+			if s.Type == "data" && p.Data != nil {
+				for _, problem := range selectionProblems(p.Data.Map, s.Select, selectedBefore) {
+					add("%s: %s", ref, problem)
+				}
+			}
 			for own, planName := range s.Bind {
 				if _, ok := bindings[planName]; !ok {
 					add("%s binds %s to %s, which spec.bindings does not declare", ref, own, planName)
@@ -131,6 +140,88 @@ func Validate(b *Bundle) []string {
 			}
 			problems = append(problems, validateStep(b, ref, s, bindings)...)
 		}
+	}
+	return problems
+}
+
+// afterProblems are the pairs' after that name no pair of the map, the pair itself, or a cycle.
+func afterProblems(pairs []v1alpha2.SwitchoverPlanDataPair) []string {
+	var problems []string
+	after := map[string][]string{}
+	for _, pair := range pairs {
+		after[pair.From] = nil
+	}
+	for _, pair := range pairs {
+		for _, dep := range pair.After {
+			_, mapped := after[dep]
+			switch {
+			case dep == pair.From:
+				problems = append(problems, fmt.Sprintf("%s comes after itself", pair.From))
+			case !mapped:
+				problems = append(problems, fmt.Sprintf("%s comes after %s, which spec.data.map does not map", pair.From, dep))
+			default:
+				after[pair.From] = append(after[pair.From], dep)
+			}
+		}
+	}
+	// a depth-first walk: a pair met again while its own walk runs closes a cycle, reported once
+	const (
+		unvisited = iota
+		walking
+		done
+	)
+	mark := map[string]int{}
+	var path []string
+	var walk func(string) bool
+	walk = func(from string) bool {
+		mark[from] = walking
+		path = append(path, from)
+		for _, dep := range after[from] {
+			switch mark[dep] {
+			case walking:
+				cycle := path[slices.Index(path, dep):]
+				problems = append(problems, "the pairs come after each other in a cycle: "+strings.Join(cycle, ", "))
+				return true
+			case unvisited:
+				if walk(dep) {
+					return true
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		mark[from] = done
+		return false
+	}
+	for _, pair := range pairs {
+		if mark[pair.From] == unvisited && walk(pair.From) {
+			break
+		}
+	}
+	return problems
+}
+
+// selectionProblems are the pairs a data step selects without a pair they come after that neither the step nor an
+// earlier data step selects; selectedBefore holds the pairs of the earlier data steps and takes this step's.
+func selectionProblems(pairs []v1alpha2.SwitchoverPlanDataPair, selection []string, selectedBefore map[string]bool) []string {
+	selected := map[string]bool{}
+	for _, pair := range pairs {
+		if len(selection) == 0 || slices.Contains(selection, pair.From) {
+			selected[pair.From] = true
+		}
+	}
+	var problems []string
+	for _, pair := range pairs {
+		if !selected[pair.From] {
+			continue
+		}
+		for _, dep := range pair.After {
+			if !selected[dep] && !selectedBefore[dep] && slices.ContainsFunc(pairs, func(p v1alpha2.SwitchoverPlanDataPair) bool { return p.From == dep }) {
+				problems = append(problems, fmt.Sprintf("selects %s without %s, which it comes after and no earlier data step selects", pair.From, dep))
+			}
+		}
+	}
+	for from := range selected {
+		selectedBefore[from] = true
 	}
 	return problems
 }

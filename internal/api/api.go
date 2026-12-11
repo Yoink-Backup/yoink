@@ -56,6 +56,11 @@ var LabelChangeTest = Key("change-test")
 // over it instead of drilling it, which runs the drill first and then the recover steps.
 var LabelChangeTestRecover = Key("change-test-recover")
 
+// AnnotationStoreServersReleased on a Namespace lists, comma-separated, the data sets of the namespace whose store servers
+// the restore hold no longer keeps waiting (its parameter's waitingDataSets): a switchover's data step adds a data set
+// once the pairs its pair comes after are restored.
+var AnnotationStoreServersReleased = Key("store-servers-released")
+
 // Key is the platform's label or annotation name under its domain: <Domain>/<name>.
 func Key(name string) string { return Domain + "/" + name }
 
