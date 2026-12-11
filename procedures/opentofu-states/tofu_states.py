@@ -523,15 +523,24 @@ def empty(target: Project, baseline: list[str], point: IO[bytes] | None = None) 
     those another data set keeps: an into's check that it writes into an empty project. A state without a version
     counts, since it exists. With the point's archive, a state the point holds is the push's to decide, not foreign:
     a switchover that restored the GitLab database first finds the point's states listed already, their files missing,
-    and the states its capture listed without a version (versionless), which hold nothing to push."""
+    and the states its capture listed without a version. The latter count as known only while they still hold no version."""
     gitlab, project = live_gitlab(target.url, target.token), target.path
     skip = excluded(target.exclude)
     known = set(baseline)
+    known_versionless: set[str] = set()
     if point is not None:
         checked, versionless = read_point(point, target.exclude, None)
-        known |= {entry.name for entry, _, _ in checked} | set(versionless)
-    extra = sorted({n["name"] for n in gitlab.listed(project)} - known)
-    extra = [name for name in extra if not skip(name)]
+        known.update(entry.name for entry, _, _ in checked)
+        known_versionless.update(versionless)
+    extra = sorted(
+        {
+            n["name"]
+            for n in gitlab.listed(project)
+            if n["name"] not in known
+            and not skip(n["name"])
+            and not (n["name"] in known_versionless and n.get("latestVersion") is None)
+        }
+    )
     beyond = "its baseline and the point" if point is not None else "its baseline"
     if extra:
         raise SystemExit(f"the project is not empty: it holds {len(extra)} states beyond {beyond}: {', '.join(extra)}")

@@ -68,6 +68,7 @@ class GitLab:
         self.states = {name: json.dumps({"version": 4, "serial": 3, "lineage": name}) for name in names}
         # the states it lists without a version, such as one a lock made and nothing wrote
         self.versionless = ["empty"]
+        self.serials: dict[str, int] = {}
         self.seen: list[str] = []
         self.url = ""
 
@@ -103,7 +104,7 @@ def gitlab(request: pytest.FixtureRequest) -> Iterator[GitLab]:  # noqa: C901 - 
             data = {
                 "project": {
                     "terraformStates": {
-                        "nodes": [{"name": n, "latestVersion": {"serial": 3}} for n in page]
+                        "nodes": [{"name": n, "latestVersion": {"serial": g.serials.get(n, 3)}} for n in page]
                         + ([{"name": n, "latestVersion": None} for n in g.versionless] if after is None else []),
                         "pageInfo": {"hasNextPage": after is None and len(names) > 1, "endCursor": "c1"},
                     }
@@ -115,7 +116,8 @@ def gitlab(request: pytest.FixtureRequest) -> Iterator[GitLab]:  # noqa: C901 - 
             if not self.authorized():
                 return
             for name, state in g.states.items():
-                if self.path == f"/api/v4/projects/group%2Fproject/terraform/state/{quote(name, safe='')}/versions/3":
+                serial = g.serials.get(name, 3)
+                if self.path == f"/api/v4/projects/group%2Fproject/terraform/state/{quote(name, safe='')}/versions/{serial}":
                     self.answer(state.encode())
                     return
             self.answer(b"not found", 404)
@@ -660,6 +662,16 @@ def test_empty_with_the_point_passes_the_versionless_states_its_capture_saw(gitl
     # without the point, every listed state counts
     with pytest.raises(SystemExit, match=r"holds 2 states beyond its baseline: empty, lock-only$"):
         empty(gitlab, "--exclude", "prod/.*", "--baseline", "network")
+
+
+@pytest.mark.parametrize("gitlab", [["network"]], indirect=True)
+def test_empty_with_the_point_refuses_a_versionless_state_that_now_holds_a_version(gitlab: GitLab) -> None:
+    archive = capture(gitlab)
+    gitlab.versionless.remove("empty")
+    gitlab.states["empty"] = tfstate("empty", 0).decode()
+    gitlab.serials["empty"] = 0
+    with pytest.raises(SystemExit, match=r"holds 1 states beyond its baseline and the point: empty$"):
+        empty(gitlab, "--point", stdin=archive)
 
 
 @pytest.mark.parametrize("gitlab", [["network"]], indirect=True)
