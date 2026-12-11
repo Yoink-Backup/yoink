@@ -31,6 +31,10 @@ project's OpenTofu states, backed up and restored into the schema of OpenTofu's 
       reads that archive from standard input and fails unless the project holds every state of it with the point's
       SHA-256 or at a higher serial of the same lineage; a state the file (push's pushed-states) names must hold the
       point's SHA-256.
+  empty --url <GitLab> --project <path> [--exclude <expression>] [--baseline <state>...] [--point] [--replace true|false]
+      fails, naming each, when the project lists a state beyond the baseline (and, with --point, the states of the
+      archive on standard input): an into's check that it writes into an empty project. With --replace true it removes
+      each such state through the state API instead.
 
 Both scripts are made at capture from the archive, so a restore runs nothing but psql. Standard library only: the step
 runs in the upstream Python image."""
@@ -273,6 +277,10 @@ class GitLab:
         path = f"{state_path(project, name)}/lock?ID={quote(lock_id, safe='')}"
         status, _ = self.call("DELETE", path, f"the unlock of state {name}", accept=(200, 409))
         return status == 200  # noqa: PLR2004 - HTTP's OK
+
+    def remove(self, project: str, name: str) -> None:
+        """Remove a state with every version of it."""
+        self.call("DELETE", state_path(project, name), f"the removal of state {name}", accept=(200, 204))
 
     def push(self, project: str, name: str, data: bytes, lock_id: str) -> None:
         """Write a state's bytes as they are, under the lock of that ID."""
@@ -604,12 +612,13 @@ def push(
     return written, skips
 
 
-def empty(target: Project, baseline: list[str], point: IO[bytes] | None = None) -> None:
+def empty(target: Project, baseline: list[str], point: IO[bytes] | None = None, *, replace: bool = False) -> None:
     """Fail, naming each, when the project lists a state beyond the baseline (what the target's own deploy made) and
     those another data set keeps: an into's check that it writes into an empty project. A state without a version
     counts, since it exists. With the point's archive, a state the point holds is the push's to decide, not foreign:
     a switchover that restored the GitLab database first finds the point's states listed already, their files missing,
-    and the states its capture listed without a version. The latter count as known only while they still hold no version."""
+    and the states its capture listed without a version. The latter count as known only while they still hold no version.
+    A replacing into (replace) removes each such state through the state API instead of failing."""
     gitlab, project = live_gitlab(target.url, target.token), target.path
     skip = excluded(target.exclude)
     known = set(baseline)
@@ -628,6 +637,11 @@ def empty(target: Project, baseline: list[str], point: IO[bytes] | None = None) 
         }
     )
     beyond = "its baseline and the point" if point is not None else "its baseline"
+    if extra and replace:
+        for name in extra:
+            gitlab.remove(project, name)
+        print(f"removed {len(extra)} states beyond {beyond}: {', '.join(extra)}", file=sys.stderr)
+        return
     if extra:
         raise SystemExit(f"the project is not empty: it holds {len(extra)} states beyond {beyond}: {', '.join(extra)}")
     print(f"the project holds no state beyond {beyond} ({len(baseline)})", file=sys.stderr)
@@ -699,6 +713,9 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
     verify_live_command.add_argument("--pushed", type=Path, help="push's pushed-states")
     empty_command.add_argument("--baseline", nargs="*", default=[], metavar="STATE", help="the states the project may hold")
     empty_command.add_argument("--point", action="store_true", help="read the point's archive from standard input")
+    empty_command.add_argument(
+        "--replace", choices=["true", "false"], default="false", help="true: remove each state beyond them instead of failing"
+    )
     commands.add_parser("load-sql").add_argument("--scratch", help="directory for the temporary state file")
     commands.add_parser("verify-sql")
     args = parser.parse_args(argv)
@@ -711,7 +728,8 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
     elif args.command == "verify-live":
         verify_live(Project(args.url, args.project, args.exclude, token), stdin, args.pushed)
     elif args.command == "empty":
-        empty(Project(args.url, args.project, args.exclude, token), args.baseline, stdin if args.point else None)
+        target = Project(args.url, args.project, args.exclude, token)
+        empty(target, args.baseline, stdin if args.point else None, replace=args.replace == "true")
     elif args.command == "load-sql":
         load_sql(stdin, stdout, args.scratch)
     else:

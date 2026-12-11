@@ -13,11 +13,13 @@ import (
 const MaxImportFor = 24 * time.Hour
 
 // RestoreImport is a Restore's import (spec.import): a ClusterBackupImport, the other cluster's data set it lists
-// (<namespace>/<name>) and that data set's point, which the Restore restores into its DataSet's own store.
+// (<namespace>/<name>) and that data set's point, which the Restore restores into its DataSet's own store; Replace has
+// the procedure's into steps replace what that store holds ($(restore.replace)).
 type RestoreImport struct {
 	Name    string `json:"name"`
 	DataSet string `json:"dataSet"`
 	Point   string `json:"point"`
+	Replace bool   `json:"replace,omitempty"`
 }
 
 // ImportSpec is a ClusterBackupImport's spec: the right, for at most MaxImportFor, to restore the listed data sets of

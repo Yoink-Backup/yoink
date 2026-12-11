@@ -176,6 +176,7 @@ Two options cover that:
 | `push --files-lost` (locks) | The restored database holds the locks the source's pipelines held at its backup, and nothing can hold them on the target. Push takes over a lock that GitLab says was taken before the push began (GitLab's `Date` of its first answer), and, with `--restore`, a lock of the same Restore, which a failed earlier attempt may still hold. It unlocks it by its ID, prints its ID and time to standard error, and locks the state itself. A later lock of another still fails the push. Without the option every lock of another fails it |
 | `push --restore <namespace>/<name>` | The IDs of push's locks begin with the Restore's `<namespace>/<name>/`, so that a Restore made anew after a failed attempt recognizes its own. Pass an into step's `$(restore.namespace)/$(restore.name)` |
 | `empty --point` | With the point's archive on standard input, a state the point holds counts as known too, and so does a state the point's index names as `versionless`: the restored database lists those states too. An archive of a capture that wrote no `versionless` list names none |
+| `empty --replace true` | Removes each state beyond the baseline (and the point's, with `--point`) through GitLab's state API instead of failing: a replacing Restore's, such as a switchover rerun's. Pass an into step's `$(restore.replace)` |
 
 For `empty`, the baseline is the states the target's own deploy made, none by default. A listed state that holds no
 version yet counts as a state too.

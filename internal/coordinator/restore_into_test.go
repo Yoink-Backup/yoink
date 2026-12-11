@@ -66,6 +66,8 @@ type intoRun struct {
 	e       *env
 	restore *unstructured.Unstructured
 	cat     catalogs
+	// drillTarget is the runner's DrillTarget
+	drillTarget bool
 }
 
 func (r intoRun) reconcile() {
@@ -75,7 +77,7 @@ func (r intoRun) reconcile() {
 		r.t.Fatal(err)
 	}
 	runner := r.e.runner()
-	runner.Catalogs = r.cat
+	runner.Catalogs, runner.DrillTarget = r.cat, r.drillTarget
 	if err := runner.ReconcileRestore(r.t.Context(), b); err != nil {
 		r.t.Fatal(err)
 	}
@@ -363,6 +365,70 @@ func TestAnIntoFromAnUnusableImportFailsBeforeItFetches(t *testing.T) {
 				t.Fatal("it fetched")
 			}
 		})
+	}
+}
+
+// replacingImportEnv is importEnv whose Restore replaces what the DataSet's own store holds (spec.import.replace),
+// with the restore hold keeping the namespaces held.
+func replacingImportEnv(t *testing.T, held string) (*env, *unstructured.Unstructured, catalogs) {
+	t.Helper()
+	now := time.Now()
+	e, restore, cat := importEnv(t, now.Add(time.Hour), now.Add(-time.Hour))
+	if err := unstructured.SetNestedField(restore.Object, true, "spec", "import", "replace"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), restore, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if held != "" {
+		hold := object("v1", "ConfigMap", testJournal, RestoreHold, nil)
+		delete(hold.Object, "spec")
+		hold.Object["data"] = map[string]any{"namespaces": held}
+		if _, err := e.platform.Resource(ConfigMaps).Namespace(testJournal).Create(t.Context(), hold, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, restore, cat
+}
+
+// An into from an import replaces what its store holds only in a drill target and only in a namespace the restore
+// hold keeps: otherwise it fails before it fetches. Its into steps read whether it replaces as $(restore.replace).
+func TestAnIntoReplacesItsStoreOnlyInAHeldNamespaceOfADrillTarget(t *testing.T) {
+	for name, c := range map[string]struct {
+		drillTarget bool
+		held        string
+		want        string
+	}{
+		"no drill target":    {false, "shop", "only in a drill target"},
+		"namespace not held": {true, "web", "it keeps no shop"},
+		"no hold":            {true, "", "it keeps no shop"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, restore, cat := replacingImportEnv(t, c.held)
+			run := intoRun{t: t, e: e, restore: restore, cat: cat, drillTarget: c.drillTarget}
+			run.reconcile()
+			s := run.status()
+			cond := meta.FindStatusCondition(s.Conditions, Succeeded)
+			if s.Phase != api.Failed || cond == nil || !strings.Contains(cond.Message, c.want) {
+				t.Fatalf("got %+v, want a failure with %q", s, c.want)
+			}
+			if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(string(restore.GetUID()), "fetch"), metav1.GetOptions{}); err == nil {
+				t.Fatal("it fetched")
+			}
+		})
+	}
+	e, restore, cat := replacingImportEnv(t, "web,shop")
+	run := intoRun{t: t, e: e, restore: restore, cat: cat, drillTarget: true}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	run.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": importedPointID, "run": "20261129t080000z", "files": 1})
+	run.reconcile()
+	cm, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), shortName(uid, "i1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("the into step: %v %+v", err, run.status())
+	}
+	if plan := stepPlan(cm); !strings.Contains(plan, `"restore.replace":"true"`) {
+		t.Fatalf("the into step does not read that it replaces: %s", plan)
 	}
 }
 

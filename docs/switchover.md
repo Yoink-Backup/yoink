@@ -61,13 +61,16 @@ each object; the procedure's `freeze`, `release`, `compare` and `reconcile` acti
 ## The phases
 
 A plan sorts its steps into phases. `switchover run` runs six of them in order; taking back, removing the source and
-removing the target are commands of their own, so none of them happens as a side effect of a run.
+removing the target are commands of their own, so none of them happens as a side effect of a run. `switchover rerun`
+runs `reset` and then the phases after `provision` again ([Why a drill can run again on its
+target](#why-a-drill-can-run-again-on-its-target)).
 
 ![The command switchover run runs six phases in order; rollback, retire and discard are commands of their own](figures/switchover-phases.svg)
 
 | Phase | What its steps do | Runs with |
 | --- | --- | --- |
 | `provision` | Build and ready the target | `switchover run` |
+| `reset` | `fresh` only: put the target's held stores back for another attempt | `switchover rerun` |
 | `restore` | Restore the objects and the data into the target | `switchover run` |
 | `precheck` | Check the target before anything moves to it | `switchover run` |
 | `freeze` | `adopt` only: freeze the source | `switchover run` |
@@ -235,6 +238,29 @@ the namespace, which the policy reads with the request.
 
 The release is a change of the target's chart values, so it goes through the tool that applies them, as every change
 to something a configuration manager owns does ([Hold a fresh target's writers](how-to/switchover/hold-writers.md)).
+
+## Why a drill can run again on its target
+
+Building a `fresh` target takes long compared with restoring into it, and a drill that finds a fault in its restore or
+its checks needs another attempt once the fault is fixed. `switchover rerun` runs that attempt on the target the run
+built: it takes back the last attempt's actions after `provision` through their `undo`, the release of the restore
+hold among them, then runs the plan's `reset` phase and the phases after `provision` again. The scheduled drill still
+builds a new target, which tests `provision` too.
+
+A rerun empties stores, so it acts only where nobody can lose data:
+
+- **On a declared drill target.** The target's own chart declares it (`switchover.drillTarget`), naming the cluster.
+  A source, a production cluster or a target that took over carries no such declaration, and a rerun refuses a run
+  whose `activate` acted.
+- **In held namespaces.** A `reset` step changes a store only while the restore hold keeps its namespace, so no app
+  writes into it, and it stops the writers that started after the earlier release.
+- **Through the procedures.** The data step's Restores then replace what each store holds
+  (`import.replace`), each procedure in its own way through its into steps; the coordinator takes such a Restore only
+  in a drill target and a held namespace. A procedure whose into steps do not replace keeps refusing a store that is
+  not empty: such a store is made anew through the configuration that manages it, with steps of the plan's `reset`
+  phase.
+
+[Reruns](reference/switchover-plans.md#reruns) lists the exact checks.
 
 ## Limits
 

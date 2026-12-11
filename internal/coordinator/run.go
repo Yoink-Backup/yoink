@@ -90,8 +90,13 @@ type Runner struct {
 	Catalogs Catalogs
 	// Chains reads where the points of a chained procedure (spec.chain) start and end.
 	Chains Chains
-	// Journal is the platform's protected namespace for catalogs, approvals and step tickets.
-	Journal       string
+	// Journal is the platform's protected namespace for catalogs, approvals and step tickets, where the restore hold's
+	// ConfigMap RestoreHold lies too.
+	Journal string
+	// DrillTarget says that the cluster is a drill target (the chart's switchover.drillTarget): only then does an
+	// into from an import replace what its store holds (spec.import.replace), and only in a namespace the restore
+	// hold keeps.
+	DrillTarget   bool
 	PlatformImage string
 	// Broker is the broker's address for seal Jobs.
 	Broker        string

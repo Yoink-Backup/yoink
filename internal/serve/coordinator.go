@@ -54,6 +54,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
 	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
+	drillTarget := fs.Bool("drill-target", false, "the cluster is a drill target (the chart's switchover.drillTarget): an into from an import may replace what a store the restore hold keeps holds")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
 	changeImage := fs.String("change-test-platform-image", "", "the platform image, repository@sha256, whose program the change tests' steps run "+
@@ -125,7 +126,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
 		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, Now: time.Now, Log: log,
 		StepResources: coordinator.DefaultStepResources, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
-		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass,
+		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass, DrillTarget: *drillTarget,
 	}
 	catalogs := coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
 	runner.Catalogs, runner.Chains = catalogs, catalogs

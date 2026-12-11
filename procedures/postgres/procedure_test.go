@@ -356,10 +356,11 @@ func (l *lab) newRun(name string) run {
 	return run{point: l.scratch(name + "-point"), work: l.scratch(name + "-work"), scalars: map[string]string{"target.database": "restored"}}
 }
 
-// intoRun is an into's run of point for the Restore namespace/name, with that Restore's scalars.
+// intoRun is an into's run of point for the Restore namespace/name, with that Restore's scalars: one that replaces
+// nothing.
 func intoRun(point run, namespace, name string) run {
 	scalars := maps.Clone(point.scalars)
-	scalars["restore.namespace"], scalars["restore.name"] = namespace, name
+	scalars["restore.namespace"], scalars["restore.name"], scalars["restore.replace"] = namespace, name, "false"
 	return run{point: point.point, scalars: scalars}
 }
 
@@ -508,6 +509,32 @@ INSERT INTO migrations VALUES (1), (2);
 	if err := l.step(v2, v2.Actions["into"][0], again, web); err == nil {
 		t.Fatal("the into's first step accepted a store with relations")
 	}
+	// a Restore that replaces what the store holds, as a switchover's rerun makes, drops every object the owner login
+	// owns there, also what the store's app wrote after the earlier restore, and restores again
+	l.query(web, "CREATE TABLE written_by_the_app (id integer); INSERT INTO items (id) SELECT max(id) + 1 FROM items")
+	replacing := intoRun(point, "shop", "rerun")
+	replacing.scalars["restore.replace"] = "true"
+	replacing.work = l.scratch("into-replace")
+	if err := l.phase(v2, "into", replacing, owned); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, l.query(web, "SELECT count(*), to_regclass('written_by_the_app') IS NULL, to_regnamespace('yoink_into') IS NULL FROM items"), "2|t|t")
+	// a replacing Restore stopped after its restore is replaced alike by the next one
+	interrupted := intoRun(point, "shop", "rerun-2")
+	interrupted.scalars["restore.replace"] = "true"
+	interrupted.work = l.scratch("into-replace-interrupted")
+	for i, a := range v2.Actions["into"][:2] {
+		if err := l.step(v2, a, interrupted, web); err != nil {
+			t.Fatalf("replacing into step %d: %v", i+1, err)
+		}
+	}
+	last := intoRun(point, "shop", "rerun-3")
+	last.scalars["restore.replace"] = "true"
+	last.work = l.scratch("into-replace-last")
+	if err := l.phase(v2, "into", last, owned); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, l.query(web, "SELECT count(*), to_regnamespace('yoink_into') IS NULL FROM items"), "2|t")
 
 	// v1: a point of the archive alone restores without a bootstrap and verifies without metadata
 	legacy := l.newRun("legacy")

@@ -44,6 +44,9 @@ func Validate(b *Bundle) []string {
 		if p.Target.Cluster != p.Source.Cluster {
 			add("an adopt switchover's target takes the source's cluster name (%s), not %s", p.Source.Cluster, p.Target.Cluster)
 		}
+		if len(PhaseSteps(b.Plan, "reset")) > 0 {
+			add("only a fresh switchover resets its target for a rerun: remove the phase reset")
+		}
 	default:
 		add("mode %q is neither fresh nor adopt", p.Mode)
 	}
@@ -80,7 +83,7 @@ func Validate(b *Bundle) []string {
 	// the order steps run in, so that a binding from an output is checked to come from an earlier step
 	position := map[StepRef]int{}
 	n := 0
-	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
+	for _, phase := range allPhases {
 		for _, s := range PhaseSteps(b.Plan, phase) {
 			position[StepRef{phase, s.Name}] = n
 			n++
@@ -110,7 +113,7 @@ func Validate(b *Bundle) []string {
 		provided[bd.Name] = from
 	}
 	selectedBefore := map[string]bool{}
-	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
+	for _, phase := range allPhases {
 		for _, s := range PhaseSteps(b.Plan, phase) {
 			ref := StepRef{phase, s.Name}
 			if s.Type == "data" && p.Data != nil {
@@ -129,6 +132,12 @@ func Validate(b *Bundle) []string {
 			}
 			if s.RemovesTarget && phase != "discard" {
 				add("%s: only a discard step removes the target", ref)
+			}
+			switch {
+			case s.Type == "reset" && phase != "reset":
+				add("%s: a reset step belongs to the phase reset", ref)
+			case phase == "reset" && s.Type != "reset" && s.Type != "action" && s.Type != "confirm":
+				add("%s: the phase reset takes action, confirm and reset steps, not a %s step", ref, s.Type)
 			}
 			if g := s.GoneWhen; g != nil {
 				if !s.RemovesTarget {
@@ -330,6 +339,25 @@ func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, binding
 				add("selects %s, which spec.data.map does not map", sel)
 			}
 		}
+	case "reset":
+		if b.Plan.Spec.Data == nil || len(b.Plan.Spec.Data.Map) == 0 {
+			add("a reset step needs spec.data.map")
+			break
+		}
+		if b.Plan.Spec.Data.Namespace == "" {
+			add("a reset step needs spec.data.namespace, the platform's namespace in the target")
+		}
+		if b.Plan.Spec.Target.APIBinding == "" {
+			add("a reset step needs the target's API binding (spec.target.apiBinding)")
+		}
+		if len(s.Bind) > 0 {
+			add("a reset step binds nothing: it acts with the target's API binding")
+		}
+		for _, sel := range s.Select {
+			if !slices.ContainsFunc(b.Plan.Spec.Data.Map, func(p v1alpha2.SwitchoverPlanDataPair) bool { return p.From == sel }) {
+				add("selects %s, which spec.data.map does not map", sel)
+			}
+		}
 	case "backup":
 		for _, ds := range s.DataSets {
 			if !dataSetName.MatchString(ds) {
@@ -341,7 +369,7 @@ func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, binding
 			add("a confirmation says what the person confirms")
 		}
 	default:
-		add("type %q is none of action, procedure, data, backup and confirm", s.Type)
+		add("type %q is none of action, procedure, data, backup, confirm and reset", s.Type)
 	}
 	for _, problem := range kindProblems(b, s) {
 		add("%s", problem)

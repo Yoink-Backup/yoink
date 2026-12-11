@@ -59,6 +59,11 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                                                              run the plan's phases (resuming the run in --in), take back what ran, remove the source or discard the target
   --offline switchover abandon --plan <file>... --in <run dir> [--bind <binding>=<dir>]... [--lease-namespace <ns>] [--leave-effects]
                                                              give up a run that cannot go on: give back its leases and close it
+  --offline switchover rerun --plan <file>... --in <run dir> [--until <phase>] [--bind <binding>=<dir>]... [--confirm rerun=<phrase>]...
+                   [--engine podman|docker] [--worker <Linux yoink>] [--catalog <declarations>] [--identity <file>]
+                   [--lease-namespace <ns>] [--accept-plan-change] [--keep-going]
+                                                             repeat a fresh run's phases after provision on the drill target it built: undo
+                                                             the last attempt's actions, reset the held stores, restore them again
   --offline switchover status --in <run dir> [--json]        the run's journal
 
   --offline plan-retention <namespace>/<data set> --cluster <cluster> --dataset-uid <uid> --cutoff <RFC3339>

@@ -143,6 +143,7 @@ without a message, except a `target.` key of a binding the target profile lacks,
 | `chain.previousTo` | A capture step | Where the newest point of a chained data set ends ([chains](procedure-runs.md#chains)) |
 | `point.outputs.<name>` | A capture step, for an output of a capture step before it; a step of every other phase, for an output of any capture step | The string outputs of the capture steps |
 | `restore.namespace`, `restore.name` | An into step | The namespace and name of the Restore the step runs for, which a Restore made anew after a failed attempt keeps |
+| `restore.replace` | An into step | `true` when the Restore replaces what its store holds (`import.replace`, a switchover rerun's), else `false`: the step then empties the store first in its own way |
 | `inputs.<input>.<field>` | Every phase, for an input the procedure declares | Nothing |
 | `target.<binding>…` | A restore or verify step and a step of an extra action, for a binding the target profile declares | The scalar values of the target profile's bindings |
 

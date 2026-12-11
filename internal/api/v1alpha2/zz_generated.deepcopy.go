@@ -6527,6 +6527,11 @@ func (in *SwitchoverPlanPhases) DeepCopyInto(out *SwitchoverPlanPhases) {
 		*out = new(SwitchoverPlanPhase)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Reset != nil {
+		in, out := &in.Reset, &out.Reset
+		*out = new(SwitchoverPlanPhase)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.Restore != nil {
 		in, out := &in.Restore, &out.Restore
 		*out = new(SwitchoverPlanPhase)

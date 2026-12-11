@@ -31,6 +31,9 @@ const maxOutput = 64 << 10
 // StepDir is where a step's files lie in the run's directory: its work directory (mounted at /work, with out/ for
 // its outputs and record.json for its undo) and its runtime's files.
 func (e *Engine) StepDir(ref StepRef) string {
+	if dir, ok := e.stepDirs[ref]; ok {
+		return dir
+	}
 	steps := PhaseSteps(e.o.Bundle.Plan, ref.Phase)
 	n := slices.IndexFunc(steps, func(s v1alpha2.SwitchoverPlanStep) bool { return s.Name == ref.Step })
 	return filepath.Join(e.o.Dir, "steps", fmt.Sprintf("%s-%02d-%s", ref.Phase, n+1, ref.Step))
@@ -491,7 +494,7 @@ func (e *Engine) restoreOutputs(ref StepRef, s v1alpha2.SwitchoverPlanStep, _ *S
 // restoreProvided makes the bindings that the run's succeeded steps provided on the disk available to a command that
 // runs none of those steps again: a discard, a rollback or a retire, and a run that resumes past them.
 func (e *Engine) restoreProvided() error {
-	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
+	for _, phase := range allPhases {
 		p := e.Journal.findPhase(phase)
 		if p == nil {
 			continue

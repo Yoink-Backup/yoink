@@ -231,6 +231,9 @@ spec:
             {{- with $.Values.externalPoints.namespace }}
             - {{ printf "--external-points-namespace=%s" . | quote }}
             {{- end }}
+            {{- if $.Values.switchover.drillTarget }}
+            - --drill-target
+            {{- end }}
             - {{ printf "--run-volume=%s" .runVolume | quote }}
             - {{ printf "--step-deadline=%s" .stepDeadline | quote }}
             - {{ printf "--every=%s" .every | quote }}

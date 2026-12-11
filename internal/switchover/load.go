@@ -278,13 +278,18 @@ var Phases = []string{"provision", "restore", "precheck", "freeze", "activate", 
 // runPhase tells whether a phase is one a run takes, not one of the commands of their own (retire, rollback, discard).
 func runPhase(phase string) bool { return slices.Contains(Phases, phase) }
 
-// allPhases are a plan's phases: those a run takes, then those of their own commands.
-var allPhases = append(append([]string{}, Phases...), "retire", "rollback", "discard")
+// allPhases are a plan's phases in the order their steps run: provision, reset (a rerun's), the rest of those a run
+// takes, then those of their own commands.
+var allPhases = append(append([]string{Phases[0], "reset"}, Phases[1:]...), "retire", "rollback", "discard")
+
+// repeatedPhases are the phases a rerun takes again after the target's provision: reset and the run's phases after
+// provision.
+var repeatedPhases = append([]string{"reset"}, Phases[1:]...)
 
 // PhaseSteps returns a phase's steps by name, nil for an absent phase.
 func PhaseSteps(p *v1alpha2.SwitchoverPlan, phase string) []v1alpha2.SwitchoverPlanStep {
 	ph := map[string]*v1alpha2.SwitchoverPlanPhase{
-		"provision": p.Spec.Phases.Provision, "restore": p.Spec.Phases.Restore, "precheck": p.Spec.Phases.Precheck,
+		"provision": p.Spec.Phases.Provision, "reset": p.Spec.Phases.Reset, "restore": p.Spec.Phases.Restore, "precheck": p.Spec.Phases.Precheck,
 		"freeze": p.Spec.Phases.Freeze, "activate": p.Spec.Phases.Activate, "verify": p.Spec.Phases.Verify,
 		"retire": p.Spec.Phases.Retire, "rollback": p.Spec.Phases.Rollback, "discard": p.Spec.Phases.Discard,
 	}[phase]
