@@ -1123,7 +1123,8 @@ spec:
                   into:
                     description: |-
                       The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target
-                      store through intoBindings.
+                      store through intoBindings. They read the Restore's $(restore.namespace) and $(restore.name), which a Restore made
+                      anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote.
                     items:
                       description: |-
                         ProcedureIntoStep is a step of an into: a command in its runtime's image, which writes the final point into the

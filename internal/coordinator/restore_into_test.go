@@ -167,6 +167,10 @@ func TestAnIntoTakesTheFinalPointAndRestoresItIntoTheTarget(t *testing.T) {
 	if err != nil || !strings.Contains(stepPlan(plan), `"phase":"into"`) || !strings.Contains(stepPlan(plan), finalPointID) {
 		t.Fatalf("the into step's plan pins its phase and the final point: %v", err)
 	}
+	// the Restore's namespace and name, which a Restore made anew after a failed attempt keeps
+	if doc := stepPlan(plan); !strings.Contains(doc, `"restore.name":"orders-move"`) || !strings.Contains(doc, `"restore.namespace":"shop"`) {
+		t.Fatalf("the into step reads the Restore's namespace and name: %s", doc)
+	}
 	grant, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-grant", metav1.GetOptions{})
 	if err != nil || string(grant.Data["host"]) != "orders-new" || grant.Annotations[api.Key("grant-source-uid")] != string(e.reg.target.GetUID()) {
 		t.Fatalf("the into step writes through a grant on the target: %v", err)
