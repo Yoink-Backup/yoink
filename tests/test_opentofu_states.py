@@ -66,6 +66,8 @@ class GitLab:
 
     def __init__(self, names: list[str]) -> None:
         self.states = {name: json.dumps({"version": 4, "serial": 3, "lineage": name}) for name in names}
+        # the states it lists without a version, such as one a lock made and nothing wrote
+        self.versionless = ["empty"]
         self.seen: list[str] = []
         self.url = ""
 
@@ -102,7 +104,7 @@ def gitlab(request: pytest.FixtureRequest) -> Iterator[GitLab]:  # noqa: C901 - 
                 "project": {
                     "terraformStates": {
                         "nodes": [{"name": n, "latestVersion": {"serial": 3}} for n in page]
-                        + ([{"name": "empty", "latestVersion": None}] if after is None else []),
+                        + ([{"name": n, "latestVersion": None} for n in g.versionless] if after is None else []),
                         "pageInfo": {"hasNextPage": after is None and len(names) > 1, "endCursor": "c1"},
                     }
                 }
@@ -155,6 +157,7 @@ def test_the_capture_writes_every_state_and_its_index(gitlab: GitLab) -> None:
     assert index["project"] == "group/project"
     assert [s["name"] for s in index["states"]] == ["network", "prod/cluster"]
     assert all(s["serial"] == 3 and len(s["sha256"]) == 64 and s["size"] > 0 for s in index["states"])
+    assert index["versionless"] == ["empty"]
     assert all(seen.endswith(f"Bearer {TOKEN}") for seen in gitlab.seen)
     assert not any("live--sec--vpn/versions" in seen for seen in gitlab.seen)
 
@@ -641,3 +644,33 @@ def test_empty_with_the_point_passes_the_states_the_point_holds(gitlab: GitLab) 
     assert "holds no state beyond its baseline and the point" in err
     with pytest.raises(SystemExit, match="holds 1 states beyond its baseline and the point: prod/cluster"):
         empty(gitlab, "--point", stdin=archive)
+
+
+@pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
+def test_empty_with_the_point_passes_the_versionless_states_its_capture_saw(gitlab: GitLab) -> None:
+    """A switchover restores the GitLab database before the states, and with it the states the source lists without a
+    version (one a lock made and nothing wrote), which the capture leaves out of the point as they hold nothing. The
+    capture names them in the index, so empty --point counts them as known; one it did not see still fails the step."""
+    archive = capture(gitlab, "prod/.*")
+    err = empty(gitlab, "--point", "--exclude", "prod/.*", stdin=archive)
+    assert "holds no state beyond its baseline and the point" in err
+    gitlab.versionless.append("lock-only")
+    with pytest.raises(SystemExit, match=r"holds 1 states beyond its baseline and the point: lock-only$"):
+        empty(gitlab, "--point", "--exclude", "prod/.*", stdin=archive)
+    # without the point, every listed state counts
+    with pytest.raises(SystemExit, match=r"holds 2 states beyond its baseline: empty, lock-only$"):
+        empty(gitlab, "--exclude", "prod/.*", "--baseline", "network")
+
+
+@pytest.mark.parametrize("gitlab", [["network"]], indirect=True)
+def test_push_and_verify_live_write_and_check_nothing_for_versionless_states(gitlab: GitLab) -> None:
+    """The index's versionless states hold no bytes: the point's states stay those with a version."""
+    archive = capture(gitlab)
+    assert [entry.name for entry, _, _ in states.point_states(io.BytesIO(archive), None, None)] == ["network"]
+
+
+def test_an_archive_without_versionless_states_reads_as_none() -> None:
+    """An archive of an earlier capture has no such list."""
+    archive = point({"network": tfstate("n", 1)})
+    assert "versionless" not in json.loads(files(archive)["index.json"])
+    assert states.read_point(io.BytesIO(archive), None, None)[1] == []

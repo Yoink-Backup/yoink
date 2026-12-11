@@ -31,7 +31,8 @@ procedureCatalog:
               capture --url <GitLab> --project <path> [--exclude <expression>]
                   writes the archive of the project's states to standard output: each state's latest version as GitLab lists it,
                   but those whose whole name the expression matches, as states/<escaped name>.tfstate, and then index.json with
-                  each state's serial, size and SHA-256; read with the binding's GITLAB_TOKEN only. A project without a state fails.
+                  each state's serial, size and SHA-256 and, as versionless, the names of the states it lists without a version
+                  (they hold nothing); read with the binding's GITLAB_TOKEN only. A project without a state fails.
               load-sql | verify-sql
                   read that archive from standard input, check every state against its index and write the psql script that loads
                   the states into terraform_remote_state.states, or fails unless that table holds exactly the archive's states.
@@ -86,6 +87,8 @@ procedureCatalog:
             # the schema and table OpenTofu's pg backend keeps its states in
             PG_SCHEMA = "terraform_remote_state"
             STATE_INDEX = "index.json"
+            # the index's key of the names of the states the project listed without a version; an earlier capture's index has none
+            VERSIONLESS = "versionless"
             STATE_DIR = "states/"
             # the largest state a step holds in memory, one at a time
             MAX_STATE = 64 << 20
@@ -191,9 +194,13 @@ procedureCatalog:
                             return out
                         after = ts["pageInfo"]["endCursor"]
 
-                def states(self, project: str) -> list[StateEntry]:
-                    # a state without a version holds nothing yet
-                    return [StateEntry(n["name"], n["latestVersion"]["serial"]) for n in self.listed(project) if n.get("latestVersion")]
+                def states(self, project: str) -> tuple[list[StateEntry], list[str]]:
+                    """The states with a version, and the names of those without one: a state without a version holds nothing yet."""
+                    listed = self.listed(project)
+                    return (
+                        [StateEntry(n["name"], n["latestVersion"]["serial"]) for n in listed if n.get("latestVersion")],
+                        [n["name"] for n in listed if not n.get("latestVersion")],
+                    )
 
                 def state(self, project: str, entry: StateEntry) -> bytes:
                     """The exact serial whose bytes are indexed."""
@@ -266,7 +273,9 @@ procedureCatalog:
                 gitlab = live_gitlab(url, token)
                 # the states another data set keeps are neither read nor indexed
                 skip = excluded(exclude)
-                entries = [e for e in gitlab.states(project) if not skip(e.name)]
+                with_version, without_version = gitlab.states(project)
+                entries = [e for e in with_version if not skip(e.name)]
+                versionless = [name for name in without_version if not skip(name)]
                 if not entries:
                     raise SystemExit(f"project {project} has no state")
                 started = int(time.time())
@@ -281,7 +290,8 @@ procedureCatalog:
                         data = gitlab.state(project, entry)
                         entry.size, entry.sha256 = len(data), hashlib.sha256(data).hexdigest()
                         add(STATE_DIR + state_file(entry.name), data)
-                    add(STATE_INDEX, json.dumps({"project": project, "states": [asdict(e) for e in entries]}, indent=2).encode())
+                    index = {"project": project, "states": [asdict(e) for e in entries], VERSIONLESS: versionless}
+                    add(STATE_INDEX, json.dumps(index, indent=2).encode())
                 return len(entries)
 
 
@@ -348,6 +358,11 @@ procedureCatalog:
 
             def read_states(source: IO[bytes], payloads: IO[bytes] | None = None) -> list[tuple[StateEntry, StateFile]]:
                 """Return checked members in index order."""
+                return read_checked(source, payloads)[1]
+
+
+            def read_checked(source: IO[bytes], payloads: IO[bytes] | None) -> tuple[dict[str, Any], list[tuple[StateEntry, StateFile]]]:
+                """The archive's index and its checked members in index order."""
                 index, files = read_archive(source, payloads)
                 entries = [StateEntry(**e) for e in index.get("states") or []]
                 problems = [p for e in entries if (p := problem(e, files.get(STATE_DIR + state_file(e.name))))]
@@ -355,7 +370,7 @@ procedureCatalog:
                     problems.append("the archive holds no state")
                 if problems:
                     raise SystemExit("; ".join(problems))
-                return [(e, files[STATE_DIR + state_file(e.name)]) for e in entries]
+                return index, [(e, files[STATE_DIR + state_file(e.name)]) for e in entries]
 
 
             def load_sql(source: IO[bytes], out: IO[bytes], scratch: str | None) -> None:
@@ -427,9 +442,18 @@ procedureCatalog:
                 source: IO[bytes], exclude: str | None, payloads: IO[bytes] | None
             ) -> list[tuple[StateEntry, StateFile, Version]]:
                 """The point's checked states with their versions, but the excluded ones."""
+                return read_point(source, exclude, payloads)[0]
+
+
+            def read_point(
+                source: IO[bytes], exclude: str | None, payloads: IO[bytes] | None
+            ) -> tuple[list[tuple[StateEntry, StateFile, Version]], list[str]]:
+                """The point's checked states with their versions and the names of the states its capture listed without a version,
+                but the excluded ones; an earlier capture's archive names none."""
                 skip = excluded(exclude)
                 out: list[tuple[StateEntry, StateFile, Version]] = []
-                for entry, member in read_states(source, payloads):
+                index, checked = read_checked(source, payloads)
+                for entry, member in checked:
                     if skip(entry.name):
                         continue
                     if member.version is None:
@@ -437,7 +461,10 @@ procedureCatalog:
                     out.append((entry, member, member.version))
                 if not out:
                     raise SystemExit("the point holds no state but excluded ones")
-                return out
+                versionless = index.get(VERSIONLESS) or []
+                if not isinstance(versionless, list) or not all(isinstance(name, str) for name in versionless):
+                    raise SystemExit(f"the archive's {VERSIONLESS} is no list of names")
+                return out, [name for name in versionless if not skip(name)]
 
 
             def decide(name: str, point: Version, live: Version | None) -> tuple[bool, str | None]:
@@ -522,12 +549,14 @@ procedureCatalog:
                 """Fail, naming each, when the project lists a state beyond the baseline (what the target's own deploy made) and
                 those another data set keeps: an into's check that it writes into an empty project. A state without a version
                 counts, since it exists. With the point's archive, a state the point holds is the push's to decide, not foreign:
-                a switchover that restored the GitLab database first finds the point's states listed already, their files missing."""
+                a switchover that restored the GitLab database first finds the point's states listed already, their files missing,
+                and the states its capture listed without a version (versionless), which hold nothing to push."""
                 gitlab, project = live_gitlab(target.url, target.token), target.path
                 skip = excluded(target.exclude)
                 known = set(baseline)
                 if point is not None:
-                    known |= {entry.name for entry, _, _ in point_states(point, target.exclude, None)}
+                    checked, versionless = read_point(point, target.exclude, None)
+                    known |= {entry.name for entry, _, _ in checked} | set(versionless)
                 extra = sorted({n["name"] for n in gitlab.listed(project)} - known)
                 extra = [name for name in extra if not skip(name)]
                 beyond = "its baseline and the point" if point is not None else "its baseline"
