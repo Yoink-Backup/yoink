@@ -10,6 +10,7 @@ project's OpenTofu states, backed up and restored into the schema of OpenTofu's 
       read that archive from standard input, check every state against its index and write the psql script that loads
       the states into terraform_remote_state.states, or fails unless that table holds exactly the archive's states.
   push --url <GitLab> --project <path> [--exclude <expression>] [--outputs <directory>] [--scratch <directory>] [--files-lost]
+       [--restore <namespace>/<name>]
       reads that archive from standard input and writes its states back into the project through GitLab's state API, with
       a GITLAB_TOKEN that may change the project's states: it pushes a state the project lacks or holds at a lower serial
       of the same lineage, skips one the project holds at a higher serial or at the same serial with the same bytes, and
@@ -21,7 +22,11 @@ project's OpenTofu states, backed up and restored into the schema of OpenTofu's 
       read (it answers 500) counts as absent and is pushed: a project whose GitLab database was restored without its
       object store lists states whose files are gone; under its lock, the push first deletes such a state's lost
       version at the point's serial, since GitLab holds one version per serial. Without it, such a state fails the push
-      before any write.
+      before any write. It takes over a lock the target's restored database came with: a lock GitLab says was taken before
+      the push began (its first answer's Date), whose holder cannot exist on a target no process has used yet, and,
+      with --restore (an into's Restore), a lock of the same Restore, which a failed earlier attempt may still hold; it
+      unlocks it by its ID, prints its ID and time to standard error and locks the state itself. A later lock of
+      another still fails the push. With --restore, the IDs of its locks begin with the Restore's <namespace>/<name>/.
   verify-live --url <GitLab> --project <path> [--exclude <expression>] [--pushed <file>]
       reads that archive from standard input and fails unless the project holds every state of it with the point's
       SHA-256 or at a higher serial of the same lineage; a state the file (push's pushed-states) names must hold the
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import email.utils
 import hashlib
 import io
 import json
@@ -50,6 +56,7 @@ import urllib.error
 import urllib.request
 import uuid
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -71,6 +78,16 @@ STATE_LIST_QUERY = (
     "pageInfo { hasNextPage endCursor } } } }"
 )
 TIMEOUT = 300
+# the longest lock ID GitLab keeps
+MAX_LOCK_ID = 255
+
+
+@dataclass
+class Lock:
+    """Another's lock of a state, as GitLab answers a refused lock: its ID and when it was taken."""
+
+    id: str
+    created: str
 
 
 @dataclass
@@ -113,6 +130,18 @@ def literal(value: str) -> str:
 class GitLab:
     def __init__(self, base: str, token: str) -> None:
         self.base, self.token = base.rstrip("/"), token
+        # GitLab's time of its first answer: what began before it, began before this step
+        self.first_answer: datetime | None = None
+
+    def answered(self, date: str | None) -> None:
+        if self.first_answer is None:
+            try:
+                self.first_answer = email.utils.parsedate_to_datetime(date) if date else None
+            except (TypeError, ValueError):
+                self.first_answer = None
+            if self.first_answer is None or self.first_answer.tzinfo is None:
+                # no usable Date: the step's own clock
+                self.first_answer = datetime.now(UTC).replace(microsecond=0)
 
     def call(  # noqa: PLR0913 - a request's parts
         self,
@@ -124,19 +153,22 @@ class GitLab:
         accept: tuple[int, ...] = (200,),
         limit: int = 16 << 20,
     ) -> tuple[int, bytes]:
-        """The status and body of an answer whose status it accepts; any other fails naming what it asked for."""
+        """The status and body of an answer whose status it accepts; any other fails naming what it asked for. The body
+        of an accepted error is the caller's to read, never shown: it may quote what it refused."""
         headers = {"Authorization": f"Bearer {self.token}"}
         if body is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as answer:
+                self.answered(answer.headers.get("Date"))
                 status: int = answer.status
                 data: bytes = answer.read(limit + 1)
         except urllib.error.HTTPError as e:
+            self.answered(e.headers.get("Date") if e.headers else None)
             # the answer is not shown: it may quote what it refused
             if e.code in accept:
-                return e.code, b""
+                return e.code, e.read(limit)
             raise SystemExit(f"GitLab answered {e.code} to {what}") from None
         except (urllib.error.URLError, TimeoutError) as e:
             raise SystemExit(f"GitLab did not answer {what}: {getattr(e, 'reason', e)}") from None
@@ -195,8 +227,8 @@ class GitLab:
             raise SystemExit(f"the project's state {name} is no OpenTofu state")
         return version
 
-    def lock(self, project: str, name: str, lock_id: str) -> bool:
-        """Lock a state as OpenTofu's http backend does; False when another holds its lock (409)."""
+    def lock(self, project: str, name: str, lock_id: str) -> Lock | None:
+        """Lock a state as OpenTofu's http backend does; the lock another holds when GitLab refuses (409)."""
         info = {
             "ID": lock_id,
             "Operation": "OperationTypePush",
@@ -206,14 +238,21 @@ class GitLab:
             "Created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "Path": name,
         }
-        status, _ = self.call(
+        status, data = self.call(
             "POST",
             f"{state_path(project, name)}/lock",
             f"the lock of state {name}",
             body=json.dumps(info).encode(),
             accept=(200, 409),
         )
-        return status == 200  # noqa: PLR2004 - HTTP's OK
+        if status == 200:  # noqa: PLR2004 - HTTP's OK
+            return None
+        try:
+            held = json.loads(data)
+        except ValueError:
+            held = {}
+        held = held if isinstance(held, dict) else {}
+        return Lock(str(held.get("ID") or ""), str(held.get("Created") or ""))
 
     def drop_lost_version(self, project: str, name: str, serial: int) -> None:
         """Delete the state's version of that serial when GitLab lists it but cannot read its file (500): GitLab holds one
@@ -229,9 +268,11 @@ class GitLab:
             self.call("DELETE", path, f"the deletion of version {serial} of state {name}", accept=(204,))
             print(f"deleted the lost version {serial} of state {name}", file=sys.stderr, flush=True)
 
-    def unlock(self, project: str, name: str, lock_id: str) -> None:
-        """Remove the lock it took; GitLab refuses one of another ID (409)."""
-        self.call("DELETE", f"{state_path(project, name)}/lock?ID={quote(lock_id, safe='')}", f"the unlock of state {name}")
+    def unlock(self, project: str, name: str, lock_id: str) -> bool:
+        """Remove the lock of that ID; False when GitLab refuses it, since the state holds a lock of another ID (409)."""
+        path = f"{state_path(project, name)}/lock?ID={quote(lock_id, safe='')}"
+        status, _ = self.call("DELETE", path, f"the unlock of state {name}", accept=(200, 409))
+        return status == 200  # noqa: PLR2004 - HTTP's OK
 
     def push(self, project: str, name: str, data: bytes, lock_id: str) -> None:
         """Write a state's bytes as they are, under the lock of that ID."""
@@ -440,6 +481,47 @@ def read_point(
     return out, [name for name in versionless if not skip(name)]
 
 
+def lock_prefix(restore: str | None) -> str:
+    """The beginning of the IDs of the locks a push for that Restore (<namespace>/<name>) takes; none without one."""
+    if restore is None:
+        return ""
+    namespace, _, name = restore.partition("/")
+    if not namespace or not name or "/" in name:
+        raise SystemExit(f"--restore {restore} names no Restore as <namespace>/<name>")
+    prefix = f"{namespace}/{name}/"
+    if len(prefix) + len(str(uuid.UUID(int=0))) > MAX_LOCK_ID:
+        prefix = f"sha256:{hashlib.sha256(restore.encode()).hexdigest()}/"
+    return prefix
+
+
+def stale(held: Lock, began: datetime | None, prefix: str) -> bool:
+    """Whether an into may take over that lock: one its target's restored database came with, taken before the push
+    began, or one of its own Restore, which a failed earlier attempt may hold."""
+    if not held.id:
+        return False
+    if prefix and held.id.startswith(prefix):
+        return True
+    try:
+        created = datetime.fromisoformat(held.created)
+    except ValueError:
+        return False
+    return began is not None and created.tzinfo is not None and created < began
+
+
+def take_lock(  # noqa: PLR0913 - a lock's parts
+    gitlab: GitLab, project: str, name: str, lock_id: str, *, files_lost: bool, prefix: str
+) -> None:
+    """Lock the state, taking over a lock an into may take over (stale); fail when another holds it."""
+    held = gitlab.lock(project, name, lock_id)
+    if held is None:
+        return
+    if files_lost and stale(held, gitlab.first_answer, prefix) and gitlab.unlock(project, name, held.id):
+        print(f"took over the lock of state {name}: ID {held.id}, locked at {held.created}", file=sys.stderr, flush=True)
+        held = gitlab.lock(project, name, lock_id)
+    if held is not None:
+        raise SystemExit(f"nothing pushed: state {name} is locked by another")
+
+
 def decide(name: str, point: Version, live: Version | None) -> tuple[bool, str | None]:
     """Whether to push the point's state over the project's, or the problem that forbids both pushing and skipping it."""
     if live is None:
@@ -472,10 +554,14 @@ def plan(
     return pushes, skips
 
 
-def push(target: Project, source: IO[bytes], scratch: str | None, *, files_lost: bool = False) -> tuple[list[str], list[str]]:
+def push(
+    target: Project, source: IO[bytes], scratch: str | None, *, files_lost: bool = False, restore: str | None = None
+) -> tuple[list[str], list[str]]:
     """Write the point's states back into the project; the names of those pushed and those skipped. With files_lost (an
     into right after its target's database restore) a state GitLab lists but cannot read counts as absent, and its lost
-    version at the point's serial is deleted under the lock before the write."""
+    version at the point's serial is deleted under the lock before the write; a lock the restored database came with or
+    one of the same Restore is taken over (take_lock). Every lock it took is released on every way out."""
+    prefix = lock_prefix(restore)
     gitlab, project = live_gitlab(target.url, target.token), target.path
     with tempfile.TemporaryFile(dir=scratch) as payloads:
         pushes, skips = plan(gitlab, project, point_states(source, target.exclude, payloads), files_lost=files_lost)
@@ -484,10 +570,9 @@ def push(target: Project, source: IO[bytes], scratch: str | None, *, files_lost:
         failed = True
         try:
             for entry, _, _ in pushes:
-                lock_id = str(uuid.uuid4())
+                lock_id = f"{prefix}{uuid.uuid4()}"
                 print(f"lock of state {entry.name}: ID {lock_id}", file=sys.stderr, flush=True)
-                if not gitlab.lock(project, entry.name, lock_id):
-                    raise SystemExit(f"nothing pushed: state {entry.name} is locked by another")
+                take_lock(gitlab, project, entry.name, lock_id, files_lost=files_lost, prefix=prefix)
                 locks[entry.name] = lock_id
             # what changed before its lock decides again
             locked, newer = plan(gitlab, project, pushes, files_lost=files_lost)
@@ -507,7 +592,8 @@ def push(target: Project, source: IO[bytes], scratch: str | None, *, files_lost:
             stuck: list[str] = []
             for name, lock_id in locks.items():
                 try:
-                    gitlab.unlock(project, name, lock_id)
+                    if not gitlab.unlock(project, name, lock_id):
+                        stuck.append(f"{name} (ID {lock_id}: another holds its lock now)")
                 except SystemExit as e:
                     stuck.append(f"{name} (ID {lock_id}: {e})")
             if stuck:
@@ -605,6 +691,11 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
         help="a state the project lists but whose file GitLab cannot read (500) counts as absent: an into after its "
         "target's database restore",
     )
+    push_command.add_argument(
+        "--restore",
+        metavar="NAMESPACE/NAME",
+        help="the Restore of an into: its lock IDs carry it, and an into takes over the locks of the same Restore",
+    )
     verify_live_command.add_argument("--pushed", type=Path, help="push's pushed-states")
     empty_command.add_argument("--baseline", nargs="*", default=[], metavar="STATE", help="the states the project may hold")
     empty_command.add_argument("--point", action="store_true", help="read the point's archive from standard input")
@@ -616,7 +707,7 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
         capture(args.url, args.project, args.exclude, token, stdout)
     elif args.command == "push":
         target = Project(args.url, args.project, args.exclude, token)
-        write_outputs(*push(target, stdin, args.scratch, files_lost=args.files_lost), args.outputs, stdout)
+        write_outputs(*push(target, stdin, args.scratch, files_lost=args.files_lost, restore=args.restore), args.outputs, stdout)
     elif args.command == "verify-live":
         verify_live(Project(args.url, args.project, args.exclude, token), stdin, args.pushed)
     elif args.command == "empty":

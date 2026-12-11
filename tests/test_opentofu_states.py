@@ -17,6 +17,7 @@ import re
 import sys
 import tarfile
 import threading
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -293,6 +294,8 @@ class LiveGitLab:
     def __init__(self) -> None:
         self.states: dict[str, bytes | None] = {}
         self.locks: dict[str, str] = {}
+        # when each lock was taken, as GitLab answers it (Created): one taken here is taken now
+        self.locked_at: dict[str, str] = {}
         self.writes: list[tuple[str, str]] = []
         self.calls: list[str] = []
         self.failing: set[str] = set()
@@ -303,6 +306,17 @@ class LiveGitLab:
 
 
 STATE_PATH = re.compile(r"/api/v4/projects/group%2Fproject/terraform/state/([^/?]+)(/lock|/versions/(\d+))?(?:\?ID=([^&]*))?")
+
+
+def NOW() -> str:  # noqa: N802 - a constant's look
+    """The time as GitLab's JSON writes a lock's Created: UTC with milliseconds."""
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+# a lock the target's GitLab database came with: a source's pipeline held it when the database was backed up
+RESTORED_AT = "2026-01-01T00:00:00.000Z"
+# a lock another process took after the push began
+LATER_AT = "2999-01-01T00:00:00.000Z"
 
 
 def serial(data: bytes | None) -> int:
@@ -365,10 +379,12 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
                 info = json.loads(data)
                 assert {"ID", "Operation", "Info", "Who", "Version", "Created", "Path"} <= info.keys()
                 if name in g.locks:
-                    self.answer(409, json.dumps({"ID": g.locks[name], "Who": "someone"}).encode())
+                    created = g.locked_at.get(name, NOW())
+                    self.answer(409, json.dumps({"ID": g.locks[name], "Who": "someone", "Created": created}).encode())
                     return
                 g.states.setdefault(name, None)
                 g.locks[name] = info["ID"]
+                g.locked_at[name] = NOW()
                 self.answer(200, data)
                 return
             if g.locks.get(name) != lock_id:
@@ -403,6 +419,7 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
                 self.answer(409)
                 return
             g.locks.pop(name, None)
+            g.locked_at.pop(name, None)
             self.answer(200)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -522,6 +539,58 @@ def test_push_fails_without_writing_when_a_state_is_locked_and_releases_its_own_
     assert live.writes == []
     assert live.locks == {"taken": "someone-elses"}
     assert any(c.startswith("DELETE") and "/state/first/lock?ID=" in c for c in live.calls)
+
+
+def test_an_into_takes_over_a_lock_restored_with_the_database(live: LiveGitLab) -> None:
+    """A switchover restores the target's GitLab database before the states, with the locks the source's pipelines
+    held at its backup. Nothing can hold them on the target, whose GitLab no process has used yet: the into's push
+    (--files-lost) takes over a lock taken before it began, naming its ID and time, and writes. The recover push
+    still refuses it."""
+    live.states = {"network-acl": tfstate("n", 1), "other": tfstate("o", 1)}
+    live.locks, live.locked_at = {"network-acl": "restored-lock-id"}, {"network-acl": RESTORED_AT}
+    archive = point({"network-acl": tfstate("n", 2), "other": tfstate("o", 2)})
+    with pytest.raises(SystemExit, match="nothing pushed: state network-acl is locked by another"):
+        run(live, "push", archive)
+    assert live.writes == []
+    out, err = run(live, "push", archive, "--files-lost")
+    assert json.loads(out)["pushedStates"] == ["network-acl", "other"]
+    assert re.search(rf"took over the lock of state network-acl: ID restored-lock-id, locked at {RESTORED_AT}", err)
+    assert any(c.startswith("DELETE") and "/state/network-acl/lock?ID=restored-lock-id" in c for c in live.calls)
+    assert live.locks == {}
+
+
+def test_an_into_refuses_a_lock_taken_after_it_began_and_releases_its_own(live: LiveGitLab) -> None:
+    live.states = {"first": tfstate("f", 1), "taken": tfstate("t", 1)}
+    live.locks, live.locked_at = {"taken": "fresh-lock-id"}, {"taken": LATER_AT}
+    archive = point({"first": tfstate("f", 2), "taken": tfstate("t", 2)})
+    with pytest.raises(SystemExit, match="nothing pushed: state taken is locked by another"):
+        run(live, "push", archive, "--files-lost")
+    assert live.writes == []
+    assert live.locks == {"taken": "fresh-lock-id"}
+    assert any(c.startswith("DELETE") and "/state/first/lock?ID=" in c for c in live.calls)
+
+
+def test_a_retried_into_takes_over_the_locks_of_its_restore_only(live: LiveGitLab) -> None:
+    """The lock IDs carry the Restore (--restore): a Restore made anew after a failed attempt takes over what that
+    attempt may still hold, whenever it was taken, and still refuses another Restore's lock."""
+    live.states = {"mine": tfstate("m", 1), "theirs": tfstate("t", 1)}
+    live.locks = {"mine": "shop/orders-move/0b7c5d1e-0000-4000-8000-000000000000"}
+    live.locked_at = {"mine": LATER_AT, "theirs": LATER_AT}
+    archive = point({"mine": tfstate("m", 2)})
+    out, err = run(live, "push", archive, "--files-lost", "--restore", "shop/orders-move")
+    assert json.loads(out)["pushedStates"] == ["mine"]
+    assert "took over the lock of state mine: ID shop/orders-move/0b7c5d1e" in err
+    assert re.search(r"lock of state mine: ID shop/orders-move/[0-9a-f-]{36}\n", err)
+    assert live.locks == {}
+    live.locks = {"theirs": "shop/orders-other/0b7c5d1e-0000-4000-8000-000000000000"}
+    with pytest.raises(SystemExit, match="nothing pushed: state theirs is locked by another"):
+        run(live, "push", point({"theirs": tfstate("t", 2)}), "--files-lost", "--restore", "shop/orders-move")
+    assert live.locks == {"theirs": "shop/orders-other/0b7c5d1e-0000-4000-8000-000000000000"}
+
+
+def test_a_restore_must_be_namespace_and_name() -> None:
+    with pytest.raises(SystemExit, match="names no Restore as <namespace>/<name>"):
+        states.lock_prefix("orders-move")
 
 
 def test_push_unlocks_every_state_when_a_write_fails(live: LiveGitLab) -> None:
