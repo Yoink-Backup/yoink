@@ -562,6 +562,35 @@ def test_sync_terminates_an_operation_of_an_older_revision_that_runs_too_long(
     assert [s["operation"]["info"][0]["name"] for s in seen] == [argo.REQUEST_INFO]
 
 
+def test_sync_leaves_a_replacement_operation_running(api: FakeAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    api.store.add(stuck("old", "2020-01-01T00:00:00Z"))
+    client = kube.API.from_binding(str(api.binding))
+    request = client.request
+    patches = 0
+
+    def replace_before_patch(method: str, *args: Any, **kwargs: Any) -> Any:
+        nonlocal patches
+        if method == "PATCH":
+            patches += 1
+            if patches == 1:
+                api.store.add(stuck("new", "2020-01-01T00:00:00Z"))
+        return request(method, *args, **kwargs)
+
+    monkeypatch.setattr(client, "request", replace_before_patch)
+    args = argo.command_line().parse_args(["sync", "--credentials", str(api.binding), "--application", "shop"])
+    sync = argo.Sync(client, args)
+
+    sync.look()
+    obj = api.store.get("argoproj.io", "applications", "argocd", "shop")
+    assert obj is not None
+    assert obj["status"]["operationState"]["phase"] == "Running"
+    assert obj["status"]["operationState"]["operation"]["sync"]["revision"] == "new"
+    assert not sync.tracked["shop"].terminated
+
+    sync.look()
+    assert patches == 1
+
+
 @pytest.mark.parametrize(
     ("revision", "started"),
     [("new", "2020-01-01T00:00:00Z"), ("old", "2999-01-01T00:00:00Z")],

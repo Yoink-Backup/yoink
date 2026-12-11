@@ -155,7 +155,9 @@ does, when all of these hold:
 An operation of the target revision, or one whose revision or start Argo CD did not record, is waited for, because
 terminating it would gain nothing that waiting does not. Terminating an operation of an older revision loses nothing
 either: Argo CD would sync the target revision next in any case, and its automated sync would not go back to the older
-one. Once Argo CD ended the operation, the Application's last operation is `Failed`, and step 1 syncs it. The summary's
+one. If the Application changes before the termination reaches Kubernetes, the action reads it again before deciding
+whether to terminate an operation. Once Argo CD ends the operation, the Application's last operation is `Failed`,
+and step 1 syncs it. The summary's
 `terminated` names each Application whose operation the step terminated, with the revisions and the start.
 
 ## A precheck after a restore

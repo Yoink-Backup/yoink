@@ -46,7 +46,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kube import API, NOT_FOUND, APIError, Protection, duration, finish, read_record, record_entry, recorded, wait, write_record
+from kube import (
+    API,
+    CONFLICT,
+    NOT_FOUND,
+    APIError,
+    Protection,
+    duration,
+    finish,
+    read_record,
+    record_entry,
+    recorded,
+    wait,
+    write_record,
+)
 
 APPLICATIONS = "argoproj.io/applications"
 CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
@@ -319,7 +332,19 @@ class Sync:
         why = stale(a, self.stale_after) if busy(a) and not self.args.check else None
         if why:
             # asked again at each look while it still runs: a controller's write of the operation's state may undo it
-            self.patch(name, {"status": {"operationState": {"phase": "Terminating"}}})
+            try:
+                self.patch(
+                    name,
+                    {
+                        "metadata": {"resourceVersion": a["metadata"]["resourceVersion"]},
+                        "status": {"operationState": {"phase": "Terminating"}},
+                    },
+                )
+            except APIError as e:
+                if e.status != CONFLICT:
+                    raise
+                # A replacement operation may already be running. Reclassify on the next look.
+                return "Application changed before termination; checking again"
             t.terminated = t.terminated or why
             return f"terminating {why}"
         if self.args.check or busy(a):
