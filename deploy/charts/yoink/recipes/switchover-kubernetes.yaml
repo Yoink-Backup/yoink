@@ -27,6 +27,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     wait-condition:
       description: >-
         Waits until the named object, or every object the label selector matches (at least one), has the condition
@@ -59,6 +60,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     apply-manifest:
       description: >-
         Applies the objects of a manifest in JSON (one object, an array or a List) with server-side apply, in the namespace
@@ -115,6 +117,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
   sharedRuntimes:
     switchover-kubernetes:
       image:

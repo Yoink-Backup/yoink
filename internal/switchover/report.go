@@ -51,6 +51,8 @@ type StepReport struct {
 	Runs    string `json:"runs"`
 	Undo    string `json:"undo"`
 	Confirm string `json:"confirm,omitempty"`
+	// Kind is check or change (StepKind): a run with --keep-going goes on past a failed check.
+	Kind string `json:"kind"`
 	// Optional are the step's optional bindings (an action binding's optional) whose plan binding comes from a step's
 	// output: each runs absent when that step has not succeeded in the run.
 	Optional []string `json:"optional,omitempty"`
@@ -119,7 +121,7 @@ func Report(b *Bundle) PlanReport {
 		pr := PhaseReport{Name: phase}
 		for _, s := range steps {
 			ref := StepRef{phase, s.Name}
-			sr := StepReport{Name: s.Name, Type: s.Type, Runs: runs(b, s), Undo: undo(b, s), Confirm: s.Confirm, Optional: optionalBindings(b, s)}
+			sr := StepReport{Name: s.Name, Type: s.Type, Runs: runs(b, s), Undo: undo(b, s), Confirm: s.Confirm, Kind: StepKind(b, s), Optional: optionalBindings(b, s)}
 			if sr.Undo == "none" {
 				r.WithoutUndo = append(r.WithoutUndo, ref.String())
 			}
@@ -250,11 +252,14 @@ func (r PlanReport) WriteText(w io.Writer) {
 	for _, ph := range r.Phases {
 		fmt.Fprintf(w, "\n%s:\n", ph.Name)
 		for i, s := range ph.Steps {
-			confirm := ""
-			if s.Confirm != "" {
-				confirm = ", confirmed " + s.Confirm
+			more := ""
+			if s.Kind == KindCheck {
+				more = ", a check"
 			}
-			fmt.Fprintf(w, "  %d. %-28s %s (undo: %s%s)\n", i+1, s.Name, s.Runs, s.Undo, confirm)
+			if s.Confirm != "" {
+				more += ", confirmed " + s.Confirm
+			}
+			fmt.Fprintf(w, "  %d. %-28s %s (undo: %s%s)\n", i+1, s.Name, s.Runs, s.Undo, more)
 			for _, line := range s.Optional {
 				fmt.Fprintf(w, "     optional binding %s\n", line)
 			}

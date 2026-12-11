@@ -62,3 +62,61 @@ spec:
 		t.Errorf("a bool parameter with an enum: %q", got)
 	}
 }
+
+// A step marked as a check changes nothing, as the API server checks it: a data, backup or confirm step and a procedure
+// step of the action restore are never a check, and a readOnly action has no undo.
+func TestACheckChangesNothing(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_switchoverplans.yaml")
+	plan := func(step string) string {
+		return `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata: {name: move}
+spec:
+  mode: fresh
+  source: {cluster: a}
+  target: {cluster: b}
+  repositories: [{site: s, bucket: region/bucket}]
+  phases:
+    verify:
+      steps:
+        - ` + step + `
+`
+	}
+	for _, step := range []string{
+		"{name: x, type: action, actionRef: smoke-http, kind: check}",
+		"{name: x, type: procedure, dataSet: a/b, action: verify, kind: check}",
+		"{name: x, type: procedure, dataSet: a/b, action: compare, kind: check}",
+		"{name: x, type: data, kind: change}",
+	} {
+		if err := validate(t, v, s, plan(step)); err != "" {
+			t.Errorf("%s: %s", step, err)
+		}
+	}
+	for step, want := range map[string]string{
+		"{name: x, type: data, kind: check}":                                     "A data, backup or confirm step changes something",
+		"{name: x, type: confirm, message: go, kind: check}":                     "A data, backup or confirm step changes something",
+		"{name: x, type: procedure, dataSet: a/b, action: restore, kind: check}": "A procedure step of the action restore changes the target",
+	} {
+		if err := validate(t, v, s, plan(step)); !strings.Contains(err, want) {
+			t.Errorf("%s: %q", step, err)
+		}
+	}
+
+	v, s = validator(t, "backup.yoink-backup.org_switchoveractions.yaml")
+	action := `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata: {name: probe}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  run: {exec: [/probe]}
+  readOnly: true
+`
+	if err := validate(t, v, s, action); err != "" {
+		t.Errorf("a readOnly action: %s", err)
+	}
+	if err := validate(t, v, s, action+"  undo: {exec: [/undo]}\n"); !strings.Contains(err, "A readOnly action changes nothing: it has no undo") {
+		t.Errorf("a readOnly action with an undo: %q", err)
+	}
+}

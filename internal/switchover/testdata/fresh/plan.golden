@@ -1,5 +1,5 @@
 SwitchoverPlan cluster-a-to-cluster-b-drill (fresh): cluster-a -> cluster-b
-digest sha256:50d25de3aa87cfdce0c35cb67d1406230b15c98af5cc668b04c245a215296755
+digest sha256:d51035cf3c27916fec9704328091bba9ef1faadc4cd711c65cbcbbe135233e4e
 
 repositories:
   site-a: region-a/backups-a, objects region-a/backups-a-objects at https://s3.region-a.example.com
@@ -27,29 +27,29 @@ data:
   shop/images -> shop/images (point latest, via cluster)
 
 provision:
-  1. definition-applied           action forge-pipeline-await, network default (undo: none)
+  1. definition-applied           action forge-pipeline-await, network default (undo: none, a check)
   2. kubeconfig                   action cluster-kubeconfig, network default (undo: none)
-  3. apps-synced                  action argo-await-synced, network default (undo: none)
-  4. stores-ready                 action crossplane-await-ready, network default (undo: none)
-  5. datasets-registered          action wait-condition, network default (undo: none)
+  3. apps-synced                  action argo-await-synced, network default (undo: none, a check)
+  4. stores-ready                 action crossplane-await-ready, network default (undo: none, a check)
+  5. datasets-registered          action wait-condition, network default (undo: none, a check)
 
 restore:
   1. objects                      restore of cluster-state/cluster-state, point latest (undo: none)
-  2. objects-verified             verify of cluster-state/cluster-state, point latest (undo: none)
+  2. objects-verified             verify of cluster-state/cluster-state, point latest (undo: none, a check)
   3. data                         restore every pair of spec.data.map (undo: none)
 
 precheck:
   1. no-shared-external-names     compare of cluster-state/cluster-state, point latest, expect=--expect disjoint (undo: none)
-  2. apps-still-synced            action argo-await-synced, network default (undo: none)
-  3. shop-up                      action wait-rollouts, network default (undo: none)
+  2. apps-still-synced            action argo-await-synced, network default (undo: none, a check)
+  3. shop-up                      action wait-rollouts, network default (undo: none, a check)
 
 activate:
   1. nothing-to-switch            a person confirms (undo: -)
 
 verify:
-  1. shop-answers                 action smoke-http in the target cluster (namespace yoink-switchover) (undo: none)
-  2. stamped-objects-untouched    verify of cluster-state/cluster-state, point latest, checks=--stamp-check (undo: none)
-  3. first-backups                action wait-condition, network default (undo: none)
+  1. shop-answers                 action smoke-http in the target cluster (namespace yoink-switchover) (undo: none, a check)
+  2. stamped-objects-untouched    verify of cluster-state/cluster-state, point latest, checks=--stamp-check (undo: none, a check)
+  3. first-backups                action wait-condition, network default (undo: none, a check)
 
 confirmations:
   activate.nothing-to-switch: An exercise moves no traffic. Confirm to go on to the checks.

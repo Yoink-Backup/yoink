@@ -31,6 +31,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     crossplane-external-names:
       description: >-
         Lists the external names (crossplane.io/external-name) of the selected objects as the output names, a JSON object
@@ -52,6 +53,7 @@ procedureCatalog:
         - {name: summary, path: /work/out/summary.json}
         - {name: names, path: /work/out/external-names.json}
       idempotent: true
+      readOnly: true
     crossplane-observe-check:
       description: >-
         The gate of a release wave: every selected object is Synced, has exactly the external name the expected list (the
@@ -78,6 +80,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
   sharedRuntimes:
     switchover-crossplane:
       image:

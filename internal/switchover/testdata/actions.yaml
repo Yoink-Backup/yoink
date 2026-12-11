@@ -60,6 +60,7 @@ spec:
     forge: {formatRef: git-token}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -90,6 +91,7 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -104,6 +106,7 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -115,6 +118,7 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -133,6 +137,7 @@ spec:
   waits: {resource: resource, condition: condition}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -146,6 +151,7 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -161,6 +167,7 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -177,6 +184,7 @@ spec:
     forge: {formatRef: git-token}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -207,6 +215,7 @@ spec:
     forge: {formatRef: git-token}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -221,6 +230,7 @@ spec:
     forge: {formatRef: git-token}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -232,6 +242,7 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: SwitchoverAction
@@ -247,3 +258,4 @@ spec:
     api: {formatRef: kubernetes-api}
   run: {exec: [/bin/true]}
   idempotent: true
+  readOnly: true

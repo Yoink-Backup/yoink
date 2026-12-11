@@ -32,6 +32,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     flux-diff-gate:
       description: >-
         What releasing held (suspended) Kustomizations would do to the objects of their inventories. Fails on a protected
@@ -63,6 +64,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
   sharedRuntimes:
     switchover-flux:
       image:

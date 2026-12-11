@@ -33,6 +33,8 @@ type fakeEngine struct {
 	onAct func(name string)
 	// failAct is the name of an act program that exits 1, as a step that fails
 	failAct string
+	// failing are further act programs that exit 1
+	failing []string
 	// failsInPart has the failing act program write its record first, as a step that acted in part before it failed
 	failsInPart bool
 	// mounted are the mount targets of each act program's last container, by its name
@@ -88,7 +90,7 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 		if f.onAct != nil {
 			f.onAct(name)
 		}
-		if f.failAct != "" && name == f.failAct {
+		if f.failAct != "" && name == f.failAct || slices.Contains(f.failing, name) {
 			if f.failsInPart {
 				if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"part of `+name+`"}`), 0o600); err != nil {
 					return 1, err

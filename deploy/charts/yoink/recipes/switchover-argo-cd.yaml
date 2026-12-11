@@ -44,6 +44,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     argo-sync:
       description: >-
         Requests a sync of every Application whose destination namespace namespaces names (or of the named or selected
@@ -113,6 +114,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     argo-register-cluster:
       description: >-
         Registers the cluster of the binding cluster as a destination of the Argo CD of the binding hub: a Secret of type

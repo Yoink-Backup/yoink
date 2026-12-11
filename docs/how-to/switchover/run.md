@@ -30,7 +30,10 @@ from your workstation, outside both clusters, with your own identity and credent
     ```
 
     The run prints its ID and then a line per step. A new run first checks the newest point of the objects' data set
-    against the plan's policy, and stops with the problems before its first step.
+    against the plan's policy, and stops with the problems before its first step. To see every failing check of a run
+    instead of only the first, add `--keep-going`: the run then goes on past a failed check with the checks after it
+    and stops before the next step that may change something
+    ([Keep going past failed checks](../../reference/switchover-plans.md#keep-going-past-failed-checks)).
 
 3. At each confirmation, read the message and the outputs it shows, then type the phrase it asks for: the run's ID
    unless the step sets another. If another tool drives the run, give the confirmation ahead with
@@ -43,8 +46,9 @@ from your workstation, outside both clusters, with your own identity and credent
 
     Each step's output is in `<private dir>/logs/<phase>-<nn>-<step>.log`.
 
-5. Check the last line. `run <ID>: Succeeded` means every phase up to `verify` ran; `Stopped` means the run ended at
-   `--until`. A step that restored nothing is named again below that line.
+5. Check the last lines. `run <ID>: Succeeded` means every phase up to `verify` ran; `Stopped` means the run ended at
+   `--until`. A step that restored nothing is named again below that line, and so is each failed step, with its error
+   and its log.
 
 [Commands](../../reference/switchover-plans.md#commands) lists every option.
 

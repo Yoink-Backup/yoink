@@ -19,8 +19,8 @@ object policy:
   policy-rig.yaml
 
 provision:
-  1. target-synced                action argo-await-synced, network <network> (undo: none)
-  2. target-stores                action wait-condition, network <network> (undo: none)
+  1. target-synced                action argo-await-synced, network <network> (undo: none, a check)
+  2. target-stores                action wait-condition, network <network> (undo: none, a check)
 
 restore:
   1. carried                      restore of yoink/cluster-state, point latest (undo: none)
@@ -32,9 +32,9 @@ activate:
   1. shop-alias                   action dns-alias, network <network> (undo: the action's undo)
 
 verify:
-  1. shop-alias-answers           action dns-await, network <network> (undo: none)
-  2. carried-intact               verify of yoink/cluster-state, point latest, checks=--stamp-check (undo: none)
-  3. target-still-synced          action argo-await-synced, network <network> (undo: none)
+  1. shop-alias-answers           action dns-await, network <network> (undo: none, a check)
+  2. carried-intact               verify of yoink/cluster-state, point latest, checks=--stamp-check (undo: none, a check)
+  3. target-still-synced          action argo-await-synced, network <network> (undo: none, a check)
 
 discard:
   1. database                     action git-commit-and-wait, network <network> (undo: the action's undo)

@@ -1,5 +1,5 @@
 SwitchoverPlan prod-to-new-zone (adopt): prod -> prod
-digest sha256:c517f87d83865a275a85487990b319c1743c651b4450097b9c96f562cd882af2
+digest sha256:7a2ebd11811ce47a2b11d50f7674b1a38c2cf24bfacf237c761cb289b012984d
 
 repositories:
   site-a: region-a/backups-prod, objects region-a/backups-prod-objects at https://s3.region-a.example.com
@@ -24,16 +24,16 @@ data:
   search/index-volume -> search/index-volume (point final, via cluster)
 
 provision:
-  1. plan-cluster                 action tofu-plan, network default (undo: none)
+  1. plan-cluster                 action tofu-plan, network default (undo: none, a check)
   2. cluster                      action tofu-apply-plan, network default (undo: none, confirmed before)
 
 restore:
   1. objects-cold                 restore of cluster-state/cluster-state, point latest (undo: none)
 
 precheck:
-  1. target-is-cold               verify of cluster-state/cluster-state, point latest, checks=--expect-cold (undo: none)
+  1. target-is-cold               verify of cluster-state/cluster-state, point latest, checks=--expect-cold (undo: none, a check)
   2. external-names-match         compare of cluster-state/cluster-state, point latest, expect=--expect subset (undo: none)
-  3. definition-names-new-cluster action flux-diff-gate, network default (undo: none)
+  3. definition-names-new-cluster action flux-diff-gate, network default (undo: none, a check)
 
 freeze:
   1. freeze-source                freeze of cluster-state/cluster-state, point latest (undo: release from the objects' record)
@@ -44,17 +44,17 @@ freeze:
 activate:
   1. volumes                      restore every pair of spec.data.map (undo: none)
   2. release-stores               release of cluster-state/cluster-state, point final, waves=--wave stores (undo: none, confirmed before)
-  3. stores-observed              action crossplane-observe-check, network default (undo: none)
+  3. stores-observed              action crossplane-observe-check, network default (undo: none, a check)
   4. release-side-effects         release of cluster-state/cluster-state, point final, waves=--wave side-effects (undo: none, confirmed before)
-  5. names-moved                  action dns-await, network default (undo: none)
+  5. names-moved                  action dns-await, network default (undo: none, a check)
   6. release-apps                 release of cluster-state/cluster-state, point final, waves=--wave apps (undo: none, confirmed before)
   7. release-flux                 release of cluster-state/cluster-state, point final, waves=--wave config-management (undo: none, confirmed before)
 
 verify:
-  1. flux-ready                   action flux-await-ready, network default (undo: none)
+  1. flux-ready                   action flux-await-ready, network default (undo: none, a check)
 
 retire:
-  1. plan-destroy                 action tofu-destroy-plan, network default (undo: none)
+  1. plan-destroy                 action tofu-destroy-plan, network default (undo: none, a check)
   2. destroy                      action tofu-apply-plan, network default (undo: none, confirmed before)
 
 rollback:

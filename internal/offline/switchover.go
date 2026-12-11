@@ -110,9 +110,12 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	identity := fs.String("identity", "", "a file with the escrowed key the points are fetched with; without it the key is asked for")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the procedure steps run; by default this one, on Linux")
-	var leaveEffects *bool
-	if command == "abandon" {
+	var leaveEffects, keepGoing *bool
+	switch command {
+	case "abandon":
 		leaveEffects = fs.Bool("leave-effects", false, "abandon a run whose actions' effects no undo took back, and record them")
+	case "run":
+		keepGoing = fs.Bool("keep-going", false, "go on past a failed check with the checks after it, up to the next step that may change something, and name every failure at the end")
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 || *in == "" {
 		return usageError{fmt.Errorf("switchover %s needs --plan <file> and --in <private directory>", command)}
@@ -142,7 +145,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	o := switchover.Options{
 		Bundle: b, Dir: *in, Until: *until, Build: e.Version, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
 		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
-		Resolve: resolves, AcceptPlanChange: *accept, Command: command, Records: switchover.KubernetesRecords{},
+		Resolve: resolves, AcceptPlanChange: *accept, KeepGoing: keepGoing != nil && *keepGoing, Command: command, Records: switchover.KubernetesRecords{},
 		Compat: switchover.KubernetesCompat{Version: e.Version},
 	}
 	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
@@ -185,7 +188,19 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 			}
 		}
 	}
+	printFailures(e.Out, run.Failures())
 	return err
+}
+
+// printFailures names every step the journal records as failed, with its error and its log.
+func printFailures(w io.Writer, failures []switchover.StepFailure) {
+	for _, f := range failures {
+		line := fmt.Sprintf("  %s: failed: %s", f.Step, f.Error)
+		if f.Log != "" {
+			line += "\n    log: " + f.Log
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 // compatProblems checks the clusters of the plan's API bindings given with --bind: one whose Yoink! does not take what
