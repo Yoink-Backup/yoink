@@ -115,3 +115,25 @@ func TestARestoreStepReadsAnArtifactAndACaptureStepNone(t *testing.T) {
 		t.Fatal("a capture step read an artifact")
 	}
 }
+
+// An into step reads the Restore that runs it as $(restore.namespace) and $(restore.name), which stay the same when a
+// person or a switchover makes a failed Restore anew, so a step can recognise what an earlier attempt of the same
+// request wrote; no step of another phase reads them.
+func TestAnIntoStepReadsTheRestoresNamespaceAndName(t *testing.T) {
+	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)
+	proc := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"BackupProcedure","metadata":{"name":"native","namespace":"app","uid":"proc-1","generation":1},"spec":{"subjectTypes":[{"apiVersion":"apps/v1","kind":"StatefulSet"}],"runtimeRef":{"kind":"BackupRuntime","name":"tools"},"actions":{"restore":[{"exec":["tool","--by=$(restore.name)"]}],"into":[{"exec":["tool","--by=$(restore.namespace)/$(restore.name)"],"env":{"BY":"$(restore.name)"}}]}}}`)
+	scalars := map[string]string{"restore.namespace": "app", "restore.name": "move-1"}
+	into := launch{Version: 1, RunID: "r", Phase: "into", Index: 1, Timeout: "5s", DataSet: ds, Procedure: proc, Runtime: runtimeSelection{Kind: "BackupRuntime", Name: "tools", Digest: digest([]byte("image"))}, Scalars: scalars}
+	step, err := into.compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(step.Argv, []string{"tool", "--by=app/move-1"}) || step.Env["BY"] != "move-1" {
+		t.Fatalf("%+v", step)
+	}
+	restore := into
+	restore.Phase = "restore"
+	if _, err := restore.compile(); err == nil {
+		t.Fatal("a restore step read the Restore's name")
+	}
+}

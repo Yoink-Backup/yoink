@@ -356,6 +356,13 @@ func (l *lab) newRun(name string) run {
 	return run{point: l.scratch(name + "-point"), work: l.scratch(name + "-work"), scalars: map[string]string{"target.database": "restored"}}
 }
 
+// intoRun is an into's run of point for the Restore namespace/name, with that Restore's scalars.
+func intoRun(point run, namespace, name string) run {
+	scalars := maps.Clone(point.scalars)
+	scalars["restore.namespace"], scalars["restore.name"] = namespace, name
+	return run{point: point.point, scalars: scalars}
+}
+
 func expect(t *testing.T, found, wanted string) {
 	t.Helper()
 	if found != wanted {
@@ -459,8 +466,27 @@ INSERT INTO migrations VALUES (1), (2);
 	}
 
 	// into: the point into another existing, empty store as its owner login; then the check of its contents
-	owned := map[string]map[string]string{"targetOwner": login("web", "web owner")}
-	into := run{point: point.point, work: l.scratch("into-work"), scalars: point.scalars}
+	web := login("web", "web owner")
+	owned := map[string]map[string]string{"targetOwner": web}
+	// a function the store's owner made before: no relation, so the store counts as empty, and not the Restore's to remove
+	l.query(web, "CREATE FUNCTION kept() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+	first, second := intoRun(point, "shop", "move"), intoRun(point, "shop", "move-2")
+	// an attempt that ends after its restore, as when a later check fails, leaves the store full
+	first.work = l.scratch("into-attempt")
+	for i, a := range v2.Actions["into"][:2] {
+		if err := l.step(v2, a, first, web); err != nil {
+			t.Fatalf("into step %d: %v", i+1, err)
+		}
+	}
+	// another Restore is refused before it writes anything
+	second.work = l.scratch("into-other")
+	if err := l.step(v2, v2.Actions["into"][0], second, web); err == nil {
+		t.Fatal("the into's first step accepted a store another Restore wrote")
+	}
+	expect(t, l.query(web, "SELECT count(*) FROM items"), "2")
+	// the same Restore, made anew, empties what its earlier attempt wrote and restores again
+	into := intoRun(point, "shop", "move")
+	into.work = l.scratch("into-work")
 	if err := l.phase(v2, "into", into, owned); err != nil {
 		t.Fatal(err)
 	}
@@ -473,9 +499,13 @@ INSERT INTO migrations VALUES (1), (2);
 		checked = append(checked, string(b))
 	}
 	expect(t, strings.Join(checked, " "), "2 4 1")
-	expect(t, l.query(login("web", "web owner"), "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'items'"), "web owner")
-	// a store that holds relations is refused before anything is written
-	if err := l.step(v2, v2.Actions["into"][0], run{point: point.point, work: l.scratch("into-again"), scalars: point.scalars}, owned["targetOwner"]); err == nil {
+	expect(t, l.query(web, "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'items'"), "web owner")
+	// what the owner made before stays, and the Restore's claim on the store goes once its contents are checked
+	expect(t, l.query(web, "SELECT kept(), to_regnamespace('yoink_into') IS NULL"), "1|t")
+	// a store that holds relations is refused before anything is written, also by the Restore that wrote them
+	again := intoRun(point, "shop", "move")
+	again.work = l.scratch("into-again")
+	if err := l.step(v2, v2.Actions["into"][0], again, web); err == nil {
 		t.Fatal("the into's first step accepted a store with relations")
 	}
 

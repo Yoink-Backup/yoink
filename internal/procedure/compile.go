@@ -321,6 +321,11 @@ func (s *Step) compileCommand(a action, spec recipe, supplied map[string]string)
 			if _, ok := spec.Inputs[scope[1]]; ok {
 				scalars[key] = v
 			}
+		case "restore":
+			// the Restore an into step runs for, by the namespace and name a Restore made anew keeps
+			if s.Phase == "into" && (key == "restore.namespace" || key == "restore.name") {
+				scalars[key] = v
+			}
 		case "chain":
 			// where the newest point of a chained data set ends, which a delta's capture starts at
 			if s.Phase == "capture" && key == "chain.previousTo" {
@@ -465,7 +470,7 @@ func matchesType(ref, accepted resourceRef) bool {
 }
 
 var listArgument = regexp.MustCompile(`^\$\(parameters\.([A-Za-z][A-Za-z0-9_-]*)\[\*\]\)$`)
-var scalarPath = regexp.MustCompile(`^(chain\.previousTo|point\.outputs\.[A-Za-z][A-Za-z0-9_-]*|inputs\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*|target(\.[A-Za-z][A-Za-z0-9_-]*)+)$`)
+var scalarPath = regexp.MustCompile(`^(chain\.previousTo|restore\.(?:namespace|name)|point\.outputs\.[A-Za-z][A-Za-z0-9_-]*|inputs\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*|target(\.[A-Za-z][A-Za-z0-9_-]*)+)$`)
 
 func expand(value string, scalars map[string]string) (string, error) {
 	var out strings.Builder

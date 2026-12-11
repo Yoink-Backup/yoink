@@ -298,9 +298,11 @@ func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructur
 	for i := g.Start; i < g.End; i++ {
 		action, index := proc.Actions.Into[i], i+1
 		request := map[string]any{"phase": "into", "stepIndex": index, "runID": uid, "timeout": r.StepDeadline.String(), "recoveryPointID": point}
-		if scalars := PointOutputScalars(declared.Outputs); len(scalars) > 0 {
-			request["scalars"] = scalars
-		}
+		// the Restore's namespace and name, which a Restore made anew after a failed attempt keeps, so a step can tell
+		// what an earlier attempt of the same request wrote into the target
+		scalars := PointOutputScalars(declared.Outputs)
+		scalars["restore.namespace"], scalars["restore.name"] = ns, restore.GetName()
+		request["scalars"] = scalars
 		if action.Stdin != nil {
 			artifact := proc.Artifacts[action.Stdin.Artifact]
 			i := slices.IndexFunc(declared.Evidence, func(e procedure.Input) bool { return e.Path == artifact.Path })

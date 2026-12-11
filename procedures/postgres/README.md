@@ -14,7 +14,7 @@ piece.
 | Definition | Where |
 | --- | --- |
 | The recipe | [`deploy/charts/yoink/recipes/postgres.yaml`](../../deploy/charts/yoink/recipes/postgres.yaml) |
-| SQL files of the runtime `postgres-17` | [`capture.sql`](./capture.sql), [`metadata.sql`](./metadata.sql), [`empty.sql`](./empty.sql), [`here.sql`](./here.sql) |
+| SQL files of the runtime `postgres-17` | [`capture.sql`](./capture.sql), [`metadata.sql`](./metadata.sql), [`empty.sql`](./empty.sql), [`here.sql`](./here.sql), [`into.sql`](./into.sql) |
 | Scripts of the runtime `python-3` | [`bootstrap.py`](./bootstrap.py), [`compare.py`](./compare.py) |
 
 ## What it does
@@ -33,12 +33,19 @@ files in `/work`. The phases of the current procedure, `postgres-logical-v2`:
 | verify | `pg_dump` | Reads the copy |
 | | `pg_restore`, `pg_dump`, `psql -f metadata.sql` | Write the schema-only tables of contents and scripts of the point's archive (its table of contents alone, `stdin: {partial: true}`) and of the copy's, and the copy's metadata, each to `/work` |
 | | `compare.py verify` | Compares relations, extensions and privileges (each ACL entry's grants in any order, owner comments aside) and the metadata |
-| into | `psql -f empty.sql` | Refuses a store with relations |
+| into | `psql -f into.sql` | Claims an empty store for the Restore, or empties what an earlier attempt of the same Restore wrote, and refuses every other store with relations |
 | | `pg_restore --single-transaction --no-owner --no-acl` | Restores into the store as its owner |
-| | `pg_restore`, `pg_dump` | Write the tables of contents and data-only dumps of the point and the store |
+| | `pg_restore`, `pg_dump` | Write the tables of contents and data-only dumps of the point and the store, without the claim |
 | | `compare.py contents` | Checks the relations, every table's rows and every sequence's value and reports how many matched |
+| | `psql` | Drops the claim |
 
 The `into` steps run on a person's request only: a Restore of `mode` `into` or `beside`.
+
+A failed into can be retried. The claim is the schema `yoink_into`, owned by the store's owner login: it names the
+Restore by its namespace and name (`$(restore.namespace)` and `$(restore.name)`) and lists the objects the login owned
+before the restore. When a failed Restore is made anew under the same name, as a switchover does, its first step drops
+every other object the login owns in the store, which the earlier attempt wrote, and restores again. A store that
+another Restore claimed, or that holds relations without a claim, is refused.
 
 !!! note
     No captured name ever reaches SQL text: `bootstrap.py` hands the captured values to the server as one

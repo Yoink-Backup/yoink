@@ -1,0 +1,1 @@
+- A failed PostgreSQL into can be retried: its first step claims the empty store for the Restore, and the same Restore made anew empties what its earlier attempt wrote before it restores again, while every other store with relations is still refused. Into steps read the Restore's `$(restore.namespace)` and `$(restore.name)`.
