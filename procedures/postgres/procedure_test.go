@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -543,6 +544,63 @@ INSERT INTO migrations VALUES (1), (2);
 		t.Fatal(err)
 	}
 	expect(t, l.query(web, "SELECT count(*), to_regnamespace('yoink_into') IS NULL FROM items"), "2|t")
+
+	// every kind of object a restore can write as its login, a publication and a language among them, in a point an into
+	// writes twice into one store, retried and replaced: a superuser login restores it, as only a superuser creates a
+	// language, one that is not the bootstrap superuser, whose objects PostgreSQL records no owner of
+	l.sql(source, "postgres", `
+CREATE ROLE "extras owner" SUPERUSER LOGIN PASSWORD :'password';
+CREATE DATABASE extras;
+CREATE DATABASE extras_target OWNER "extras owner";
+`, "password", l.password)
+	l.sql(source, "extras", `
+CREATE TABLE things (id integer PRIMARY KEY);
+INSERT INTO things VALUES (1);
+CREATE PUBLICATION things_published FOR TABLE things;
+CREATE FUNCTION sample_handler() RETURNS language_handler LANGUAGE C AS '$libdir/plpgsql', 'plpgsql_call_handler';
+CREATE TRUSTED LANGUAGE plsample HANDLER sample_handler;
+CREATE FUNCTION one() RETURNS integer LANGUAGE plsample AS 'begin return 1; end';
+`)
+	extras := l.newRun("extras-capture")
+	if err := l.phase(v2, "capture", extras, map[string]map[string]string{"sourceReader": login("extras", "postgres")}); err != nil {
+		t.Fatal(err)
+	}
+	superuser := login("extras_target", "extras owner")
+	interruptedExtras := intoRun(extras, "shop", "extras")
+	interruptedExtras.work = l.scratch("extras-attempt")
+	for i, a := range v2.Actions["into"][:2] {
+		if err := l.step(v2, a, interruptedExtras, superuser); err != nil {
+			t.Fatalf("extras into step %d: %v", i+1, err)
+		}
+	}
+	for name, replace := range map[string]string{"extras": "false", "extras-replaced": "true"} {
+		again := intoRun(extras, "shop", name)
+		again.scalars["restore.replace"] = replace
+		again.work = l.scratch(name + "-into")
+		if err := l.phase(v2, "into", again, map[string]map[string]string{"targetOwner": superuser}); err != nil {
+			t.Fatalf("the into %s (replace %s): %v", name, replace, err)
+		}
+		expect(t, l.query(superuser, "SELECT one(), (SELECT count(*) FROM pg_publication), (SELECT count(*) FROM things)"), "1|1|1")
+	}
+	// the drop knows every kind of object of a database that has an owner: each catalog with an owner column, a large
+	// object's owner in its metadata and its dependencies under pg_largeobject
+	raw, err := os.ReadFile("into.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := regexp.MustCompile(`'pg_catalog\.(pg_[a-z_]+)'`).FindAllStringSubmatch(strings.SplitN(strings.SplitN(string(raw), "droppable regclass[]", 2)[1], "]::regclass[]", 2)[0], -1)
+	var droppable []string
+	for _, m := range listed {
+		droppable = append(droppable, m[1])
+	}
+	slices.Sort(droppable)
+	owners := strings.Split(l.query(superuser, `SELECT string_agg(CASE c.relname WHEN 'pg_largeobject_metadata' THEN 'pg_largeobject' ELSE c.relname::text END, ',' ORDER BY 1)
+FROM pg_class c WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind = 'r' AND NOT c.relisshared
+AND EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND a.attname LIKE '%owner')`), ",")
+	slices.Sort(owners)
+	if !slices.Equal(droppable, owners) {
+		t.Errorf("into.sql drops the kinds %v, the catalogs with an owner are %v", droppable, owners)
+	}
 
 	// v1: a point of the archive alone restores without a bootstrap and verifies without metadata
 	legacy := l.newRun("legacy")
