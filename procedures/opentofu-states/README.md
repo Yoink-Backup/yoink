@@ -3,8 +3,10 @@
 ## Overview
 
 The recipe `opentofu-states` declares how to back up the OpenTofu states a GitLab project keeps (GitLab's HTTP state
-backend): every state's latest version, with an index of their serials, sizes and SHA-256. Use it when GitLab keeps
-your OpenTofu or Terraform states and you want them in your backups' points beside the infrastructure they describe.
+backend): every state's latest version, with an index of their serials, sizes and SHA-256 and of the names of the
+states the project lists without a version (`versionless`), which hold nothing and have no file in the archive. Use it
+when GitLab keeps your OpenTofu or Terraform states and you want them in your backups' points beside the infrastructure
+they describe.
 
 The recipe is an example of the [procedure](../../docs/procedures.md) mechanism and a starting point to change
 ([Recipes](../../docs/recipes.md)). It requires the recipe [`postgres`](../postgres/README.md), in whose runtime
@@ -171,7 +173,7 @@ Two options cover that:
 | Option | Effect |
 | --- | --- |
 | `push --files-lost` | A state the project lists but whose file GitLab cannot read (it answers 500) counts as absent and is pushed. Under its lock, push first deletes such a state's lost version at the point's serial, since GitLab holds one version per serial. Without the option such a state fails the push before any write |
-| `empty --point` | With the point's archive on standard input, a state the point holds counts as known too |
+| `empty --point` | With the point's archive on standard input, a state the point holds counts as known too, and so does a state the point's index names as `versionless`: the restored database lists those states too. An archive of a capture that wrote no `versionless` list names none |
 
 For `empty`, the baseline is the states the target's own deploy made, none by default. A listed state that holds no
 version yet counts as a state too.

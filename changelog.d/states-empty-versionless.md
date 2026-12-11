@@ -1,0 +1,1 @@
+- The OpenTofu states procedure's capture names the states the project lists without a version in the archive's index (`versionless`), and `empty --point` counts them as known, as a switchover that restored the GitLab database first lists them and the point holds no file of theirs.
