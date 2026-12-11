@@ -65,6 +65,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.activate.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.activate.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.activate.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.activate.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.activate.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.activate.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.activate.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -96,6 +97,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.discard.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.discard.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.discard.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.discard.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.discard.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.discard.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.discard.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -127,6 +129,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.freeze.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.freeze.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.freeze.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.freeze.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.freeze.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.freeze.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.freeze.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -158,6 +161,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.precheck.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.precheck.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.precheck.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.precheck.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.precheck.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.precheck.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.precheck.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -189,6 +193,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.provision.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.provision.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.provision.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.provision.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.provision.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.provision.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.provision.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -220,6 +225,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.restore.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.restore.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.restore.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.restore.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.restore.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.restore.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.restore.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -251,6 +257,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.retire.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.retire.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.retire.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.retire.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.retire.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.retire.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.retire.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -282,6 +289,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.rollback.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.rollback.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.rollback.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.rollback.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.rollback.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.rollback.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.rollback.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
@@ -313,6 +321,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.verify.steps[].goneWhen.bind` | map of string | The action's bindings: its binding names to the plan's. |
 | `spec.phases.verify.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.verify.steps[].goneWhen.with` | map of any | The action's parameters. |
+| `spec.phases.verify.steps[].kind` | string | Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a failed check with the checks after it and stops before the next step that may change something. Unset: check for an action step whose action is readOnly and for a procedure step of the action verify, change for every other step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never a check. One of `check`, `change`. |
 | `spec.phases.verify.steps[].message` | string | What a confirm step asks. |
 | `spec.phases.verify.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.verify.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |

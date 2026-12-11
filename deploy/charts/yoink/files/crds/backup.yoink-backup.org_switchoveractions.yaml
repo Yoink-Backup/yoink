@@ -160,6 +160,11 @@ spec:
                 description: The action's parameters, by name.
                 maxProperties: 32
                 type: object
+              readOnly:
+                description: |-
+                  Whether the action changes nothing: it only reads, waits and reports. A plan step of it is a check (its kind)
+                  unless the step says otherwise. A readOnly action has no undo.
+                type: boolean
               run:
                 description: The command that does what the action does.
                 properties:
@@ -232,6 +237,9 @@ spec:
             - run
             - runtimeRef
             type: object
+            x-kubernetes-validations:
+            - message: 'A readOnly action changes nothing: it has no undo.'
+              rule: '!has(self.readOnly) || !self.readOnly || !has(self.undo)'
         required:
         - spec
         type: object

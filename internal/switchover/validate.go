@@ -343,6 +343,9 @@ func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, binding
 	default:
 		add("type %q is none of action, procedure, data, backup and confirm", s.Type)
 	}
+	for _, problem := range kindProblems(b, s) {
+		add("%s", problem)
+	}
 	return problems
 }
 
@@ -367,9 +370,13 @@ func ofType(raw []byte, typ string) bool {
 }
 
 // ActionProblems are what keeps an action from running whatever a step sets: a default that is none of its
-// parameter's enum, and a waits that names a parameter the action does not declare as a string.
+// parameter's enum, a waits that names a parameter the action does not declare as a string, and an undo of a
+// readOnly action.
 func ActionProblems(a *v1alpha2.SwitchoverAction) []string {
 	var problems []string
+	if a.Spec.ReadOnly && a.Spec.Undo != nil {
+		problems = append(problems, "a readOnly action has no undo")
+	}
 	for _, name := range sortedKeys(a.Spec.Parameters) {
 		param := a.Spec.Parameters[name]
 		if len(param.Enum) > 0 && param.Type != "string" && param.Type != "list" {

@@ -36,15 +36,20 @@ func (e *Engine) StepDir(ref StepRef) string {
 	return filepath.Join(e.o.Dir, "steps", fmt.Sprintf("%s-%02d-%s", ref.Phase, n+1, ref.Step))
 }
 
-func (e *Engine) logFile(ref StepRef, kind string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Join(e.o.Dir, "logs"), 0o700); err != nil {
-		return nil, err
-	}
+// logPath is where the output of a step's run, check or undo command (kind) lies in the run's directory.
+func (e *Engine) logPath(ref StepRef, kind string) string {
 	name := filepath.Base(e.StepDir(ref))
 	if kind != "run" {
 		name += "-" + kind
 	}
-	return os.OpenFile(filepath.Join(e.o.Dir, "logs", name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	return filepath.Join(e.o.Dir, "logs", name+".log")
+}
+
+func (e *Engine) logFile(ref StepRef, kind string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Join(e.o.Dir, "logs"), 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(e.logPath(ref, kind), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
 // action runs an action step's run, check or undo command in its runtime's image: the runtime's files read-only at

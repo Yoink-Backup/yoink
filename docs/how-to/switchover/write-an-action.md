@@ -32,7 +32,9 @@ which classify the objects of the tools they are named after, are written the sa
    `idempotent: true` when `run` may be repeated after an interruption. Without either, an interrupted step stops
    the run until a person says what happened.
 6. If the action changes something, declare an `undo`. Have `run` write what it is about to change and the earlier
-   values to `/work/record.json` before its first change, and have `undo` read that record.
+   values to `/work/record.json` before its first change, and have `undo` read that record. If it only reads, waits
+   or reports, set `readOnly: true` instead: its steps are then checks, which a run with `--keep-going` goes on past
+   when they fail ([Keep going past failed checks](../../reference/switchover-plans.md#keep-going-past-failed-checks)).
 7. If the action waits on a condition of a resource, name the two parameters in
    `waits: {resource: <parameter>, condition: <parameter>}`. Add the annotation
    `backup.yoink-backup.org/condition-types` to your tool's CRDs and give them with `--plan`, so that the review

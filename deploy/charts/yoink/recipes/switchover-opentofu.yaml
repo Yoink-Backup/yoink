@@ -34,6 +34,7 @@ procedureCatalog:
         - {name: plan, path: /work/out/plan.json}
         - {name: planFile, path: /work/out/plan, binding: true}
       idempotent: true
+      readOnly: true
     tofu-destroy-plan:
       description: >-
         Plans the destruction of everything the configuration of the module source manages, as tofu-plan plans a change:
@@ -52,6 +53,7 @@ procedureCatalog:
         - {name: plan, path: /work/out/plan.json}
         - {name: planFile, path: /work/out/plan, binding: true}
       idempotent: true
+      readOnly: true
     tofu-apply-plan:
       description: >-
         Applies exactly the plan of the binding plan (the planFile output of tofu-plan or tofu-destroy-plan) to the

@@ -55,6 +55,7 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                    [--confirm <phase>.<step>=<phrase>]... [--resolve <phase>.<step>=done|redo] [--bundle <OCI layout>]...
                    [--engine podman|docker] [--worker <Linux yoink>] [--catalog <declarations>] [--identity <file>]
                    [--point <namespace>/<data set>=<point>.tar]... [--lease-namespace <ns>] [--accept-plan-change]
+                   [--keep-going]
                                                              run the plan's phases (resuming the run in --in), take back what ran, remove the source or discard the target
   --offline switchover abandon --plan <file>... --in <run dir> [--bind <binding>=<dir>]... [--lease-namespace <ns>] [--leave-effects]
                                                              give up a run that cannot go on: give back its leases and close it

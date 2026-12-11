@@ -31,6 +31,7 @@ procedureCatalog:
       outputs:
         - {name: summary, path: /work/out/summary.json}
       idempotent: true
+      readOnly: true
     dns-alias:
       description: >-
         Points one record (a CNAME by default) at a value with one RFC 2136 update to the zone's primary, signed with the

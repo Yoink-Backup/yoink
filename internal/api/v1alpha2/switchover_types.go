@@ -346,6 +346,8 @@ type SwitchoverPlanPhase struct {
 // +kubebuilder:validation:XValidation:rule=`self.type != 'backup' || has(self.dataSets)`,message=`A backup step names its data sets.`
 // +kubebuilder:validation:XValidation:rule=`self.type != 'confirm' || has(self.message)`,message=`A confirm step says what the person confirms.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.where) || self.where == 'workstation' || has(self.namespace)`,message=`A step in a cluster names the namespace of its Pod.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || !(self.type in ['data', 'backup', 'confirm'])`,message=`A data, backup or confirm step changes something: it is no check.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || self.type != 'procedure' || !has(self.action) || self.action != 'restore'`,message=`A procedure step of the action restore changes the target: it is no check.`
 type SwitchoverPlanStep struct {
 	// The step's name, its own within the phase.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
@@ -372,6 +374,14 @@ type SwitchoverPlanStep struct {
 	// +kubebuilder:validation:Enum=stop;continue
 	// +optional
 	OnFailure string `json:"onFailure,omitempty"`
+	// Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
+	// failed check with the checks after it and stops before the next step that may change something. Unset: check for
+	// an action step whose action is readOnly and for a procedure step of the action verify, change for every other
+	// step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
+	// a check.
+	// +kubebuilder:validation:Enum=check;change
+	// +optional
+	Kind string `json:"kind,omitempty"`
 	// A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
 	// of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
 	// +optional
@@ -488,6 +498,7 @@ type SwitchoverActionList struct {
 
 // ---
 // SwitchoverActionSpec is a part of the SwitchoverAction schema.
+// +kubebuilder:validation:XValidation:rule=`!has(self.readOnly) || !self.readOnly || !has(self.undo)`,message=`A readOnly action changes nothing: it has no undo.`
 type SwitchoverActionSpec struct {
 	// What the action does, and how it asks the owner of what it changes.
 	// +kubebuilder:validation:MaxLength=4096
@@ -522,6 +533,10 @@ type SwitchoverActionSpec struct {
 	// Whether run may be repeated after an interruption.
 	// +optional
 	Idempotent bool `json:"idempotent,omitempty"`
+	// Whether the action changes nothing: it only reads, waits and reports. A plan step of it is a check (its kind)
+	// unless the step says otherwise. A readOnly action has no undo.
+	// +optional
+	ReadOnly bool `json:"readOnly,omitempty"`
 	// The parameters that name what the action waits for, so that a plan's review refuses a wait on a condition the
 	// resource's kind never sets.
 	// +optional

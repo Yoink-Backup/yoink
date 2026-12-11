@@ -37,6 +37,7 @@ The action: its runtime, parameters, bindings and outputs, the command it runs, 
 | `spec.parameters.*.description` | string | What the parameter means, for the plan's review. |
 | `spec.parameters.*.enum` | list of string | The values the action takes: a string parameter's value, or each item of a list parameter, is one of them. |
 | `spec.parameters.*.type` | string | The JSON type a step's value must have: string, list (an array), bool, number or object. Required. One of `string`, `list`, `bool`, `number`, `object`. |
+| `spec.readOnly` | boolean | Whether the action changes nothing: it only reads, waits and reports. A plan step of it is a check (its kind) unless the step says otherwise. A readOnly action has no undo. |
 | `spec.run` | object | The command that does what the action does. Required. |
 | `spec.run.exec` | list of string | The program and its arguments, with $(parameters.&lt;name&gt;) and $(parameters.&lt;name&gt;\[\*\]) expanded. Required. |
 | `spec.runtimeRef` | object | The runtime whose upstream image runs the action. Required. |

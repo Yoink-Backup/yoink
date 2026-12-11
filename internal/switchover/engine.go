@@ -41,6 +41,10 @@ type Options struct {
 	Resolve map[string]string
 	// AcceptPlanChange lets a resumed run take a plan that changed in phases it has not started.
 	AcceptPlanChange bool
+	// KeepGoing lets Run go on past a failed check (StepKind): it runs the checks after it, leaves out one that takes a
+	// binding from a step that failed, stops before the next step that may change something, and ends Failed with an
+	// error that names every failure. A step that may change something still ends the run when it fails.
+	KeepGoing bool
 	// Command is the command the run is opened for: run (or empty), rollback, retire, discard or abandon. A rollback and
 	// a discard run no step of the run again, so they may take a plan that changed in steps that completed (checkPlan);
 	// an abandon runs no step at all and takes the plan of the run's name as it is.
@@ -123,6 +127,9 @@ type Engine struct {
 	command string
 	left    []v1alpha2.SwitchoverPlanStep
 	noted   map[string]bool
+	// keepGoing is Options.KeepGoing for Run; kept is what the run went on past
+	keepGoing bool
+	kept      keptGoing
 }
 
 type bindingSource struct {
@@ -391,6 +398,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 	}
 	j.Outcome = Running
+	e.keepGoing = e.o.KeepGoing
 	for _, phase := range Phases {
 		steps := PhaseSteps(e.o.Bundle.Plan, phase)
 		if steps != nil || phase != "freeze" {
@@ -401,6 +409,11 @@ func (e *Engine) Run(ctx context.Context) error {
 		if phase == until {
 			break
 		}
+	}
+	if e.kept.any() {
+		j.Outcome = Failed
+		_ = e.save()
+		return e.kept.error()
 	}
 	if until == "verify" {
 		j.Outcome = Succeeded
@@ -430,8 +443,33 @@ func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.Sw
 	if err := e.save(); err != nil {
 		return err
 	}
+	failed := false
 	for i, s := range steps {
 		ref := StepRef{phase, s.Name}
+		if e.kept.any() && !e.completed(p, s.Name) {
+			if StepKind(e.o.Bundle, s) == KindChange {
+				e.kept.stopped = &ref
+				if len(p.Steps) == 0 {
+					// the phase has not started
+					p.State = Pending
+				} else {
+					p.State = Failed
+				}
+				e.Journal.Outcome = Failed
+				_ = e.save()
+				return e.kept.error()
+			}
+			if why := e.takesFromFailed(s); why != "" {
+				fmt.Fprintf(e.o.Out, "%s: not run: %s\n", ref, why)
+				e.kept.left = append(e.kept.left, ref)
+				if e.kept.why == nil {
+					e.kept.why = map[StepRef]string{}
+				}
+				e.kept.why[ref] = why
+				failed = true
+				continue
+			}
+		}
 		builtIn := builtInConfirmation(phase, i)
 		err := ctx.Err()
 		if err == nil {
@@ -452,12 +490,32 @@ func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.Sw
 			}
 			return fmt.Errorf("%s: interrupted: run again with the same --in to resume", ref)
 		}
+		var ran *stepFailure
+		if e.keepGoing && errors.As(err, &ran) && StepKind(e.o.Bundle, s) == KindCheck {
+			fmt.Fprintf(e.o.Out, "%s: failed, and the run goes on with the checks after it (--keep-going): %v\n", ref, err)
+			e.kept.failed = append(e.kept.failed, ref)
+			failed = true
+			if err := e.save(); err != nil {
+				return err
+			}
+			continue
+		}
 		p.State, e.Journal.Outcome = Failed, Failed
 		_ = e.save()
 		return fmt.Errorf("%s: %w", ref, err)
 	}
+	if failed {
+		p.State = Failed
+		return e.save()
+	}
 	p.State = Succeeded
 	return e.save()
+}
+
+// completed tells whether the journal records a step of the phase as succeeded or skipped.
+func (e *Engine) completed(p *PhaseRecord, name string) bool {
+	rec := p.findStep(name)
+	return rec != nil && (rec.State == Succeeded || rec.State == Skipped)
 }
 
 func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, builtIn bool) error {
@@ -541,7 +599,7 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 			fmt.Fprintf(e.o.Out, "%s failed, and the plan goes on: %v\n", ref, err)
 			return e.save()
 		}
-		return err
+		return &stepFailure{err}
 	}
 	if err := e.hook("done:" + ref.String()); err != nil {
 		return errInterrupted
@@ -553,7 +611,7 @@ func (e *Engine) finish(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	if s.Type == "action" {
 		if err := e.collectOutputs(ref, s, rec); err != nil {
 			rec.State, rec.Error = Failed, err.Error()
-			return err
+			return &stepFailure{err}
 		}
 	}
 	rec.State = Succeeded

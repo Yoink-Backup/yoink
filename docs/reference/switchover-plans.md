@@ -43,7 +43,8 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); with `""` the run takes no Lease |
 | `--accept-plan-change` | Takes a plan that changed in steps the run has not done; for `rollback` and `discard` also in steps that ran ([A changed plan](#a-changed-plan)) |
 
-`abandon` also takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catalog`, `--worker` and
+`run` also takes `--keep-going` ([Keep going past failed checks](#keep-going-past-failed-checks)), and `abandon`
+takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catalog`, `--worker` and
 `--engine` as above, and two options of its own:
 
 | Option of `plan` | What it does |
@@ -56,7 +57,7 @@ in `backup.yoink-backup.org/v1alpha2`.
 | Code | Meaning |
 | --- | --- |
 | 0 | The command did what it was asked to: `plan` found no problem; `run` succeeded or stopped at `--until`; `rollback`, `retire`, `discard` or `abandon` closed their part of the run; `status` printed the journal |
-| 1 | `plan` found a problem that keeps the plan from running. A step failed, a signal interrupted the run, a confirmation was not given, or the command refused the plan, the run or a cluster. `status` found no journal |
+| 1 | `plan` found a problem that keeps the plan from running. A step failed (with `--keep-going`, any check), a signal interrupted the run, a confirmation was not given, or the command refused the plan, the run or a cluster. `status` found no journal |
 | 2 | The command line is wrong: an unknown command or option, or a missing `--plan` or `--in` |
 
 ## Phases
@@ -213,12 +214,59 @@ treats a step:
 | `when` | `sourceReachable`, `sourceUnreachable`; unset: always | Runs the step only while the source's API answers, or only while it does not, and skips it otherwise |
 | `confirm` | `before`, `after` | Adds a confirmation before or after the step |
 | `onFailure` | `stop` (default), `continue` | `stop` ends the run at the failed step; `continue` records the failure and goes on with the next step |
+| `kind` | `check`, `change`; unset: derived from the step | Whether the step only checks or may change something ([Keep going past failed checks](#keep-going-past-failed-checks)) |
 | `timeout` | A duration | The step's deadline. Unset: one hour for an action step and for each step of a procedure step's procedure, two hours for a backup step, six hours for each Restore of a data step |
 | `where` | `workstation` (default), `target`, `source` | Where an action step runs: on the workstation, or as a Pod in that cluster, in the step's `namespace` |
 | `network` | `none` (default for an action step), `default`, an engine network's name | The engine network the step joins |
 | `requireRestored` | `true` | A procedure step fails when its restore wrote nothing |
 | `removesTarget` | `true` | A discard step only: marks the step that deletes the target cluster as a whole ([The check that a target is gone](#the-check-that-a-target-is-gone)) |
 | `goneWhen` | An action with `with` and `bind` | A `removesTarget` step only: the check that proves the target gone |
+
+### Keep going past failed checks
+
+A run stops at its first failed step, so a failed check hides every failure of the checks after it. With
+`--keep-going`, `switchover run` goes on past a failed check and runs the checks after it, so that one run shows every
+check that fails. A check changes nothing, so no later step depends on what it did; only on what it outputs. A step that
+may change something depends on every step before it.
+
+A step's `kind` says which it is. Without one, the step's type decides:
+
+| Step | Kind without `kind` | `kind: check` |
+| --- | --- | --- |
+| An action step whose action is `readOnly` | `check` | Taken |
+| Any other action step | `change` | Taken, unless the action has an `undo` |
+| A procedure step of the action `verify` | `check` | Taken |
+| A procedure step of an extra action, such as `compare` | `change` | Taken |
+| A procedure step of the action `restore` | `change` | Refused |
+| A `data`, `backup` or `confirm` step | `change` | Refused |
+
+`kind: change` is taken for every step. The actions the recipes ship that only read, wait or report declare
+`readOnly: true`, such as `smoke-http`, `wait-condition`, `wait-rollouts`, `argo-await-synced` and `tofu-plan`. The
+review document marks each check (`a check`).
+
+Once a check failed, a run with `--keep-going` treats each later step as follows:
+
+| The later step | What the run does |
+| --- | --- |
+| A check that takes nothing from a failed step | Runs it |
+| A check that binds a binding which comes from the output of a step that failed or did not run, unless `--bind` gives the binding or the action's binding is `optional` | Leaves it out, and prints `<phase>.<step>: not run:` and the reason |
+| A step that may change something | Stops the run before it; the step stays `Pending` |
+
+A step that may change something still ends the run when it fails, with or without `--keep-going`. A run that went on
+past a failed check ends `Failed` and exits 1, with an error that names every failed check, every check it left out
+and the step before which it stopped. The journal records each failed check as `Failed` and its phase as `Failed`; a
+resumed run runs the failed checks and the checks it left out again, as it runs any failed or pending step, and
+`--resolve` works as for any interrupted step. The last lines of `run`, `rollback`, `retire`, `discard` and `abandon`
+name each step the journal records as failed, with its error and its log:
+
+```text
+run sw-20270114t091500z-1a2b: Failed
+  verify.shop-answers: failed: run exited with code 1 (its output: <private dir>/logs/verify-01-shop-answers.log)
+    log: <private dir>/logs/verify-01-shop-answers.log
+```
+
+An action step's log is `<private dir>/logs/<phase>-<nn>-<step>.log`; for any other step the line names its directory,
+`<private dir>/steps/<phase>-<nn>-<step>`, which holds a procedure step's replay with its logs.
 
 ## Bindings
 
@@ -353,7 +401,7 @@ The review reads a `CustomResourceDefinition` among the `--plan` files, else the
 | --- | --- | --- |
 | `Pending`, `Running` | step, phase, run | Not started; at work |
 | `Succeeded` | step, phase, run | Done. A restore that wrote nothing carries the reason `RestoredNothing` |
-| `Failed` | step, phase, run | It failed. A failed step ends the run there unless its `onFailure` is `continue` |
+| `Failed` | step, phase, run | It failed. A failed step ends the run there unless its `onFailure` is `continue`, or it is a check and the run keeps going ([Keep going past failed checks](#keep-going-past-failed-checks)) |
 | `Interrupted` | step, phase, run | A signal (Ctrl-C or SIGTERM) stopped it; the run resumes with the same `--in` |
 | `Skipped` | step | Its `when` did not hold |
 | `Undone` | step | A rollback ran its action's `undo` |
