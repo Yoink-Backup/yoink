@@ -1,0 +1,1 @@
+- A replacing into of the PostgreSQL procedure drops only the kinds of object a restore writes, so it keeps the default privileges a provisioner gave in the owner login's name instead of failing on them.
