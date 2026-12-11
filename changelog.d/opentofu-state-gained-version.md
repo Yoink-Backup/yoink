@@ -1,0 +1,1 @@
+- The OpenTofu states procedure's empty check refuses a state that the point lists as versionless but the target lists with a version.
