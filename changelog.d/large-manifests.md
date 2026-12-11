@@ -1,0 +1,1 @@
+- The reader and the copier read every manifest the repository accepts (up to 32 MiB) instead of stopping at 4 MiB: a large data set's points were neither copied to the other sites nor counted in their location's age, and the location's `yoink_reader_up` stayed 0. The reader now logs each point it cannot read, with its location, bucket, data set, run and error.
