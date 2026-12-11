@@ -142,7 +142,7 @@ point's `states` archive from standard input.
 
 | Subcommand | Token | What it does |
 | --- | --- | --- |
-| `push [--outputs <directory>] [--scratch <directory>] [--files-lost]` | One that may change the project's states | Pushes the point's states, as captured, under GitLab's state lock |
+| `push [--outputs <directory>] [--scratch <directory>] [--files-lost] [--restore <namespace>/<name>]` | One that may change the project's states | Pushes the point's states, as captured, under GitLab's state lock |
 | `empty [--baseline <state>...] [--point]` | `read_api` | Fails when the project lists a state beyond the baseline and the excluded ones, and names every such state. It reads and writes no state |
 | `verify-live [--pushed <file>]` | `read_api` | Fails unless the project holds each of the point's states with its SHA-256, or at a higher serial of the same lineage, and names every state that is not so held. A state that `--pushed` (push's `pushed-states`) names must hold the point's SHA-256 |
 
@@ -160,7 +160,7 @@ point's `states` archive from standard input.
 1. It locks every state it writes through GitLab's state lock and prints the lock IDs to standard error, for a
    force-unlock after a killed step.
 2. It pushes the states.
-3. It unlocks every lock.
+3. It unlocks every lock it took, also when it fails.
 4. It writes `pushed` and `skipped`, the counts, and `pushed-states` and `skipped-states`, JSON lists of names, into
    the outputs directory, or one JSON object to standard output.
 
@@ -173,6 +173,8 @@ Two options cover that:
 | Option | Effect |
 | --- | --- |
 | `push --files-lost` | A state the project lists but whose file GitLab cannot read (it answers 500) counts as absent and is pushed. Under its lock, push first deletes such a state's lost version at the point's serial, since GitLab holds one version per serial. Without the option such a state fails the push before any write |
+| `push --files-lost` (locks) | The restored database holds the locks the source's pipelines held at its backup, and nothing can hold them on the target. Push takes over a lock that GitLab says was taken before the push began (GitLab's `Date` of its first answer), and, with `--restore`, a lock of the same Restore, which a failed earlier attempt may still hold. It unlocks it by its ID, prints its ID and time to standard error, and locks the state itself. A later lock of another still fails the push. Without the option every lock of another fails it |
+| `push --restore <namespace>/<name>` | The IDs of push's locks begin with the Restore's `<namespace>/<name>/`, so that a Restore made anew after a failed attempt recognizes its own. Pass an into step's `$(restore.namespace)/$(restore.name)` |
 | `empty --point` | With the point's archive on standard input, a state the point holds counts as known too, and so does a state the point's index names as `versionless`: the restored database lists those states too. An archive of a capture that wrote no `versionless` list names none |
 
 For `empty`, the baseline is the states the target's own deploy made, none by default. A listed state that holds no
