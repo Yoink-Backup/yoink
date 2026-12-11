@@ -21,7 +21,8 @@ object at its next sync.
 
 ## The action
 
-`git-commit-and-wait` is `idempotent` and never writes to the manager's objects.
+`git-commit-and-wait` is `idempotent`. Of the manager's objects it writes only the annotation that asks the manager
+to look at the repository now ([Refresh](#refresh)).
 
 | Command | What it does |
 | --- | --- |
@@ -95,12 +96,26 @@ review request.
    after a squash or rebase merge.
 4. **Wait.** It waits until the object reports, in `revisionField`, the commit of `branch` that holds the change or a
    later commit: a manager that applied a newer commit has applied this change too. A field that holds a list counts
-   when any of its commits does.
+   when any of its commits does. Meanwhile it asks the manager to look at the repository now ([Refresh](#refresh)).
 
 While the action waits, it prints what it waits for (the request to merge, or what the object reports) to standard
 error, at once and then every minute; the run shows that output in the terminal. When the manager does not apply the
 commit in time, the step fails with what the object reports; a resumed run finds the commit with `check` and waits
 again.
+
+### Refresh
+
+A manager looks at its repository only every few minutes. Once `branch` holds the change, and again every minute while
+it waits, the action annotates the object it waits for as the manager's own CLI does, so that the manager looks now:
+
+| `waitResource` | Annotation | As |
+| --- | --- | --- |
+| `argoproj.io/applications` | `argocd.argoproj.io/refresh: normal` on the Application, which Argo CD removes when it refreshed | `argocd app get --refresh` |
+| `kustomize.toolkit.fluxcd.io/kustomizations` | `reconcile.fluxcd.io/requestedAt: <time>` on the source that `spec.sourceRef` names (`GitRepository`, `OCIRepository` or `Bucket`) and on the Kustomization | `flux reconcile kustomization --with-source` |
+
+The object of any other `waitResource` is only read. When the cluster refuses an annotation, the action prints why to
+standard error and waits on; the `api` binding needs the right to patch the object (and the Kustomization's source)
+for the refresh to work.
 
 ### Review requests
 
@@ -123,11 +138,9 @@ steps before it did: a request without that context may be judged riskier than i
 - **Several sources.** An Application with several sources (`spec.sources`) has no `status.sync.revision` and reports
   one commit per source in `status.sync.revisions`, which the default field then reads. A source of another
   repository holds no commit of this one and does not count.
-- **Without a webhook.** Argo CD notices a commit only when it next resolves the branch: after its reconciliation
-  timeout (`timeout.reconciliation`, three minutes by default) plus jitter (one minute), and after one more timeout
-  when the preceding refresh read the branch from the repository server's cache of the remote's references, which the
-  server keeps for the same time.
-
-!!! warning
-    A commit pushed right after Argo CD applied the one before, as in consecutive steps, can go unseen for seven
-    minutes with the defaults. Keep `timeout` above that, or configure the webhook from the Git server.
+- **Without a webhook.** Argo CD notices a commit by itself only when it next resolves the branch: after its
+  reconciliation timeout (`timeout.reconciliation`, three minutes by default) plus jitter (one minute), and after one
+  more timeout when the preceding refresh read the branch from the repository server's cache of the remote's
+  references, which the server keeps for the same time. The action's [refresh](#refresh) asks for a normal refresh at
+  once and every minute, so Argo CD sees the commit at once, or within a minute after the repository server's cache of
+  the remote's references expired when the first refresh read it.
