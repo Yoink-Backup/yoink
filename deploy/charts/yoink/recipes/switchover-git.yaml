@@ -25,7 +25,9 @@ procedureCatalog:
         and waits alike; it refuses when someone changed the file since. With reviewRequest (gitlab or github) it opens a
         merge or pull request of reviewBranch into branch with reviewLabels and reviewDescription through the forge's API,
         or finds the open one again and sets reviewDescription on it when it differs. It prints where its wait is to
-        standard error every minute.
+        standard error every minute. Once branch holds the content, and every minute while it waits, it asks the manager
+        to look at the repository now: argocd.argoproj.io/refresh=normal on an Argo CD Application,
+        reconcile.fluxcd.io/requestedAt on a Flux Kustomization and its source; any other object is only read.
       runtimeRef: {kind: ClusterBackupRuntime, name: switchover-git}
       parameters:
         branch: {type: string, default: main, description: The branch the configuration manager reads}
@@ -488,6 +490,13 @@ procedureCatalog:
             default the clone URL's host's) and the repository binding's key apiToken, else its password. While it waits it prints
             where it is to standard error, at once and then every minute: the request to merge, or what the cluster reports.
 
+            A configuration manager looks at its repository only every few minutes. Once --branch holds the change, and again every
+            minute while it waits, the action asks the manager to look now, with the annotation the manager's own CLI sets: an Argo
+            CD Application gets argocd.argoproj.io/refresh=normal (argocd app get --refresh), a Flux Kustomization and the source
+            its spec.sourceRef names get reconcile.fluxcd.io/requestedAt (flux reconcile kustomization --with-source). A request
+            the cluster refuses is printed to standard error and changes nothing else; the object of any other --wait-resource is
+            only read.
+
             It writes its summary to /work/out/summary.json and exits 1 when the change was not applied in time."""
 
             # a script of a runtime, not a package, which runs the image's git
@@ -511,7 +520,7 @@ procedureCatalog:
             from typing import TYPE_CHECKING, Any
             from urllib.parse import quote, urlencode, urlparse
 
-            from kube import API, duration, finish, lookup, read_record, record_entry, recorded, wait, write_record
+            from kube import API, APIError, duration, finish, lookup, read_record, record_entry, recorded, wait, write_record
 
             if TYPE_CHECKING:
                 from collections.abc import Callable
@@ -524,6 +533,16 @@ procedureCatalog:
             # how often a wait prints where it is, in seconds
             PROGRESS_INTERVAL = 60
             FORGE_TIMEOUT = 30
+            # how often, in seconds, the wait for the cluster asks the configuration manager to look at the repository again
+            REFRESH_INTERVAL = 60
+            ARGO_CD_APPLICATIONS = "argoproj.io/applications"
+            FLUX_KUSTOMIZATIONS = "kustomize.toolkit.fluxcd.io/kustomizations"
+            # the resource of each kind of source a Flux Kustomization's spec.sourceRef names
+            FLUX_SOURCES = {
+                "GitRepository": "source.toolkit.fluxcd.io/gitrepositories",
+                "OCIRepository": "source.toolkit.fluxcd.io/ocirepositories",
+                "Bucket": "source.toolkit.fluxcd.io/buckets",
+            }
             # a forge records a push only after the push answered, so a review request of a branch just pushed may find no such
             # branch yet: it is asked for again every BRANCH_RETRY_INTERVAL seconds, BRANCH_ATTEMPTS times in all
             BRANCH_RETRY_INTERVAL = 5
@@ -724,6 +743,42 @@ procedureCatalog:
                     sys.stderr.flush()
 
 
+            class Refresh:
+                """Asks the configuration manager of the object the wait reads to look at its repository now (see the module's
+                docstring): at the first call, then at most every REFRESH_INTERVAL seconds."""
+
+                def __init__(self, api: API, args: argparse.Namespace) -> None:
+                    self.api, self.args, self.last = api, args, None
+
+                def __call__(self) -> None:
+                    now = time.monotonic()
+                    if self.last is not None and now - self.last < REFRESH_INTERVAL:
+                        return
+                    self.last = now
+                    try:
+                        self.ask()
+                    except (APIError, SystemExit) as e:
+                        target = f"{self.args.wait_resource} {self.args.wait_namespace}/{self.args.wait_name}"
+                        sys.stderr.write(f"could not ask for a refresh of {target}, waiting on: {e}\n")
+                        sys.stderr.flush()
+
+                def ask(self) -> None:
+                    resource, namespace, name = self.args.wait_resource, self.args.wait_namespace, self.args.wait_name
+                    if resource == ARGO_CD_APPLICATIONS:
+                        self.annotate(resource, namespace, name, {"argocd.argoproj.io/refresh": "normal"})
+                    elif resource == FLUX_KUSTOMIZATIONS:
+                        requested = {"reconcile.fluxcd.io/requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                        obj = self.api.find(self.api.resource(resource).path(namespace, name)) or {}
+                        ref = (obj.get("spec") or {}).get("sourceRef") or {}
+                        if ref.get("kind") in FLUX_SOURCES and ref.get("name"):
+                            self.annotate(FLUX_SOURCES[ref["kind"]], ref.get("namespace") or namespace, ref["name"], requested)
+                        self.annotate(resource, namespace, name, requested)
+
+                def annotate(self, resource: str, namespace: str, name: str, annotations: dict[str, str]) -> None:
+                    path = self.api.resource(resource).path(namespace, name)
+                    self.api.request("PATCH", path, {"metadata": {"annotations": annotations}}, "application/merge-patch+json")
+
+
             def render(args: argparse.Namespace) -> str:
                 """The file's new content: the template with the values."""
                 return substitute(args.template, args, "template")
@@ -814,8 +869,11 @@ procedureCatalog:
                 if not held:
                     return False, summary | {"waiting": f"{args.branch} does not hold the change yet (merge {merge})"}
                 summary["revision"] = head
+                refresh = Refresh(api, args) if api is not None and args.wait_resource else None
 
                 def attempt() -> tuple[bool, str]:
+                    if refresh is not None:
+                        refresh()
                     applied, seen = reported(api, repo, head, args)
                     if not applied:
                         target = f"{args.wait_resource} {args.wait_namespace}/{args.wait_name}"

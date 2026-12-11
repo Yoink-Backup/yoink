@@ -14,11 +14,15 @@ kubernetes-api (--credentials <directory>).
       Argo CD's own diff of each Application against the live cluster (status.resources): fails on any resource of a
       protected class that a sync would prune, delete or recreate, and prints every other difference
   sync --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>]
-       [--destination-namespace <ns>...] [--revision <sha>] [--health <status>] [--check] --timeout <duration>
+       [--destination-namespace <ns>...] [--revision <sha>] [--health <status>] [--attempts <n>]
+       [--stale-after <duration>] [--check] --timeout <duration>
       requests a sync, as `argocd app sync` does with each Application's own sync options and retry, of every named,
-      selected or destination namespace's Application that is not synced and healthy or whose last operation failed,
-      and waits until the sync it requested has run and each is; fails at once when a requested sync failed; --check
-      requests none
+      selected or destination namespace's Application that is not synced and healthy or whose last operation failed
+      (a terminated one included), and waits until the sync it requested has run and each is; a requested sync that
+      failed is requested again, up to --attempts syncs of an Application in all, and the action gives up at once on
+      the last one's failure and says why; an operation of another revision than the one Argo CD targets that has run
+      for --stale-after (an automated sync's retries of a revision from before) is terminated, so that the target
+      revision can be synced; --check requests and terminates nothing
   register-cluster run|check|undo --credentials <dir> --cluster <dir> --namespace <ns> --name <name>
                    [--secret <name>] [--project <p>] [--label <key>=<value>...]
       registers the cluster of the binding --cluster names as a destination of Argo CD: a Secret of type cluster in
@@ -35,7 +39,10 @@ import argparse
 import base64
 import json
 import sys
+import time
 import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -51,8 +58,11 @@ INITIATOR = "yoink-switchover"
 REQUEST_INFO = "yoink-switchover-request"
 SUCCEEDED = "Succeeded"
 FAILED_PHASES = ("Failed", "Error")
-# how often sync looks at the Applications it waits for
+RUNNING_PHASES = ("Running", "Terminating")
+# how often sync looks at the Applications it waits for, and how long, in seconds, it waits after a requested sync
+# failed before it requests the next one (what failed may pass: an admission webhook that did not answer in time)
 POLL = 2.0
+RESYNC_PAUSE = 15.0
 MANAGED_KEYS = ("argocd.argoproj.io/tracking-id", "argocd.argoproj.io/instance", "kustomize.toolkit.fluxcd.io/name")
 
 
@@ -143,9 +153,10 @@ def sync_status(app: dict[str, Any]) -> str:
 # ---- sync ----
 
 
-def sync_operation(app: dict[str, Any], request: str) -> dict[str, Any]:
+def sync_operation(app: dict[str, Any], request: str, revision: str) -> dict[str, Any]:
     """The operation a sync of the Application requests, as `argocd app sync` sets it: the Application's own sync
-    options, its automated sync's prune and its retry, with the request's identity as an info item."""
+    options, its automated sync's prune and its retry, with the request's identity as an info item, and the revision
+    when one is given (Argo CD syncs the revision it targets otherwise)."""
     policy = (app.get("spec") or {}).get("syncPolicy") or {}
     operation: dict[str, Any] = {
         "initiatedBy": {"username": INITIATOR},
@@ -155,6 +166,8 @@ def sync_operation(app: dict[str, Any], request: str) -> dict[str, Any]:
             "prune": bool((policy.get("automated") or {}).get("prune")),
         },
     }
+    if revision:
+        operation["sync"]["revision"] = revision
     if policy.get("retry"):
         operation["retry"] = policy["retry"]
     return operation
@@ -164,8 +177,7 @@ def requested_sync(app: dict[str, Any], request: str, state: str | None) -> tupl
     """How the sync requested as request stands, and whether it failed: the Application's status counts only once that
     very operation has finished, never an operation state or a sync status from before it ran."""
     last = (app.get("status") or {}).get("operationState") or {}
-    info = (last.get("operation") or {}).get("info") or []
-    if not any(i.get("name") == REQUEST_INFO and i.get("value") == request for i in info):
+    if not ran(app, request):
         return "the requested sync has not run yet", False
     phase = last.get("phase")
     if phase in FAILED_PHASES:
@@ -175,48 +187,151 @@ def requested_sync(app: dict[str, Any], request: str, state: str | None) -> tupl
     return state or "synced", False
 
 
-def sync(api: API, args: argparse.Namespace) -> int:
-    """Requests a sync of each selected Application that is not synced and healthy, or whose last operation failed,
-    once, when it runs none, and waits until that sync has run and every Application is synced and healthy; an
-    Application whose requested sync failed (after its retries) fails the action at once."""
-    res = api.resource(APPLICATIONS)
-    requested: dict[str, str] = {}  # each requested Application's request identity (REQUEST_INFO)
+def ran(app: dict[str, Any], request: str) -> bool:
+    """Whether the Application's last operation is the one requested as request."""
+    info = ((((app.get("status") or {}).get("operationState") or {}).get("operation") or {}).get("info")) or []
+    return any(i.get("name") == REQUEST_INFO and i.get("value") == request for i in info)
 
-    def attempt() -> tuple[bool, tuple[dict[str, str], bool]]:
+
+def busy(app: dict[str, Any]) -> bool:
+    """Whether an operation of the Application is set, runs or is being terminated."""
+    return bool(app.get("operation")) or ((app.get("status") or {}).get("operationState") or {}).get("phase") in RUNNING_PHASES
+
+
+def revisions(sync: dict[str, Any]) -> list[str]:
+    """The revision, or with several sources the revisions, of a sync status or a sync operation."""
+    return [str(r) for r in sync.get("revisions") or []] or ([str(sync["revision"])] if sync.get("revision") else [])
+
+
+def stale(app: dict[str, Any], after: float) -> str | None:
+    """Why the Application's running operation keeps the revision Argo CD targets from being synced, None when it does
+    not: it syncs another revision and has run for after seconds or longer (its start is Argo CD's startedAt, which
+    stays across the operation's retries). An operation without a revision or a start, or of the target revision, is
+    waited for."""
+    status = app.get("status") or {}
+    state = status.get("operationState") or {}
+    if state.get("phase") != "Running":
+        return None
+    operation = state.get("operation") or app.get("operation") or {}
+    running = revisions(operation.get("sync") or {}) or revisions(state.get("syncResult") or {})
+    target = revisions(status.get("sync") or {})
+    started = str(state.get("startedAt") or "")
+    if not running or not target or running == target or not started:
+        return None
+    try:
+        since = datetime.fromisoformat(started)
+    except ValueError:
+        return None
+    if (datetime.now(UTC) - since).total_seconds() < after:
+        return None
+    return f"an operation of {', '.join(running)}, running since {started}, while Argo CD targets {', '.join(target)}"
+
+
+@dataclass
+class Tracked:
+    """What sync did to one Application: the identity of the sync it requested last (REQUEST_INFO), how many syncs it
+    requested, when the last one failed (time.monotonic), the operation it terminated and why each requested sync
+    failed."""
+
+    request: str = ""
+    attempts: int = 0
+    failed_at: float | None = None
+    terminated: str = ""
+    failures: list[str] = field(default_factory=list)
+
+
+class Sync:
+    """The command sync: requests a sync of each selected Application that is not synced and healthy, or whose last
+    operation failed, when it runs none, and waits until that sync has run and every Application is synced and healthy.
+    A requested sync that failed is requested again after RESYNC_PAUSE, up to args.attempts syncs per Application; the
+    last one's failure fails the action at once. A request that another operation replaced before Argo CD took it
+    (someone else set operation too) is let go: the Application counts by its own state again. An operation of another
+    revision than the one Argo CD targets that runs for args.stale_after or longer is terminated, as
+    `argocd app terminate-op` does, and asked again at each look while it still runs."""
+
+    def __init__(self, api: API, args: argparse.Namespace) -> None:
+        self.api, self.args = api, args
+        self.res = api.resource(APPLICATIONS)
+        self.tracked: dict[str, Tracked] = {}
+        self.stale_after = duration(args.stale_after)
+
+    def run(self) -> int:
+        done, (states, gave_up) = wait(duration(self.args.timeout), self.look, POLL)
+        tracked = self.tracked
+        summary: dict[str, Any] = {
+            "action": "argo-sync",
+            "applications": states or {"(none)": "no Application matches"},
+            "requested": sorted(n for n, t in tracked.items() if t.attempts),
+            "attempts": {n: t.attempts for n, t in tracked.items() if t.attempts},
+        }
+        if terminated := {n: t.terminated for n, t in tracked.items() if t.terminated}:
+            summary["terminated"] = terminated
+        if gave_up:
+            summary["gaveUp"] = gave_up
+        return finish(summary, ok=done and not gave_up)
+
+    def look(self) -> tuple[bool, tuple[dict[str, str], dict[str, str]]]:
         states: dict[str, str] = {}
-        failed = False
-        for a in applications(api, args):
+        gave_up: dict[str, str] = {}
+        for a in applications(self.api, self.args):
             name = a["metadata"]["name"]
-            state = app_state(a, args.revision, args.health)
-            last = (a.get("status") or {}).get("operationState") or {}
+            t = self.tracked.setdefault(name, Tracked())
+            state = app_state(a, self.args.revision, self.args.health)
             if a.get("missing"):
                 states[name] = state or "no such Application"
-            elif name in requested:
-                states[name], refused = requested_sync(a, requested[name], state)
-                failed = failed or refused
-            elif state is None and last.get("phase") not in FAILED_PHASES:
-                states[name] = "synced"
-            elif args.check or a.get("operation") or last.get("phase") == "Running":
-                states[name] = state or f"its last operation {last.get('phase')}"
-            else:
-                request = uuid.uuid4().hex
-                api.request(
-                    "PATCH",
-                    res.path(args.namespace, name),
-                    {"operation": sync_operation(a, request)},
-                    "application/merge-patch+json",
-                )
-                requested[name], states[name] = request, "sync requested"
-        done = bool(states) and all(s == "synced" for s in states.values())
-        return done or failed, (states, failed)
+                continue
+            if t.request:
+                states[name], why = self.follow(a, t, state)
+                if why:
+                    gave_up[name] = why
+                if t.request:
+                    continue
+            states[name] = self.act(a, t, state)
+        done = bool(states) and not gave_up and all(s == "synced" for s in states.values())
+        return done or bool(gave_up), (states, gave_up)
 
-    done, (states, failed) = wait(duration(args.timeout), attempt, POLL)
-    summary = {
-        "action": "argo-sync",
-        "applications": states or {"(none)": "no Application matches"},
-        "requested": sorted(requested),
-    }
-    return finish(summary, ok=done and not failed)
+    def follow(self, a: dict[str, Any], t: Tracked, state: str | None) -> tuple[str, str]:
+        """How the requested sync stands, and why the action gives up on the Application ("" when it does not). Lets go
+        of the request (t.request "") when it failed with attempts left and the pause passed, or when another
+        operation replaced it."""
+        now, failed = requested_sync(a, t.request, state)
+        if failed:
+            last = (a.get("status") or {}).get("operationState") or {}
+            if t.failed_at is None:
+                t.failed_at = time.monotonic()
+                t.failures.append(str(last.get("message") or last.get("phase")))
+            if t.attempts >= self.args.attempts:
+                plural = "s" if t.attempts > 1 else ""
+                return now, f"{t.attempts} requested sync{plural} failed, the last: {t.failures[-1]}"
+            if time.monotonic() - t.failed_at >= RESYNC_PAUSE:
+                t.request = ""
+        elif not ran(a, t.request) and not busy(a):
+            t.request = ""
+        return now, ""
+
+    def act(self, a: dict[str, Any], t: Tracked, state: str | None) -> str:
+        """Requests a sync of an Application that needs one and runs no operation, terminates a stale operation, and
+        returns the Application's state."""
+        name = a["metadata"]["name"]
+        last = (a.get("status") or {}).get("operationState") or {}
+        if state is None and last.get("phase") not in FAILED_PHASES:
+            return "synced"
+        why = stale(a, self.stale_after) if busy(a) and not self.args.check else None
+        if why:
+            # asked again at each look while it still runs: a controller's write of the operation's state may undo it
+            self.patch(name, {"status": {"operationState": {"phase": "Terminating"}}})
+            t.terminated = t.terminated or why
+            return f"terminating {why}"
+        if self.args.check or busy(a):
+            return state or f"its last operation {last.get('phase')}"
+        request = uuid.uuid4().hex
+        self.patch(name, {"operation": sync_operation(a, request, self.args.revision)})
+        t.request, t.failed_at = request, None
+        t.attempts += 1
+        return "sync requested"
+
+    def patch(self, name: str, body: dict[str, Any]) -> None:
+        self.api.request("PATCH", self.res.path(self.args.namespace, name), body, "application/merge-patch+json")
 
 
 # ---- diff-gate ----
@@ -365,6 +480,8 @@ def command_line() -> argparse.ArgumentParser:
     synced.add_argument("--except-namespace", nargs="*", action="extend", default=[])
     sync_.add_argument("--destination-namespace", nargs="*", action="extend", default=[])
     sync_.add_argument("--check", action="store_true")
+    sync_.add_argument("--attempts", type=int, default=3)
+    sync_.add_argument("--stale-after", default="10m")
     gate.add_argument("--stamp-label", required=True)
     gate.add_argument("--protected-category", nargs="*", action="extend", default=[])
     gate.add_argument("--protected-kind", nargs="*", action="extend", default=[])
@@ -388,7 +505,7 @@ def main(argv: list[str]) -> int:
     if args.command == "diff-gate":
         return diff_gate(api, args)
     if args.command == "sync":
-        return sync(api, args)
+        return Sync(api, args).run()
     if args.mode == "undo":
         return unregister(api)
     if not args.cluster or not args.name:

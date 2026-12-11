@@ -286,13 +286,17 @@ def test_await_synced_leaves_out_the_applications_of_held_namespaces(api: FakeAP
     assert argo.main([*base, "--except-namespace", "shop"]) == 0
 
 
-def controller(api: FakeAPI, outcome: dict[str, Any], seen: list[dict[str, Any]], delay: float = 0) -> threading.Thread:
+def controller(
+    api: FakeAPI, outcome: dict[str, Any] | list[dict[str, Any]], seen: list[dict[str, Any]], delay: float = 0
+) -> threading.Thread:
     """Argo CD's controller for the test: delay after an Application's operation is requested it takes it, records it,
-    runs it and ends it with outcome, keeping the operation in status.operationState as Argo CD does."""
+    runs it and ends it with outcome, keeping the operation in status.operationState as Argo CD does. Given a list of
+    outcomes, it runs that many operations, one after the other, each ending with the next outcome."""
+    outcomes = outcome if isinstance(outcome, list) else [outcome]
 
     def run() -> None:
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
+        while outcomes and time.monotonic() < deadline:
             for key in list(api.store.objects):
                 if key[1] == "applications" and api.store.objects[key].get("operation"):
                     time.sleep(delay)
@@ -304,11 +308,10 @@ def controller(api: FakeAPI, outcome: dict[str, Any], seen: list[dict[str, Any]]
                     running = {"operation": operation, "phase": "Running", "startedAt": "2026-12-08T10:00:00Z"}
                     api.store.add(taken | {"status": status | {"operationState": running}})
                     time.sleep(0.2)
-                    ended = (
-                        running | {"phase": "Succeeded", "finishedAt": "2026-12-08T10:00:01Z"} | outcome.get("operationState", {})
-                    )
-                    api.store.add(taken | {"status": outcome | {"operationState": ended}})
-                    return
+                    end = outcomes.pop(0)
+                    ended = running | {"phase": "Succeeded", "finishedAt": "2026-12-08T10:00:01Z"} | end.get("operationState", {})
+                    api.store.add(taken | {"status": end | {"operationState": ended}})
+                    break
             time.sleep(0.02)
 
     thread = threading.Thread(target=run, daemon=True)
@@ -347,7 +350,8 @@ def test_sync_fails_when_the_requested_sync_fails(api: FakeAPI, tmp_path: Path, 
     api.store.add(held("shop", "shop", FAILED))
     thread = controller(api, FAILED | {"operationState": {"phase": "Failed", "message": "refused"}}, [])
     started = time.monotonic()
-    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "1h"]) == 1
+    sync = ["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--attempts", "1"]
+    assert argo.main([*sync, "--timeout", "1h"]) == 1
     thread.join()
     assert time.monotonic() - started < 10
     assert "refused" in summary(tmp_path)["applications"]["shop"]
@@ -439,9 +443,169 @@ def test_sync_fails_on_its_own_failed_operation_not_an_earlier_one(
     monkeypatch.setattr(argo, "POLL", 0.05)
     api.store.add(held("shop", "shop", FAILED))
     thread = controller(api, FAILED, [])
-    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "10s"]) == 1
+    sync = ["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--attempts", "1"]
+    assert argo.main([*sync, "--timeout", "10s"]) == 1
     thread.join()
     assert summary(tmp_path)["applications"]["shop"].startswith("the requested sync failed")
+
+
+def sync_shop(api: FakeAPI, *extra: str) -> int:
+    code: int = argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", *extra])
+    return code
+
+
+def test_sync_requests_again_when_its_requested_sync_failed(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A requested sync that fails on something passing (an admission webhook that did not answer in time) is
+    requested again, up to --attempts syncs in all: Argo CD's automated sync does not retry a revision whose sync
+    failed, so nothing else would."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    monkeypatch.setattr(argo, "RESYNC_PAUSE", 0)
+    api.store.add(held("shop", "shop", FAILED))
+    timeout = FAILED | {"operationState": {"phase": "Failed", "message": "failed calling webhook: context deadline exceeded"}}
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, [timeout, SYNCED], seen)
+    assert sync_shop(api, "--attempts", "3", "--timeout", "10s") == 0
+    thread.join()
+    assert len(seen) == 2
+    got = summary(tmp_path)
+    assert got["applications"] == {"shop": "synced"}
+    assert got["attempts"] == {"shop": 2}
+
+
+def test_sync_gives_up_after_its_attempts_and_says_why(api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    monkeypatch.setattr(argo, "RESYNC_PAUSE", 0)
+    api.store.add(held("shop", "shop", FAILED))
+    refused = FAILED | {"operationState": {"phase": "Failed", "message": "refused"}}
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, [refused, refused], seen)
+    started = time.monotonic()
+    assert sync_shop(api, "--attempts", "2", "--timeout", "1h") == 1
+    thread.join()
+    assert time.monotonic() - started < 10
+    assert len(seen) == 2
+    got = summary(tmp_path)
+    assert got["gaveUp"]["shop"] == "2 requested syncs failed, the last: refused"
+
+
+@pytest.mark.parametrize("message", ["one or more objects failed to apply", "Operation terminated"])
+def test_sync_syncs_an_application_whose_last_operation_failed_or_was_terminated(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    """Argo CD ends a terminated operation as Failed with the message Operation terminated; automated sync starts no
+    other of the same revision, so the action does."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    last = {"operation": {"sync": {"revision": "new"}}, "phase": "Failed", "message": message}
+    status = {"sync": {"status": "OutOfSync", "revision": "new"}, "health": {"status": "Progressing"}, "operationState": last}
+    api.store.add(held("shop", "shop", status))
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, SYNCED, seen)
+    assert sync_shop(api, "--timeout", "10s") == 0
+    thread.join()
+    assert len(seen) == 1
+    assert summary(tmp_path)["applications"] == {"shop": "synced"}
+
+
+def terminator(api: FakeAPI) -> threading.Thread:
+    """Argo CD's controller ending an operation a client asked it to terminate (status.operationState.phase
+    Terminating, as argocd app terminate-op sets it): Failed, Operation terminated, and no operation any more."""
+
+    def run() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            obj = api.store.get("argoproj.io", "applications", "argocd", "shop") or {}
+            state = (obj.get("status") or {}).get("operationState") or {}
+            if state.get("phase") == "Terminating":
+                ended = state | {"phase": "Failed", "message": "Operation terminated"}
+                api.store.add(
+                    {k: v for k, v in obj.items() if k != "operation"} | {"status": obj["status"] | {"operationState": ended}}
+                )
+                return
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
+def stuck(revision: str, started: str) -> dict[str, Any]:
+    """An Application whose automated sync of revision retries since started (a hold refused its workloads) while
+    Argo CD's target is the revision new."""
+    operation = {"initiatedBy": {"automated": True}, "sync": {"revision": revision}, "retry": {"limit": -1}}
+    state = {"operation": operation, "phase": "Running", "startedAt": started}
+    obj = held(
+        "shop",
+        "shop",
+        {"sync": {"status": "OutOfSync", "revision": "new"}, "health": {"status": "Degraded"}, "operationState": state},
+    )
+    return obj | {"operation": operation}
+
+
+def test_sync_terminates_an_operation_of_an_older_revision_that_runs_too_long(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An operation that retries an older revision for longer than --stale-after (the hold's retry loop) keeps Argo CD
+    from syncing the revision it now targets: the action terminates it, once, and syncs the Application."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(stuck("old", "2020-01-01T00:00:00Z"))
+    ending = terminator(api)
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, SYNCED, seen, delay=0.3)
+    assert sync_shop(api, "--stale-after", "10m", "--timeout", "10s") == 0
+    ending.join()
+    thread.join()
+    got = summary(tmp_path)
+    assert got["applications"] == {"shop": "synced"}
+    assert got["terminated"] == {"shop": "an operation of old, running since 2020-01-01T00:00:00Z, while Argo CD targets new"}
+    assert [s["operation"]["info"][0]["name"] for s in seen] == [argo.REQUEST_INFO]
+
+
+@pytest.mark.parametrize(
+    ("revision", "started"),
+    [("new", "2020-01-01T00:00:00Z"), ("old", "2999-01-01T00:00:00Z")],
+    ids=["of the target revision", "not running long"],
+)
+def test_sync_waits_for_an_operation_of_the_target_revision_or_a_recent_one(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision: str, started: str
+) -> None:
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(stuck(revision, started))
+    assert sync_shop(api, "--stale-after", "10m", "--timeout", "1s") == 1
+    obj = api.store.get("argoproj.io", "applications", "argocd", "shop") or {}
+    assert obj["status"]["operationState"]["phase"] == "Running"
+    assert "terminated" not in summary(tmp_path)
+    assert not any(c.startswith("PATCH") for c in api.store.calls)
+
+
+def test_sync_does_not_wait_for_a_request_another_sync_replaced(
+    api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person's sync that replaces the requested operation before Argo CD took it (both set operation) leaves the
+    request unrun for good: once no operation is set or runs, the Application counts by its own state again."""
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(held("shop", "shop", FAILED))
+
+    def person() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            obj = api.store.get("argoproj.io", "applications", "argocd", "shop") or {}
+            if obj.get("operation"):
+                theirs = {"initiatedBy": {"username": "admin"}, "sync": {"revision": "new", "prune": True}}
+                api.store.add(obj | {"operation": theirs})
+                return
+            time.sleep(0.01)
+
+    replacing = threading.Thread(target=person, daemon=True)
+    replacing.start()
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, SYNCED, seen, delay=0.2)
+    assert sync_shop(api, "--timeout", "10s") == 0
+    replacing.join()
+    thread.join()
+    assert [s["operation"]["initiatedBy"] for s in seen] == [{"username": "admin"}]
+    assert summary(tmp_path)["applications"] == {"shop": "synced"}
 
 
 def test_a_repeated_registration_keeps_the_first_record(api: FakeAPI, target: Path) -> None:

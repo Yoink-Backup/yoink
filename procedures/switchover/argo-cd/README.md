@@ -16,7 +16,8 @@ their conventions, how to install and change a recipe, and the recipes' tests.
 
 The actions reach Argo CD through the Kubernetes API of the cluster it runs in. They never refresh or patch what an
 Application manages: Argo CD alone acts on those resources. Only `argo-sync` writes to an Application: it sets
-`operation`, to request the sync that Argo CD then runs.
+`operation`, to request the sync that Argo CD then runs, and sets `status.operationState.phase` to `Terminating`, as
+`argocd app terminate-op` does, to end an operation that keeps the target revision from being synced.
 
 ## Actions
 
@@ -25,7 +26,7 @@ All four are `idempotent`.
 | Action | What it does | Bindings | Changes | `check` | `undo` |
 | --- | --- | --- | --- | --- | --- |
 | `argo-await-synced` | Waits until the selected Applications are synced (at `revision` when it is given), report the health `health` and run no operation | `api` | nothing | yes | no |
-| `argo-sync` | Requests a sync of the Applications that need one and waits until that sync has run and each is synced and healthy | `api` | the Applications' `operation`, with the binding's identity | yes: `sync --check`, which requests no sync | no |
+| `argo-sync` | Requests a sync of the Applications that need one and waits until that sync has run and each is synced and healthy | `api` | the Applications' `operation` and `status.operationState.phase`, with the binding's identity | yes: `sync --check`, which requests and terminates nothing | no |
 | `argo-diff-gate` | Fails on any protected resource a sync would prune, create anew or recreate | `api` | nothing | yes: the same command | no |
 | `argo-register-cluster` | Registers the cluster of the binding `cluster` as a destination of the Argo CD of the binding `hub`: a declarative cluster Secret | `hub`, `cluster` | the Secret | yes: the Secret is registered | yes |
 
@@ -47,6 +48,8 @@ that expires (a binding given as a kubeconfig, with `expires`) is refused.
 | `argo-sync` | `namespaces` | `[]` | Destination namespaces whose Applications it syncs |
 | | `applications`, `selector` | `[]`, `""` | Applications by name or label selector, within `namespaces` when it is set |
 | | `health` | `Healthy` | The health every Application must report; empty for any |
+| | `attempts` | `3` | How many syncs it requests of one Application at most, the first included |
+| | `staleAfter` | `10m` | How long an operation of another revision than the target revision runs before the action terminates it |
 | | `timeout` | `30m` | How long to wait for the syncs |
 | `argo-diff-gate` | `stampLabel` | `yoink-backup.org/switchover` | The label the restore stamps the objects it creates with |
 | | `protectedCategories` | `[managed, composite, claim]` | Resource categories of the `binding` class |
@@ -125,11 +128,35 @@ the hold lasted, `argo-sync` syncs the held Applications again:
 
 1. For each Application that is not synced and healthy, or whose last operation failed, and that runs no operation,
    it sets `operation` as `argocd app sync` does: the Application's own `syncOptions`, its automated sync's `prune`
-   and its `retry`, initiated by `yoink-switchover`.
-2. It requests one sync per Application per run, then waits until each is synced and healthy.
-3. It fails at once when a requested sync failed after Argo CD's retries.
+   and its `retry`, initiated by `yoink-switchover`. Argo CD ends a terminated operation as `Failed` with the message
+   `Operation terminated`, so an Application whose operation someone terminated is synced again too.
+2. When a requested sync failed after Argo CD's retries, such as on an admission webhook that did not answer in time,
+   it requests the next one after a pause, up to `attempts` syncs of the Application in all. The last one's failure
+   fails the step at once, and the summary's `gaveUp` names how many requested syncs failed and the last one's
+   message; `attempts` counts the syncs requested of each Application.
+3. When another operation replaced the requested one before Argo CD took it, such as a sync a person started at the
+   same moment, it waits for no request that cannot run any more: the Application counts by its own state again.
+4. It waits until each Application is synced and healthy.
 
 An Application that is synced and healthy gets no `operation`, so a second run changes nothing.
+
+### An operation that blocks the target revision
+
+Argo CD runs one operation of an Application at a time. An automated sync that started before the hold was released
+retries the revision of its start, with a backoff that grows to minutes and, with `retry.limit: -1`, without end; the
+revision Argo CD now targets waits behind it. `argo-sync` terminates such an operation, as `argocd app terminate-op`
+does, when all of these hold:
+
+- its `status.operationState.phase` is `Running`;
+- the revision it syncs (`operation.sync.revision` or `revisions`) differs from the one Argo CD targets
+  (`status.sync.revision` or `revisions`);
+- it started (`startedAt`, which stays across the operation's retries) `staleAfter` or longer ago.
+
+An operation of the target revision, or one whose revision or start Argo CD did not record, is waited for, because
+terminating it would gain nothing that waiting does not. Terminating an operation of an older revision loses nothing
+either: Argo CD would sync the target revision next in any case, and its automated sync would not go back to the older
+one. Once Argo CD ended the operation, the Application's last operation is `Failed`, and step 1 syncs it. The summary's
+`terminated` names each Application whose operation the step terminated, with the revisions and the start.
 
 ## A precheck after a restore
 

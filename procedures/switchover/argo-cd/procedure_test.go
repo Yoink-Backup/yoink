@@ -107,6 +107,18 @@ func TestTheActionsReadAndRegisterWithArgoCD(t *testing.T) {
 			t.Fatalf("a synced Application got an operation: %s", got)
 		}
 		cluster.Kubectl("", "delete", "application", "held", "--namespace", "argocd")
+		// an automated sync that retries an older revision for longer than staleAfter is terminated, as argocd app
+		// terminate-op does, through the Application itself, which has no status subresource
+		cluster.Apply(`{"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": "stuck", "namespace": "argocd"},
+		 "spec": {"project": "default", "source": {"repoURL": "https://git.example.org/config.git", "path": "stuck", "targetRevision": "main"},
+		  "destination": {"server": "https://kubernetes.default.svc", "namespace": "app"}, "syncPolicy": {"automated": {}}},
+		 "operation": {"initiatedBy": {"automated": true}, "sync": {"revision": "old"}}}`)
+		cluster.SetStatus("applications.argoproj.io", "argocd", "stuck", `{"sync": {"status": "OutOfSync", "revision": "new"}, "health": {"status": "Degraded"}, "operationState": {"operation": {"sync": {"revision": "old"}}, "phase": "Running", "startedAt": "2026-12-01T09:00:00Z"}}`, false)
+		r.Must(t, 1, "argo-sync", "run", with, api)
+		if got := cluster.Kubectl("", "get", "application", "stuck", "--namespace", "argocd", "-o", "jsonpath={.status.operationState.phase}"); got != "Terminating" {
+			t.Fatalf("the stale operation's phase: %s", got)
+		}
+		cluster.Kubectl("", "delete", "application", "stuck", "--namespace", "argocd")
 	})
 
 	t.Run("argo-register-cluster", func(t *testing.T) {

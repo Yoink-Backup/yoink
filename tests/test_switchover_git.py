@@ -268,6 +268,97 @@ def test_the_undo_waits_for_a_multi_source_application(argo: tuple[FakeAPI, Path
     assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"
 
 
+REFRESH = "argocd.argoproj.io/refresh"
+
+
+def annotations_of(api: FakeAPI, group: str, resource: str, namespace: str, name: str) -> dict[str, str]:
+    obj = api.store.get(group, resource, namespace, name) or {}
+    return dict((obj.get("metadata") or {}).get("annotations") or {})
+
+
+def test_the_wait_for_an_application_asks_argo_cd_to_refresh_it(argo: tuple[FakeAPI, Path], origin: Path) -> None:
+    """Argo CD looks at the repository only every few minutes: once the branch holds the change, the action asks for a
+    refresh of the Application it waits for (argocd.argoproj.io/refresh, which Argo CD removes when it refreshed)."""
+    api, _ = argo
+    application(api, {"status": "Synced", "revision": git(origin, "rev-parse", "main")})
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    assert annotations_of(api, "argoproj.io", "applications", "argocd", "cluster") == {REFRESH: "normal"}
+
+
+@pytest.mark.parametrize(("interval", "refreshes"), [(0, 3), (3600, 1)])
+def test_the_refresh_is_asked_for_again_while_the_wait_lasts(
+    argo: tuple[FakeAPI, Path], origin: Path, monkeypatch: pytest.MonkeyPatch, interval: int, refreshes: int
+) -> None:
+    api, _ = argo
+    application(api, {"status": "Synced", "revision": git(origin, "rev-parse", "main")})
+    monkeypatch.setattr(gc, "REFRESH_INTERVAL", interval)
+
+    def thrice(_timeout: float, attempt: Any, **_: Any) -> Any:
+        attempt()
+        attempt()
+        return attempt()
+
+    monkeypatch.setattr(gc, "wait", thrice)
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    patches = [c for c in api.store.calls if c.startswith("PATCH") and "/applications/cluster" in c]
+    assert len(patches) == refreshes
+
+
+def test_an_object_of_no_known_manager_is_only_read(env: tuple[FakeAPI, Path]) -> None:
+    api, _ = env
+    assert run(env, "run", *TEMPLATE) == 1
+    assert not any(c.startswith("PATCH") for c in api.store.calls)
+
+
+FLUX = [
+    *CORE_RESOURCES,
+    ("kustomize.toolkit.fluxcd.io", "v1", "kustomizations", "Kustomization", True, []),
+    ("source.toolkit.fluxcd.io", "v1", "gitrepositories", "GitRepository", True, []),
+]
+
+
+def test_the_wait_for_a_kustomization_asks_flux_to_reconcile_it_and_its_source(
+    env: tuple[FakeAPI, Path], origin: Path, tmp_path: Path
+) -> None:
+    """As flux reconcile kustomization --with-source does: reconcile.fluxcd.io/requestedAt on the GitRepository the
+    Kustomization reads, and on the Kustomization."""
+    for api in serve(FLUX, tmp_path / "flux-binding"):
+        api.store.add(
+            {
+                "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
+                "kind": "Kustomization",
+                "metadata": {"name": "apps", "namespace": "flux-system"},
+                "spec": {"sourceRef": {"kind": "GitRepository", "name": "config"}},
+                "status": {"lastAppliedRevision": "main@sha1:" + git(origin, "rev-parse", "main")},
+            }
+        )
+        api.store.add(
+            {
+                "apiVersion": "source.toolkit.fluxcd.io/v1",
+                "kind": "GitRepository",
+                "metadata": {"name": "config", "namespace": "flux-system"},
+            }
+        )
+        args = [
+            "run",
+            "--repository",
+            str(env[1]),
+            "--credentials",
+            str(api.binding),
+            "--path",
+            "apps/web.yaml",
+            "--timeout",
+            "0s",
+        ]
+        args += ["--wait-resource", "kustomize.toolkit.fluxcd.io/kustomizations", "--wait-namespace", "flux-system"]
+        args += ["--wait-name", "apps", "--revision-field", "status.lastAppliedRevision", *TEMPLATE]
+        assert gc.main(args) == 1
+        source = annotations_of(api, "source.toolkit.fluxcd.io", "gitrepositories", "flux-system", "config")
+        kustomization = annotations_of(api, "kustomize.toolkit.fluxcd.io", "kustomizations", "flux-system", "apps")
+        assert source.get("reconcile.fluxcd.io/requestedAt")
+        assert kustomization.get("reconcile.fluxcd.io/requestedAt")
+
+
 class Forge:
     """A forge's API on a local port, in GitLab's or GitHub's dialect: the review requests it holds, and every request it
     got with the token it was signed in with."""
