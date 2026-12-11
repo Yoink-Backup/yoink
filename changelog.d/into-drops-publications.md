@@ -1,0 +1,1 @@
+- An into of the PostgreSQL procedure that empties its store, on a retry or replacing, also drops the publications, languages and event triggers an earlier restore wrote, instead of failing on them in the next restore.

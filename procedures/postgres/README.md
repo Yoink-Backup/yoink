@@ -48,7 +48,8 @@ every other object the login owns in the store, which the earlier attempt wrote,
 another Restore claimed, or that holds relations without a claim, is refused, unless the Restore replaces what the store
 holds (`import.replace`, `$(restore.replace)`): then the first step drops every object of a kind a restore writes that
 the owner login owns in the store, except what a claim lists as owned before its restore and the schema `public`, and
-claims the store anew. Objects of other kinds stay, such as the default privileges a provisioner gives a reader in the
+claims the store anew. The kinds a restore writes are those of every catalog of a database with an owner, publications and
+languages among them. Objects of other kinds stay, such as the default privileges a provisioner gives a reader in the
 owner login's name, and so does every object of another role; a relation of another role refuses it all the same.
 
 !!! note

@@ -13,9 +13,10 @@
 -- it, except what a claim still lists as owned before its restore and the claim itself, then claims the store as an
 -- empty one. It refuses a target with relations of another role, which no restore as this login wrote.
 --
--- Every drop takes only the kinds of object a restore writes (schemas but public, relations, types, functions,
--- operators and their classes and families, collations, conversions, text search dictionaries and configurations,
--- extensions, large objects, statistics objects, foreign-data wrappers and servers). The objects of any other kind that
+-- Every drop takes only the kinds of object a restore writes, those of every catalog of a database with an owner
+-- (schemas but public, relations, types, functions, operators and their classes and families, collations,
+-- conversions, text search dictionaries and configurations, extensions, large objects, statistics objects, foreign-data
+-- wrappers and servers, languages, publications and event triggers). The objects of any other kind that
 -- the login owns stay, as a deploy or provisioner made them in the login's name, such as the default privileges it
 -- gives a reader: a restore writes none of them, and no DROP takes them.
 SET LOCAL yoink.restore TO :'restore';
@@ -32,7 +33,8 @@ DECLARE
     'pg_catalog.pg_operator', 'pg_catalog.pg_opclass', 'pg_catalog.pg_opfamily', 'pg_catalog.pg_collation',
     'pg_catalog.pg_conversion', 'pg_catalog.pg_ts_dict', 'pg_catalog.pg_ts_config', 'pg_catalog.pg_extension',
     'pg_catalog.pg_largeobject', 'pg_catalog.pg_statistic_ext', 'pg_catalog.pg_foreign_data_wrapper',
-    'pg_catalog.pg_foreign_server']::regclass[];
+    'pg_catalog.pg_foreign_server', 'pg_catalog.pg_language', 'pg_catalog.pg_publication',
+    'pg_catalog.pg_event_trigger']::regclass[];
   -- the objects the drop below leaves, as <classid>:<objid>
   keep text[] := '{}';
   emptying boolean := false;
