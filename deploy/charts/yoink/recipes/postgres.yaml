@@ -70,9 +70,15 @@ procedureCatalog:
             -- attempt of the same Restore drops every other object the login owns here, all of which the earlier attempt wrote,
             -- and keeps the claim. The comparing steps leave the schema out, and the into's last step drops it.
             --
-            -- A Restore that replaces drops every object the login owns here, whatever Restore or app wrote it, except those a
-            -- claim still lists as owned before its restore, and the claim itself, then claims the store as an empty one. It
-            -- refuses a target with relations of another role, which no restore as this login wrote.
+            -- A Restore that replaces drops every object the login owns here that a restore writes, whatever Restore or app wrote
+            -- it, except what a claim still lists as owned before its restore and the claim itself, then claims the store as an
+            -- empty one. It refuses a target with relations of another role, which no restore as this login wrote.
+            --
+            -- Every drop takes only the kinds of object a restore writes (schemas but public, relations, types, functions,
+            -- operators and their classes and families, collations, conversions, text search dictionaries and configurations,
+            -- extensions, large objects, statistics objects, foreign-data wrappers and servers). The objects of any other kind that
+            -- the login owns stay, as a deploy or provisioner made them in the login's name, such as the default privileges it
+            -- gives a reader: a restore writes none of them, and no DROP takes them.
             SET LOCAL yoink.restore TO :'restore';
             SET LOCAL yoink.replace TO :'replace';
             DO $$
@@ -82,6 +88,12 @@ procedureCatalog:
               login oid := (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user);
               db oid := (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database());
               claimed text;
+              -- the kinds of object a restore writes, which alone the drop below takes
+              droppable regclass[] := ARRAY['pg_catalog.pg_namespace', 'pg_catalog.pg_class', 'pg_catalog.pg_type', 'pg_catalog.pg_proc',
+                'pg_catalog.pg_operator', 'pg_catalog.pg_opclass', 'pg_catalog.pg_opfamily', 'pg_catalog.pg_collation',
+                'pg_catalog.pg_conversion', 'pg_catalog.pg_ts_dict', 'pg_catalog.pg_ts_config', 'pg_catalog.pg_extension',
+                'pg_catalog.pg_largeobject', 'pg_catalog.pg_statistic_ext', 'pg_catalog.pg_foreign_data_wrapper',
+                'pg_catalog.pg_foreign_server']::regclass[];
               -- the objects the drop below leaves, as <classid>:<objid>
               keep text[] := '{}';
               emptying boolean := false;
@@ -115,6 +127,7 @@ procedureCatalog:
               IF replacing THEN
                 emptying := true;
               END IF;
+
               IF emptying THEN
                 -- the earlier attempt and the apps wrote as this login alone: a relation of another role is someone else's, and stays
                 IF EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -128,6 +141,7 @@ procedureCatalog:
                   SELECT s.classid, s.objid INTO victim FROM pg_catalog.pg_shdepend s
                   WHERE s.dbid = db AND s.refclassid = 'pg_catalog.pg_authid'::regclass AND s.refobjid = login AND s.deptype = 'o'
                     AND NOT (s.classid::text || ':' || s.objid::text) = ANY (keep)
+                    AND s.classid = ANY (droppable)
                     -- the schema public stays, which a dump does not create: what it holds goes
                     AND NOT (s.classid = 'pg_catalog.pg_namespace'::regclass AND s.objid IS NOT DISTINCT FROM to_regnamespace('public')::oid)
                     AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d WHERE d.classid = s.classid AND d.objid = s.objid AND d.deptype IN ('e', 'i'))

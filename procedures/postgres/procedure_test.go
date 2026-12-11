@@ -416,6 +416,8 @@ SET ROLE amy;
 GRANT CONNECT ON DATABASE shop TO :"auditor";
 RESET ROLE;
 CREATE ROLE "web owner" LOGIN PASSWORD :'password';
+-- the web store's reader, whose default privileges the store's provisioner gives as the owner login
+CREATE ROLE web_reader NOLOGIN;
 CREATE DATABASE web OWNER "web owner";
 REVOKE ALL ON DATABASE web FROM PUBLIC;
 CREATE ROLE restore LOGIN;
@@ -471,6 +473,9 @@ INSERT INTO migrations VALUES (1), (2);
 	owned := map[string]map[string]string{"targetOwner": web}
 	// a function the store's owner made before: no relation, so the store counts as empty, and not the Restore's to remove
 	l.query(web, "CREATE FUNCTION kept() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+	// the provisioner's default privileges for the store's reader, owned by the owner login: a default ACL, which no
+	// restore writes and none may drop
+	l.query(web, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO web_reader")
 	first, second := intoRun(point, "shop", "move"), intoRun(point, "shop", "move-2")
 	// an attempt that ends after its restore, as when a later check fails, leaves the store full
 	first.work = l.scratch("into-attempt")
@@ -519,6 +524,9 @@ INSERT INTO migrations VALUES (1), (2);
 		t.Fatal(err)
 	}
 	expect(t, l.query(web, "SELECT count(*), to_regclass('written_by_the_app') IS NULL, to_regnamespace('yoink_into') IS NULL FROM items"), "2|t|t")
+	// the provisioner's default privileges for the reader stay, a kind of object no restore writes; the owner's function,
+	// which a restore could have written, goes with what the restores wrote
+	expect(t, l.query(web, "SELECT (SELECT count(*) FROM pg_default_acl WHERE pg_get_userbyid(defaclrole) = 'web owner'), to_regproc('kept') IS NULL"), "1|t")
 	// a replacing Restore stopped after its restore is replaced alike by the next one
 	interrupted := intoRun(point, "shop", "rerun-2")
 	interrupted.scalars["restore.replace"] = "true"

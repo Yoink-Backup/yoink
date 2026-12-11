@@ -33,7 +33,7 @@ files in `/work`. The phases of the current procedure, `postgres-logical-v2`:
 | verify | `pg_dump` | Reads the copy |
 | | `pg_restore`, `pg_dump`, `psql -f metadata.sql` | Write the schema-only tables of contents and scripts of the point's archive (its table of contents alone, `stdin: {partial: true}`) and of the copy's, and the copy's metadata, each to `/work` |
 | | `compare.py verify` | Compares relations, extensions and privileges (each ACL entry's grants in any order, owner comments aside) and the metadata |
-| into | `psql -f into.sql` | Claims an empty store for the Restore, or empties what an earlier attempt of the same Restore wrote, and refuses every other store with relations; a replacing Restore (`$(restore.replace)`, a switchover rerun's) drops every object the owner login owns there first |
+| into | `psql -f into.sql` | Claims an empty store for the Restore, or empties what an earlier attempt of the same Restore wrote, and refuses every other store with relations; a replacing Restore (`$(restore.replace)`, a switchover rerun's) drops every object of a kind a restore writes that the owner login owns there first |
 | | `pg_restore --single-transaction --no-owner --no-acl` | Restores into the store as its owner |
 | | `pg_restore`, `pg_dump` | Write the tables of contents and data-only dumps of the point and the store, without the claim |
 | | `compare.py contents` | Checks the relations, every table's rows and every sequence's value and reports how many matched |
@@ -46,9 +46,10 @@ Restore by its namespace and name (`$(restore.namespace)` and `$(restore.name)`)
 before the restore. When a failed Restore is made anew under the same name, as a switchover does, its first step drops
 every other object the login owns in the store, which the earlier attempt wrote, and restores again. A store that
 another Restore claimed, or that holds relations without a claim, is refused, unless the Restore replaces what the store
-holds (`import.replace`, `$(restore.replace)`): then the first step drops every object the owner login owns in the
-store, except what a claim lists as owned before its restore and the schema `public`, and claims the store anew. A
-relation of another role refuses it all the same.
+holds (`import.replace`, `$(restore.replace)`): then the first step drops every object of a kind a restore writes that
+the owner login owns in the store, except what a claim lists as owned before its restore and the schema `public`, and
+claims the store anew. Objects of other kinds stay, such as the default privileges a provisioner gives a reader in the
+owner login's name, and so does every object of another role; a relation of another role refuses it all the same.
 
 !!! note
     No captured name ever reaches SQL text: `bootstrap.py` hands the captured values to the server as one
