@@ -64,7 +64,7 @@ func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheO
 	if cacheOnly {
 		return nil, errors.New("manifest has no matching cached content")
 	}
-	data, err := s.client.Get(ctx, key, "", tag, 4<<20)
+	data, err := s.client.Get(ctx, key, "", tag, repository.MaxManifest)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errManifestRead, err)
 	}
@@ -134,6 +134,11 @@ func (s *pointListing) observe(ctx context.Context, p *bucketPoll, previous *buc
 			p.latest[key] = api.VisiblePoint{Run: b.Run, State: state}
 		}
 		if err != nil {
+			if !cacheOnly {
+				// it turns the location's reader_up to 0: say which point and why
+				s.reader.Log.Warn("point not read", "location", s.location.Name, "bucket", s.bucket,
+					"dataSet", b.DataSet.String(), "run", b.Run, "error", err.Error())
+			}
 			// A service outage limits fallback to the cached candidate. A key-specific
 			// failure still permits an independent read of an older run after a restart.
 			complete = false

@@ -372,7 +372,7 @@ func (c *Copier) copyFrom(ctx context.Context, cp placement.Copy, dst *listing, 
 			return Result{Waiting: 1}, nil
 		}
 	}
-	data, err := s.l.client.Get(ctx, key, "", "", 4<<20)
+	data, err := s.l.client.Get(ctx, key, "", "", repository.MaxManifest)
 	if err != nil {
 		return Result{Failed: 1}, err
 	}
@@ -461,7 +461,7 @@ func (l *listing) manifest(ctx context.Context, key string) (*repository.Manifes
 	if m, ok := l.manifests[key]; ok {
 		return m, nil
 	}
-	data, err := l.client.Get(ctx, key, "", "", 4<<20)
+	data, err := l.client.Get(ctx, key, "", "", repository.MaxManifest)
 	if err != nil {
 		return nil, err
 	}
