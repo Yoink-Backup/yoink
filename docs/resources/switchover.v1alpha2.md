@@ -37,7 +37,7 @@ The run as it ran: its plan, clusters, outcome and points, and its phases and st
 | `spec.phases[].steps[].name` | string | The step's name in its phase. Required. |
 | `spec.phases[].steps[].outputs` | map of string | Its plain outputs. |
 | `spec.phases[].steps[].state` | string | How the step ended or stands, such as Succeeded, Failed, Skipped, Undone or Interrupted. Required. |
-| `spec.phases[].steps[].type` | string | The step's type: action, procedure, data, backup or confirm. Required. |
+| `spec.phases[].steps[].type` | string | The step's type: action, procedure, data, backup, confirm or reset. Required. |
 | `spec.plan` | string | The SwitchoverPlan's name. Required. |
 | `spec.planDigest` | string | The SHA-256 of the plan the run ran. |
 | `spec.points` | map of string | The points the run took, by data set. |

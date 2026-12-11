@@ -48,7 +48,7 @@ func kindProblems(b *Bundle, s v1alpha2.SwitchoverPlanStep) []string {
 		if s.Action == "restore" {
 			return []string{"kind check: a procedure step of the action restore changes the target"}
 		}
-	case "data", "backup", "confirm":
+	case "data", "backup", "confirm", "reset":
 		return []string{fmt.Sprintf("kind check: a %s step changes something", s.Type)}
 	}
 	return nil

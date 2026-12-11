@@ -351,8 +351,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -489,10 +489,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -593,8 +593,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -731,10 +731,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -834,8 +834,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -972,10 +972,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1075,8 +1075,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1213,10 +1213,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1316,8 +1316,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1454,6 +1454,15 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
+                            rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
+                          - message: 'A procedure step of the action restore changes
+                              the target: it is no check.'
+                            rule: '!has(self.kind) || self.kind != ''check'' || self.type
+                              != ''procedure'' || !has(self.action) || self.action
+                              != ''restore'''
                         maxItems: 32
                         type: array
                     required:
@@ -1545,6 +1554,17 @@ spec:
                               required:
                               - actionRef
                               type: object
+                            kind:
+                              description: |-
+                                Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
+                                failed check with the checks after it and stops before the next step that may change something. Unset: check for
+                                an action step whose action is readOnly and for a procedure step of the action verify, change for every other
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
+                              enum:
+                              - check
+                              - change
+                              type: string
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -1677,10 +1697,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1780,8 +1800,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1918,10 +1938,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -2021,8 +2041,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -2159,10 +2179,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -2262,8 +2282,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -2400,10 +2420,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -2503,8 +2523,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -2641,10 +2661,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type

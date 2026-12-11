@@ -217,6 +217,8 @@ spec:
             - coordinator
             - {{ printf "--cluster=%s" (required "cluster.name" $.Values.cluster.name) | quote }}
             - {{ printf "--journal=%s" $journal | quote }}
+            # where the restore hold's parameter object lies (templates/restore-hold.yaml)
+            - {{ printf "--restore-hold-namespace=%s" $.Release.Namespace | quote }}
             - {{ printf "--image=%s" $image | quote }}
             - {{ printf "--broker=%s" (include "yoink.brokerURL" $) | quote }}
             {{- if $.Values.reader.enabled }}

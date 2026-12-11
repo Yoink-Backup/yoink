@@ -2,6 +2,7 @@ package chart
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -195,4 +196,45 @@ func as(t *testing.T, config *rest.Config, user string) dynamic.Interface {
 		t.Fatal(err)
 	}
 	return client
+}
+
+// coordinatorArgs are the arguments of the coordinator's container.
+func coordinatorArgs(t *testing.T, objects []object) []any {
+	t.Helper()
+	args, _ := dig(named(t, objects, "Deployment", "yoink-coordinator"), "spec", "template", "spec", "containers", 0, "args").([]any)
+	return args
+}
+
+// The coordinator reads the restore hold's parameter object where the chart renders it, in the release's namespace,
+// not in its journal's.
+func TestTheCoordinatorReadsTheRestoreHoldWhereTheChartRendersIt(t *testing.T) {
+	objects := render(t, "switchover.holdNamespaces={shop}")
+	params := named(t, objects, "ConfigMap", "yoink-restore-hold")
+	want := "--restore-hold-namespace=" + dig(params, "metadata", "namespace").(string)
+	if args := coordinatorArgs(t, objects); !slices.Contains(args, any(want)) {
+		t.Fatalf("the coordinator's arguments %v lack %s", args, want)
+	}
+}
+
+// switchover.drillTarget declares the cluster a drill target: the ConfigMap yoink-drill-target in the release's
+// namespace names the cluster, which a switchover rerun reads, and the coordinator runs with --drill-target, which lets
+// an into replace what a held store holds. Without the value the chart renders neither.
+func TestADrillTargetDeclaresItselfWithItsClusterName(t *testing.T) {
+	objects := render(t)
+	for _, o := range objects {
+		if dig(o, "metadata", "name") == "yoink-drill-target" {
+			t.Fatal("the chart declares a drill target without switchover.drillTarget")
+		}
+	}
+	if slices.Contains(coordinatorArgs(t, objects), any("--drill-target")) {
+		t.Fatal("the coordinator runs as a drill target without switchover.drillTarget")
+	}
+	objects = render(t, "switchover.drillTarget=true")
+	declared := named(t, objects, "ConfigMap", "yoink-drill-target")
+	if dig(declared, "metadata", "namespace") != "yoink" || dig(declared, "data", "cluster") != "lab" {
+		t.Fatalf("the declaration %v", declared)
+	}
+	if !slices.Contains(coordinatorArgs(t, objects), any("--drill-target")) {
+		t.Fatalf("the coordinator's arguments %v lack --drill-target", coordinatorArgs(t, objects))
+	}
 }

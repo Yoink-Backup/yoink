@@ -65,7 +65,7 @@ spec:
 	}
 }
 
-// A step marked as a check changes nothing, as the API server checks it: a data, backup or confirm step and a procedure
+// A step marked as a check changes nothing, as the API server checks it: a data, backup, confirm or reset step and a procedure
 // step of the action restore are never a check, and a readOnly action has no undo.
 func TestACheckChangesNothing(t *testing.T) {
 	v, s := validator(t, "backup.yoink-backup.org_switchoverplans.yaml")
@@ -96,8 +96,9 @@ spec:
 		}
 	}
 	for step, want := range map[string]string{
-		"{name: x, type: data, kind: check}":                                     "A data, backup or confirm step changes something",
-		"{name: x, type: confirm, message: go, kind: check}":                     "A data, backup or confirm step changes something",
+		"{name: x, type: data, kind: check}":                                     "A data, backup, confirm or reset step changes something",
+		"{name: x, type: confirm, message: go, kind: check}":                     "A data, backup, confirm or reset step changes something",
+		"{name: x, type: reset, kind: check}":                                    "A data, backup, confirm or reset step changes something",
 		"{name: x, type: procedure, dataSet: a/b, action: restore, kind: check}": "A procedure step of the action restore changes the target",
 	} {
 		if err := validate(t, v, s, plan(step)); !strings.Contains(err, want) {

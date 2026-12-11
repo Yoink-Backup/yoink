@@ -77,7 +77,7 @@ func (r intoRun) reconcile() {
 		r.t.Fatal(err)
 	}
 	runner := r.e.runner()
-	runner.Catalogs, runner.DrillTarget = r.cat, r.drillTarget
+	runner.Catalogs, runner.DrillTarget, runner.HoldNamespace = r.cat, r.drillTarget, testHoldNamespace
 	if err := runner.ReconcileRestore(r.t.Context(), b); err != nil {
 		r.t.Fatal(err)
 	}
@@ -368,6 +368,9 @@ func TestAnIntoFromAnUnusableImportFailsBeforeItFetches(t *testing.T) {
 	}
 }
 
+// testHoldNamespace is the platform's namespace, where the restore hold's parameter object lies: not the journal's.
+const testHoldNamespace = "yoink"
+
 // replacingImportEnv is importEnv whose Restore replaces what the DataSet's own store holds (spec.import.replace),
 // with the restore hold keeping the namespaces held.
 func replacingImportEnv(t *testing.T, held string) (*env, *unstructured.Unstructured, catalogs) {
@@ -381,10 +384,10 @@ func replacingImportEnv(t *testing.T, held string) (*env, *unstructured.Unstruct
 		t.Fatal(err)
 	}
 	if held != "" {
-		hold := object("v1", "ConfigMap", testJournal, RestoreHold, nil)
+		hold := object("v1", "ConfigMap", testHoldNamespace, RestoreHold, nil)
 		delete(hold.Object, "spec")
 		hold.Object["data"] = map[string]any{"namespaces": held}
-		if _, err := e.platform.Resource(ConfigMaps).Namespace(testJournal).Create(t.Context(), hold, metav1.CreateOptions{}); err != nil {
+		if _, err := e.platform.Resource(ConfigMaps).Namespace(testHoldNamespace).Create(t.Context(), hold, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -351,7 +351,7 @@ type SwitchoverPlanPhase struct {
 // +kubebuilder:validation:XValidation:rule=`self.type != 'backup' || has(self.dataSets)`,message=`A backup step names its data sets.`
 // +kubebuilder:validation:XValidation:rule=`self.type != 'confirm' || has(self.message)`,message=`A confirm step says what the person confirms.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.where) || self.where == 'workstation' || has(self.namespace)`,message=`A step in a cluster names the namespace of its Pod.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || !(self.type in ['data', 'backup', 'confirm'])`,message=`A data, backup or confirm step changes something: it is no check.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || !(self.type in ['data', 'backup', 'confirm', 'reset'])`,message=`A data, backup, confirm or reset step changes something: it is no check.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || self.type != 'procedure' || !has(self.action) || self.action != 'restore'`,message=`A procedure step of the action restore changes the target: it is no check.`
 type SwitchoverPlanStep struct {
 	// The step's name, its own within the phase.
@@ -383,8 +383,8 @@ type SwitchoverPlanStep struct {
 	// Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
 	// failed check with the checks after it and stops before the next step that may change something. Unset: check for
 	// an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-	// step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-	// a check.
+	// step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+	// are never a check.
 	// +kubebuilder:validation:Enum=check;change
 	// +optional
 	Kind string `json:"kind,omitempty"`
@@ -757,7 +757,7 @@ type SwitchoverStepRecord struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +required
 	Name string `json:"name,omitempty"`
-	// The step's type: action, procedure, data, backup or confirm.
+	// The step's type: action, procedure, data, backup, confirm or reset.
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Type string `json:"type,omitempty"`

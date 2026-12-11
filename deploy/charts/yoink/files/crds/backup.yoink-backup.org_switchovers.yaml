@@ -145,7 +145,7 @@ spec:
                             type: string
                           type:
                             description: 'The step''s type: action, procedure, data,
-                              backup or confirm.'
+                              backup, confirm or reset.'
                             maxLength: 32
                             type: string
                         required:

@@ -355,7 +355,7 @@ func (r *Runner) replaceRefused(ctx context.Context, namespace string, spec rest
 	if !r.DrillTarget {
 		return errors.New("an into replaces what its store holds only in a drill target, and this cluster is none (switchover.drillTarget)"), nil
 	}
-	held, err := RestoreHeld(ctx, r.Platform, r.Journal)
+	held, err := RestoreHeld(ctx, r.Platform, r.HoldNamespace)
 	if err != nil {
 		return nil, err
 	}
