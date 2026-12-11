@@ -30,6 +30,8 @@ func TestTheRulesOfASwitchoverPlan(t *testing.T) {
 		{strings.Replace(fresh, "mode: fresh", "mode: adopt", 1), "it takes the source's cluster name"},
 		{strings.Replace(strings.Replace(strings.Replace(fresh, "mode: fresh", "mode: adopt", 1), "cluster: cluster-b", "cluster: cluster-a", 1),
 			"    rollback:\n", "    discard:\n      steps: []\n    rollback:\n", 1), "Only a fresh switchover discards its target"},
+		{strings.Replace(strings.Replace(strings.Replace(fresh, "mode: fresh", "mode: adopt", 1), "cluster: cluster-b", "cluster: cluster-a", 1),
+			"    rollback:\n", "    reset:\n      steps: []\n    rollback:\n", 1), "Only a fresh switchover resets its target for a rerun"},
 		{strings.Replace(fresh, "          actionRef: forge-pipeline-await\n", "", 1), "An action step names its action"},
 		{strings.Replace(fresh, "          action: compare\n", "", 1), "A procedure step names its data set and the procedure's action"},
 		{strings.Replace(fresh, "          message: An exercise moves no traffic. Confirm to go on to the checks.\n", "", 1), "A confirm step says what the person confirms"},
@@ -63,7 +65,7 @@ spec:
 	}
 }
 
-// A step marked as a check changes nothing, as the API server checks it: a data, backup or confirm step and a procedure
+// A step marked as a check changes nothing, as the API server checks it: a data, backup, confirm or reset step and a procedure
 // step of the action restore are never a check, and a readOnly action has no undo.
 func TestACheckChangesNothing(t *testing.T) {
 	v, s := validator(t, "backup.yoink-backup.org_switchoverplans.yaml")
@@ -94,8 +96,9 @@ spec:
 		}
 	}
 	for step, want := range map[string]string{
-		"{name: x, type: data, kind: check}":                                     "A data, backup or confirm step changes something",
-		"{name: x, type: confirm, message: go, kind: check}":                     "A data, backup or confirm step changes something",
+		"{name: x, type: data, kind: check}":                                     "A data, backup, confirm or reset step changes something",
+		"{name: x, type: confirm, message: go, kind: check}":                     "A data, backup, confirm or reset step changes something",
+		"{name: x, type: reset, kind: check}":                                    "A data, backup, confirm or reset step changes something",
 		"{name: x, type: procedure, dataSet: a/b, action: restore, kind: check}": "A procedure step of the action restore changes the target",
 	} {
 		if err := validate(t, v, s, plan(step)); !strings.Contains(err, want) {

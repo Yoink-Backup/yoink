@@ -28,7 +28,7 @@ hosting must provide, the [resources](resources.md) pages list every field of ev
 | [External points](reference/external-points.md) | The list action, The policy, How a listing runs, Status and metrics, Restore, verify and release a copy |
 | [The archive API](reference/archive-api.md) | Synopsis, Who may do what, StepLogs, Recovery points, Downloads |
 | [Web status and API](reference/web-status-and-api.md) | Flags and chart values, Sign-in and the cluster's API, A fleet console, Pages, Live updates, Start and stop runs, The status JSON, Rights the console reads with |
-| [Switchover plans and runs](reference/switchover-plans.md) | Commands, Phases, Step types, Step fields, Bindings, The `objects` settings, Problems the review reports, The journal, Confirmations, The check that a target is gone, The restore hold |
+| [Switchover plans and runs](reference/switchover-plans.md) | Commands, Phases, Step types, Step fields, Bindings, The `objects` settings, Problems the review reports, The journal, Confirmations, Reruns, The check that a target is gone, The restore hold |
 | [Offline status and restore](reference/offline-restore.md) | Synopsis, Stores, Keys, What status does, What restore does, Limits |
 | [Offline replay](reference/replay.md) | Synopsis, What a step runs in, What a replay does, The report, The target, One action, Current declarations, Images and the program |
 | [Recovery assets and bundles](reference/recovery-assets.md) | Retained asset approvals, Runtime acquisition in the cluster, Recovered procedure images, Recovery bundles |

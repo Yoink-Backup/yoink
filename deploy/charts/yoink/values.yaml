@@ -162,6 +162,11 @@ switchover:
   # released them in the namespace's annotation yoink-backup.org/store-servers-released. Their workloads and
   # ReplicaSets are admitted, so that their controllers keep trying to start the Pods.
   holdWaitingDataSets: []
+  # Whether this cluster is a drill target: a cluster a switchover drill builds and fills from another cluster's points,
+  # and whose held stores a rerun of the drill (yoink --offline switchover rerun) may reset. Set it only on a cluster
+  # that serves nobody. It renders the ConfigMap yoink-drill-target, naming the cluster, which a rerun requires, and lets
+  # the coordinator replace what a store of a held namespace holds (a Restore's spec.import.replace).
+  drillTarget: false
 
 # External points: recovery points someone else makes, such as a provider's snapshots, which the platform lists,
 # and never counts as a backup. namespace is the platform's namespace for them, which this chart creates: the

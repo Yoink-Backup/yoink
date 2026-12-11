@@ -610,7 +610,8 @@ type ProcedureActions struct {
 	Inspect []ProcedureInspectStep `json:"inspect,omitempty"`
 	// The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target
 	// store through intoBindings. They read the Restore's $(restore.namespace) and $(restore.name), which a Restore made
-	// anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote.
+	// anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote, and
+	// $(restore.replace), true when the Restore replaces what the store holds (spec.import.replace) and false otherwise.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic

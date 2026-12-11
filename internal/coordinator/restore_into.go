@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -72,6 +73,11 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 		imp, err := r.usableImport(ctx, restore.GetNamespace(), spec)
 		if err != nil {
 			return r.restoreError(ctx, restore, status, err)
+		}
+		if refused, err := r.replaceRefused(ctx, restore.GetNamespace(), spec); err != nil {
+			return r.restoreError(ctx, restore, status, err)
+		} else if refused != nil {
+			return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, refused))
 		}
 		point = spec.Import.Point
 		ns, name, _ := strings.Cut(spec.Import.DataSet, "/")
@@ -302,6 +308,7 @@ func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructur
 		// what an earlier attempt of the same request wrote into the target
 		scalars := PointOutputScalars(declared.Outputs)
 		scalars["restore.namespace"], scalars["restore.name"] = ns, restore.GetName()
+		scalars["restore.replace"] = strconv.FormatBool(spec.Import.Replace)
 		request["scalars"] = scalars
 		if action.Stdin != nil {
 			artifact := proc.Artifacts[action.Stdin.Artifact]
@@ -336,6 +343,26 @@ func groupSettled(status restoreStatus, phase string, g stepGroupRange) bool {
 		}
 	}
 	return true
+}
+
+// replaceRefused says why an into from an import may not replace what its store holds (spec.import.replace): in a
+// cluster that is no drill target (DrillTarget), or in a namespace that the restore hold does not keep, whose apps may
+// be serving from the store. Nil for an into that replaces nothing or may replace; err when the hold cannot be read.
+func (r *Runner) replaceRefused(ctx context.Context, namespace string, spec restoreSpec) (refused, err error) {
+	if !spec.Import.Replace {
+		return nil, nil
+	}
+	if !r.DrillTarget {
+		return errors.New("an into replaces what its store holds only in a drill target, and this cluster is none (switchover.drillTarget)"), nil
+	}
+	held, err := RestoreHeld(ctx, r.Platform, r.HoldNamespace)
+	if err != nil {
+		return nil, err
+	}
+	if !held[namespace] {
+		return fmt.Errorf("an into replaces what its store holds only in a namespace the restore hold keeps, and it keeps no %s (switchover.holdNamespaces)", namespace), nil
+	}
+	return nil, nil
 }
 
 // usableImport reads the import an into from another cluster's backups names and checks that it still serves: it

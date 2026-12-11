@@ -14,12 +14,12 @@ AWS_SESSION_TOKEN. Requests are signed with AWS Signature Version 4 and address 
       (64 MiB) into the scratch directory, a larger one twice, its SHA-256 first and then into the archive as it
       streams, so the scratch directory holds no more than twice the workers' small objects however large the bucket.
       The same version always makes the same member, so the platform's chunks find what the previous point holds.
-  restore [--existing] [--sample-objects <n>] [--sample-bytes <n>] [--written <file>]
+  restore [--existing] [--sample-objects <n>] [--sample-bytes <n>] [--written <file>] [--replace true|false]
       reads that archive from standard input, checks every object against its index and its SHA-256, and writes the
       objects with their metadata under their keys into S3_BUCKET: every object, or with a sample limit the objects
       in the order of their keys' SHA-256 within that many objects and bytes. It creates the bucket first, or with
-      --existing requires an existing one. It never writes over an object: the bucket must be empty. The written keys go
-      to the file, {"keys": [...]}.
+      --existing requires an existing one. It never writes over an object: the bucket must be empty, unless --replace
+      true deletes every object it holds first. The written keys go to the file, {"keys": [...]}.
   verify --written <file>
       reads that archive from standard input again and fails unless the bucket holds exactly the written keys, each
       with the archive's size, SHA-256 and metadata, then prints how many objects it checked.
@@ -236,6 +236,10 @@ class Bucket:
         except StatusError as e:
             if e.status != 409:  # noqa: PLR2004 the bucket exists already
                 raise
+
+    def delete(self, key: str) -> None:
+        """Deletes the object's current version; in a versioned bucket its earlier versions stay."""
+        self.call("DELETE", key)
 
     def keys(self) -> Iterator[str]:
         """Every key the bucket holds now (ListObjectsV2)."""
@@ -564,13 +568,18 @@ def restore(  # noqa: PLR0913 the archive, the bucket and how much to write
     max_bytes: int | None,
     part_size: int = PART_SIZE,
     single_limit: int = SINGLE_PUT_LIMIT,
+    replace: bool = False,
 ) -> list[str]:
-    """Writes the archive's objects (all, or a sample) into the bucket; returns the written keys."""
+    """Writes the archive's objects (all, or a sample) into the bucket; returns the written keys. A replacing restore
+    deletes every object the bucket holds first, instead of requiring it empty."""
     with tarfile.open(fileobj=source, mode="r|") as archive:
         _, objects = read_index(archive)
         chosen = sample(objects, max_objects, max_bytes)
         if not existing:
             bucket.create()
+        if replace:
+            for key in list(bucket.keys()):
+                bucket.delete(key)
         if next(bucket.keys(), None) is not None:
             raise StepError(f"bucket {bucket.name} holds objects: a restore writes only into an empty bucket")
         written = []
@@ -639,6 +648,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--sample-objects", type=int)
     r.add_argument("--sample-bytes", type=int)
     r.add_argument("--written")
+    r.add_argument("--replace", choices=["true", "false"], default="false")
     v = sub.add_parser("verify")
     v.add_argument("--written", required=True)
     sub.add_parser("list")
@@ -658,7 +668,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"captured {count} objects of bucket {bucket.name}", file=sys.stderr)
         elif args.command == "restore":
             keys = restore(
-                bucket, sys.stdin.buffer, existing=args.existing, max_objects=args.sample_objects, max_bytes=args.sample_bytes
+                bucket,
+                sys.stdin.buffer,
+                existing=args.existing,
+                max_objects=args.sample_objects,
+                max_bytes=args.sample_bytes,
+                replace=args.replace == "true",
             )
             if args.written:
                 with Path(args.written).open("x", encoding="utf-8") as f:

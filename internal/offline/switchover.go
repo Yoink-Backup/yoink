@@ -20,16 +20,16 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
-// switchoverCommand runs one switchover command (internal/switchover): plan, run, status, rollback, retire, discard or
-// abandon.
+// switchoverCommand runs one switchover command (internal/switchover): plan, run, rerun, status, rollback, retire,
+// discard or abandon.
 func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usageError{errors.New("switchover needs a command: plan, run, status, rollback, retire, discard or abandon")}
+		return usageError{errors.New("switchover needs a command: plan, run, rerun, status, rollback, retire, discard or abandon")}
 	}
 	switch args[0] {
 	case "plan":
 		return e.switchoverPlan(ctx, args[1:])
-	case "run", "rollback", "retire", "discard", "abandon":
+	case "run", "rerun", "rollback", "retire", "discard", "abandon":
 		return e.switchoverRun(ctx, args[0], args[1:])
 	case "status":
 		return e.switchoverStatus(args[1:])
@@ -96,10 +96,10 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	var plans, bundles stringList
 	fs.Var(&plans, "plan", "a file of the plan, its actions, runtimes and binding formats (repeatable)")
 	in := fs.String("in", "", "the run's private directory on an encrypted disk: empty for a new run, the run's to resume")
-	until := fs.String("until", "", "the last phase to run (provision, restore, precheck, freeze, activate or verify)")
+	until := fs.String("until", "", "the last phase to run (provision, reset in a rerun's attempt, restore, precheck, freeze, activate or verify)")
 	binds, confirms, resolves := pairs{}, pairs{}, pairs{}
 	fs.Var(binds, "bind", "<binding>=<directory of key files>: a binding of the plan (repeatable)")
-	fs.Var(confirms, "confirm", "<phase>.<step>=<phrase>: a confirmation given ahead, for a run another tool drives (repeatable)")
+	fs.Var(confirms, "confirm", "<phase>.<step>=<phrase> (rerun=<phrase> for a rerun's): a confirmation given ahead, for a run another tool drives (repeatable)")
 	fs.Var(resolves, "resolve", "<phase>.<step>=done|redo: whether an interrupted step that cannot tell took effect (repeatable)")
 	fs.Var(&bundles, "bundle", "an OCI layout of the recovery bundle, tried before any registry (repeatable, in order)")
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
@@ -114,7 +114,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	switch command {
 	case "abandon":
 		leaveEffects = fs.Bool("leave-effects", false, "abandon a run whose actions' effects no undo took back, and record them")
-	case "run":
+	case "run", "rerun":
 		keepGoing = fs.Bool("keep-going", false, "go on past a failed check with the checks after it, up to the next step that may change something, and name every failure at the end")
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 || *in == "" {
@@ -146,7 +146,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		Bundle: b, Dir: *in, Until: *until, Build: e.Version, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
 		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
 		Resolve: resolves, AcceptPlanChange: *accept, KeepGoing: keepGoing != nil && *keepGoing, Command: command, Records: switchover.KubernetesRecords{},
-		Compat: switchover.KubernetesCompat{Version: e.Version},
+		Compat: switchover.KubernetesCompat{Version: e.Version}, DrillTarget: switchover.KubernetesDrillTarget{},
 	}
 	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
 	if *catalog != "" {
@@ -176,6 +176,8 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		err = run.Discard(ctx)
 	case "abandon":
 		err = run.Abandon(ctx, *leaveEffects)
+	case "rerun":
+		err = run.Rerun(ctx)
 	default:
 		err = run.Run(ctx)
 	}
@@ -249,6 +251,16 @@ func (e *Env) switchoverStatus(args []string) error {
 	}
 	for _, b := range j.Builds {
 		fmt.Fprintf(e.Out, "build %s from %s\n", b.Build, b.From.Format(time.RFC3339))
+	}
+	for _, a := range j.Attempts {
+		undone := "its undo incomplete"
+		if a.Undone {
+			undone = "undone"
+		}
+		fmt.Fprintf(e.Out, "attempt %d: %s, closed %s, %s\n", a.Attempt, a.Outcome, a.Closed.Format(time.RFC3339), undone)
+	}
+	if j.Attempt > 1 {
+		fmt.Fprintf(e.Out, "attempt %d:\n", j.Attempt)
 	}
 	for _, p := range j.Phases {
 		fmt.Fprintf(e.Out, "%s: %s\n", p.Name, p.State)

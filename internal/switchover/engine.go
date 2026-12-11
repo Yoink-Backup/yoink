@@ -45,7 +45,7 @@ type Options struct {
 	// binding from a step that failed, stops before the next step that may change something, and ends Failed with an
 	// error that names every failure. A step that may change something still ends the run when it fails.
 	KeepGoing bool
-	// Command is the command the run is opened for: run (or empty), rollback, retire, discard or abandon. A rollback and
+	// Command is the command the run is opened for: run (or empty), rerun, rollback, retire, discard or abandon. A rollback and
 	// a discard run no step of the run again, so they may take a plan that changed in steps that completed (checkPlan);
 	// an abandon runs no step at all and takes the plan of the run's name as it is.
 	Command string
@@ -59,6 +59,9 @@ type Options struct {
 	Compat CompatChecker
 	// Records writes the run's Switchover into its target when it ends; nil writes none.
 	Records RecordWriter
+	// DrillTarget tells whether the target declares itself the plan's drill target (KubernetesDrillTarget), which a
+	// rerun requires before it resets anything; nil refuses every rerun.
+	DrillTarget DrillTargetChecker
 	// Clusters builds the client a step in a cluster (where: target or source) uses; nil: KubernetesClusters.
 	Clusters Clusters
 	// PollInterval is how often a run looks at what it waits for in a cluster; 3 s when zero.
@@ -130,6 +133,8 @@ type Engine struct {
 	// keepGoing is Options.KeepGoing for Run; kept is what the run went on past
 	keepGoing bool
 	kept      keptGoing
+	// stepDirs are the directories of steps of a closed attempt whose undo runs now (attemptStepDir), instead of StepDir's
+	stepDirs map[StepRef]string
 }
 
 type bindingSource struct {
@@ -151,11 +156,12 @@ func Open(o Options) (*Engine, error) {
 	if info, err := os.Stat(o.Dir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("--in %s is no directory", o.Dir)
 	}
-	e := &Engine{o: o, bindings: map[string]bindingSource{}, images: map[string]string{}, leases: map[string]bool{}, compatible: map[string]bool{}}
+	e := &Engine{o: o, bindings: map[string]bindingSource{}, images: map[string]string{}, leases: map[string]bool{}, compatible: map[string]bool{},
+		stepDirs: map[StepRef]string{}}
 	j, err := ReadJournal(o.Dir)
 	switch {
-	case errors.Is(err, os.ErrNotExist) && o.Command == "abandon":
-		return nil, fmt.Errorf("--in %s holds no run to abandon", o.Dir)
+	case errors.Is(err, os.ErrNotExist) && (o.Command == "abandon" || o.Command == "rerun"):
+		return nil, fmt.Errorf("--in %s holds no run to %s", o.Dir, o.Command)
 	case errors.Is(err, os.ErrNotExist):
 		j = &Journal{Version: 1, ID: NewRunID(o.Now()), Mode: o.Bundle.Plan.Spec.Mode, Outcome: Running, Started: o.Now().UTC()}
 		j.Builds = []RunBuild{{Build: o.Build, From: o.Now().UTC()}}
@@ -210,11 +216,14 @@ func checkPlan(j *Journal, b *Bundle, accept bool, command string) error {
 		// an abandon runs no step: it needs the plan's bindings to reach the clusters, and the journal stays the run's
 		return nil
 	}
+	if command == "rerun" {
+		return checkRerunPlan(j, b, accept)
+	}
 	now, steps := phaseDigests(b), stepDigests(b)
 	var changed []string
 	var earlier []*StepRecord
 	for _, phase := range allPhases {
-		if now[phase] == j.Plan.Phases[phase] {
+		if unchangedPhase(j, b, now, phase) {
 			continue
 		}
 		p := j.findPhase(phase)
@@ -244,6 +253,51 @@ func checkPlan(j *Journal, b *Bundle, accept bool, command string) error {
 		}
 	}
 	j.Plan.Digest, j.Plan.Phases, j.Plan.Steps = b.Digest, now, steps
+	return nil
+}
+
+// unchangedPhase tells whether the plan's phase is as the journal records it; a journal of an older program records
+// no phase reset, which is unchanged while the plan has no step there.
+func unchangedPhase(j *Journal, b *Bundle, now map[string]string, phase string) bool {
+	recorded, ok := j.Plan.Phases[phase]
+	if !ok && len(PhaseSteps(b.Plan, phase)) == 0 {
+		return true
+	}
+	return now[phase] == recorded
+}
+
+// checkRerunPlan refuses, for a rerun, a plan that changed in a step of provision that took effect, as a run does, and
+// a plan that changed in the phases the rerun repeats unless the person accepts it: there it refuses only a change of
+// a step that succeeded and whose undo the rerun runs, as a rollback does. It changes nothing in the journal: the
+// rerun records the plan when it closes the attempt.
+func checkRerunPlan(j *Journal, b *Bundle, accept bool) error {
+	now, steps := phaseDigests(b), stepDigests(b)
+	var changed []string
+	for _, phase := range allPhases {
+		if unchangedPhase(j, b, now, phase) {
+			continue
+		}
+		p := j.findPhase(phase)
+		if p == nil || p.State == Pending {
+			changed = append(changed, phase)
+			continue
+		}
+		if j.Plan.Steps == nil {
+			return fmt.Errorf("the plan changed in the phase %s, which the run %s started: start a new run instead", phase, j.ID)
+		}
+		command := "run"
+		if slices.Contains(repeatedPhases, phase) {
+			command = "rollback"
+		}
+		inPhase, _, err := changedSteps(j, p, b, steps, command)
+		if err != nil {
+			return err
+		}
+		changed = append(changed, inPhase...)
+	}
+	if len(changed) > 0 && !accept {
+		return fmt.Errorf("the plan changed in %s since the run %s last ran: run again with --accept-plan-change to take it", strings.Join(changed, ", "), j.ID)
+	}
 	return nil
 }
 
@@ -373,11 +427,23 @@ func (e *Engine) Run(ctx context.Context) error {
 	if until == "" {
 		until = "verify"
 	}
-	if !slices.Contains(Phases, until) {
-		return fmt.Errorf("--until %s is none of %s", until, strings.Join(Phases, ", "))
+	order := e.runOrder()
+	if !slices.Contains(order, until) {
+		return fmt.Errorf("--until %s is none of %s", until, strings.Join(order, ", "))
 	}
-	e.begin("run", e.stepsLeft(Phases[:slices.Index(Phases, until)+1]...))
+	left := e.stepsLeft(order[:slices.Index(order, until)+1]...)
+	for _, a := range j.Attempts {
+		if !a.Undone {
+			// a rerun stopped before it took back the closed attempt's actions: their undo reaches what they reached
+			left = append(left, e.stepsOf()...)
+			break
+		}
+	}
+	e.begin("run", left)
 	if err := e.restoreProvided(); err != nil {
+		return err
+	}
+	if err := e.undoEarlierAttempts(ctx); err != nil {
 		return err
 	}
 	// a target that a step provided is left alone until a step reaches it: the run's next step may be what makes it
@@ -399,7 +465,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	j.Outcome = Running
 	e.keepGoing = e.o.KeepGoing
-	for _, phase := range Phases {
+	for _, phase := range order {
 		steps := PhaseSteps(e.o.Bundle.Plan, phase)
 		if steps != nil || phase != "freeze" {
 			if err := e.runPhase(ctx, phase, steps); err != nil {
@@ -990,12 +1056,12 @@ func (e *Engine) rollbackActions() []rollbackAction {
 }
 
 // writesIn is the API binding of the cluster a step's type writes Yoink!'s own objects in: a backup step's Backups in
-// the source, a data step's Restores and imports in the target; none for the other types.
+// the source, a data step's Restores and imports and a reset step's changes in the target; none for the other types.
 func writesIn(spec v1alpha2.SwitchoverPlanSpec, s v1alpha2.SwitchoverPlanStep) string {
 	switch s.Type {
 	case "backup":
 		return spec.Source.APIBinding
-	case "data":
+	case "data", "reset":
 		return spec.Target.APIBinding
 	}
 	return ""

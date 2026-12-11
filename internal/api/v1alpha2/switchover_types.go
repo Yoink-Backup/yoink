@@ -38,6 +38,7 @@ type SwitchoverPlanList struct {
 // +kubebuilder:validation:XValidation:rule=`self.mode != 'adopt' || self.target.cluster == self.source.cluster`,message=`An adopt switchover's target becomes the source: it takes the source's cluster name.`
 // +kubebuilder:validation:XValidation:rule=`self.mode != 'fresh' || !has(self.phases.freeze)`,message=`A fresh switchover freezes nothing: the source keeps running untouched.`
 // +kubebuilder:validation:XValidation:rule=`self.mode != 'adopt' || !has(self.phases.discard)`,message=`Only a fresh switchover discards its target: an adopt target is the source's successor.`
+// +kubebuilder:validation:XValidation:rule=`self.mode != 'adopt' || !has(self.phases.reset)`,message=`Only a fresh switchover resets its target for a rerun: an adopt target is the source's successor.`
 type SwitchoverPlanSpec struct {
 	// fresh: the target is a cluster of its own, built by its own configuration management; adopt: the target takes
 	// over the source's objects and external resources.
@@ -69,7 +70,7 @@ type SwitchoverPlanSpec struct {
 	// +optional
 	Data *SwitchoverPlanData `json:"data,omitempty"`
 	// The steps of each phase. A run takes provision, restore, precheck, freeze, activate and verify in order; retire,
-	// rollback and discard are commands of their own.
+	// rollback and discard are commands of their own, and a rerun takes reset before restore.
 	// +required
 	Phases SwitchoverPlanPhases `json:"phases"`
 }
@@ -152,7 +153,7 @@ type SwitchoverPlanBinding struct {
 // SwitchoverPlanOutputRef is a part of the SwitchoverPlan schema.
 type SwitchoverPlanOutputRef struct {
 	// The phase of the step.
-	// +kubebuilder:validation:Enum=provision;restore;precheck;freeze;activate;verify;retire;rollback;discard
+	// +kubebuilder:validation:Enum=provision;reset;restore;precheck;freeze;activate;verify;retire;rollback;discard
 	// +required
 	Phase string `json:"phase,omitempty"`
 	// The action step whose output it is.
@@ -303,6 +304,10 @@ type SwitchoverPlanPhases struct {
 	// Builds and readies the target.
 	// +optional
 	Provision *SwitchoverPlanPhase `json:"provision,omitempty"`
+	// fresh only: puts the provisioned target's held stores back for another attempt of the phases after provision;
+	// never part of run, a rerun takes it before restore.
+	// +optional
+	Reset *SwitchoverPlanPhase `json:"reset,omitempty"`
 	// Restores the objects and the data into the target.
 	// +optional
 	Restore *SwitchoverPlanPhase `json:"restore,omitempty"`
@@ -346,7 +351,7 @@ type SwitchoverPlanPhase struct {
 // +kubebuilder:validation:XValidation:rule=`self.type != 'backup' || has(self.dataSets)`,message=`A backup step names its data sets.`
 // +kubebuilder:validation:XValidation:rule=`self.type != 'confirm' || has(self.message)`,message=`A confirm step says what the person confirms.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.where) || self.where == 'workstation' || has(self.namespace)`,message=`A step in a cluster names the namespace of its Pod.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || !(self.type in ['data', 'backup', 'confirm'])`,message=`A data, backup or confirm step changes something: it is no check.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || !(self.type in ['data', 'backup', 'confirm', 'reset'])`,message=`A data, backup, confirm or reset step changes something: it is no check.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.kind) || self.kind != 'check' || self.type != 'procedure' || !has(self.action) || self.action != 'restore'`,message=`A procedure step of the action restore changes the target: it is no check.`
 type SwitchoverPlanStep struct {
 	// The step's name, its own within the phase.
@@ -356,8 +361,9 @@ type SwitchoverPlanStep struct {
 	Name string `json:"name,omitempty"`
 	// What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
 	// of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-	// sealed. confirm: a stop until a person confirms.
-	// +kubebuilder:validation:Enum=action;procedure;data;backup;confirm
+	// sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+	// put back for the next data step, which then replaces what it holds.
+	// +kubebuilder:validation:Enum=action;procedure;data;backup;confirm;reset
 	// +required
 	Type string `json:"type,omitempty"`
 	// Runs the step only while the source's API answers (sourceReachable) or only while it does not
@@ -377,8 +383,8 @@ type SwitchoverPlanStep struct {
 	// Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
 	// failed check with the checks after it and stops before the next step that may change something. Unset: check for
 	// an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-	// step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-	// a check.
+	// step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+	// are never a check.
 	// +kubebuilder:validation:Enum=check;change
 	// +optional
 	Kind string `json:"kind,omitempty"`
@@ -444,7 +450,7 @@ type SwitchoverPlanStep struct {
 	// +optional
 	Set map[string][]StringUpTo8192 `json:"set,omitempty"`
 
-	// The data step's pairs of spec.data.map, by source data set; all by default.
+	// The data or reset step's pairs of spec.data.map, by source data set; all by default.
 	// +kubebuilder:validation:MaxItems=256
 	// +optional
 	Select []string `json:"select,omitempty"`
@@ -751,7 +757,7 @@ type SwitchoverStepRecord struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +required
 	Name string `json:"name,omitempty"`
-	// The step's type: action, procedure, data, backup or confirm.
+	// The step's type: action, procedure, data, backup, confirm or reset.
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Type string `json:"type,omitempty"`

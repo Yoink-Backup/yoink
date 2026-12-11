@@ -487,7 +487,12 @@ func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, r
 		if len(s.Select) > 0 && !slices.Contains(s.Select, m.From) {
 			continue
 		}
-		request := dataRestore(e, ref, importName, m, len(pairs)+1)
+		replace := e.Attempt() > 1
+		if replace && !slices.Contains(e.ResetPairs(), m.From) {
+			// a later attempt's store holds what an earlier attempt and the target's apps wrote
+			return nil, fmt.Errorf("attempt %d restores %s, which no reset step of the attempt reset: its store holds what an earlier attempt wrote", e.Attempt(), m.From)
+		}
+		request := dataRestore(e, ref, importName, m, len(pairs)+1, replace)
 		namespace, name := request.GetNamespace(), request.GetName()
 		live, err := client.Resource(restores).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 		var point string
@@ -538,16 +543,22 @@ func (r *SwitchoverSteps) dataPoint(ctx context.Context, e *switchover.Engine, f
 	return r.pointID(ctx, plan.Source.Cluster, from, run, reader)
 }
 
-func dataRestore(e *switchover.Engine, ref switchover.StepRef, importName string, pair v1alpha2.SwitchoverPlanDataPair, ordinal int) *unstructured.Unstructured {
+// dataRestore is the Restore of a data step's pair: an into from the step's import, which replaces what the store holds
+// in a rerun's attempt (replace), whose reset step reset the pair.
+func dataRestore(e *switchover.Engine, ref switchover.StepRef, importName string, pair v1alpha2.SwitchoverPlanDataPair, ordinal int, replace bool) *unstructured.Unstructured {
 	runID := e.Journal.ID
 	ns, dataSet, _ := strings.Cut(pair.To, "/")
 	restore := objectName(runID, ref.Step, fmt.Sprint(ordinal))
+	imported := map[string]any{"name": importName, "dataSet": pair.From}
+	if replace {
+		imported["replace"] = true
+	}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": api.Group + "/v1alpha2", "kind": "Restore",
 		"metadata": map[string]any{"name": restore, "namespace": ns, "labels": map[string]any{"yoink-backup.org/switchover": runID}},
 		"spec": map[string]any{
 			"mode": api.ModeInto, "dataSetRef": map[string]any{"name": dataSet},
-			"import": map[string]any{"name": importName, "dataSet": pair.From},
+			"import": imported,
 			"reason": fmt.Sprintf("switchover %s from %s, step %s", runID, e.Bundle().Plan.Spec.Source.Cluster, ref),
 		},
 	}}

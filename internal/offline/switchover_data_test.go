@@ -2,6 +2,7 @@ package offline
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -36,9 +37,17 @@ type dataRig struct {
 	// running holds a source data set's Restore as Running for that many reads before it ends in its outcome
 	running map[string]int
 	events  []string
+	// bound are the run's bindings by name, each a directory of key files
+	bound map[string]string
 }
 
 func newDataRig(t *testing.T, outcome map[string]string) *dataRig {
+	t.Helper()
+	return newDataRigWith(t, outcome, nil)
+}
+
+// newDataRigWith is newDataRig whose fake API server lists the kinds of more resources too.
+func newDataRigWith(t *testing.T, outcome map[string]string, kinds map[schema.GroupVersionResource]string) *dataRig {
 	t.Helper()
 	b, err := switchover.Load([]string{"../switchover/testdata/fresh/plan.yaml", "../switchover/testdata/actions.yaml"})
 	if err != nil {
@@ -55,15 +64,17 @@ func newDataRig(t *testing.T, outcome map[string]string) *dataRig {
 			t.Fatal(err)
 		}
 	}
-	e, err := switchover.Open(switchover.Options{Bundle: b, Dir: t.TempDir(), Bind: map[string]string{
-		"targetApi": dir + "/target", "repositoryReader": dir + "/reader", "restoreMaster": dir + "/master"}})
+	bound := map[string]string{"targetApi": dir + "/target", "repositoryReader": dir + "/reader", "restoreMaster": dir + "/master"}
+	e, err := switchover.Open(switchover.Options{Bundle: b, Dir: t.TempDir(), Bind: bound})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &dataRig{e: e, imports: map[string]*unstructured.Unstructured{}, secrets: map[string]*unstructured.Unstructured{}, running: map[string]int{}}
-	r.client = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+	r := &dataRig{e: e, imports: map[string]*unstructured.Unstructured{}, secrets: map[string]*unstructured.Unstructured{}, running: map[string]int{}, bound: bound}
+	listed := map[schema.GroupVersionResource]string{
 		restores: "RestoreList", api.Imports: "ClusterBackupImportList", secrets: "SecretList", namespaces: "NamespaceList",
-		dataSets: "DataSetList", deployments: "DeploymentList", statefulSets: "StatefulSetList"})
+		dataSets: "DataSetList", deployments: "DeploymentList", statefulSets: "StatefulSetList"}
+	maps.Copy(listed, kinds)
+	r.client = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listed)
 	r.client.PrependReactor("create", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		obj := a.(k8stesting.CreateAction).GetObject().(*unstructured.Unstructured)
 		r.created = append(r.created, obj.GetKind()+" "+obj.GetNamespace()+"/"+obj.GetName())

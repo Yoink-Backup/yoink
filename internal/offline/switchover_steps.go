@@ -69,6 +69,8 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 		return r.backupStep(ctx, e, ref, s, rec)
 	case "data":
 		return r.dataStep(ctx, e, ref, s, rec)
+	case "reset":
+		return r.resetStep(ctx, e, ref, s, rec)
 	case "procedure":
 	default:
 		return fmt.Errorf("this program runs no %s step yet", s.Type)

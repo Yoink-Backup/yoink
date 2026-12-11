@@ -76,7 +76,7 @@ func recoverEnv(t *testing.T, writerReplicas int32, change map[string]any) (*env
 // steps.
 func (r intoRun) drill() {
 	r.t.Helper()
-	d := drillRun(r)
+	d := drillRun{t: r.t, e: r.e, restore: r.restore, cat: r.cat}
 	uid := string(r.restore.GetUID())
 	fetch := shortName(uid, "fetch")
 	job, err := r.e.kube.BatchV1().Jobs("shop").Get(r.t.Context(), fetch, metav1.GetOptions{})

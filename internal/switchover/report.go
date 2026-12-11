@@ -113,7 +113,7 @@ func Report(b *Bundle) PlanReport {
 			r.Data = append(r.Data, line+")")
 		}
 	}
-	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
+	for _, phase := range allPhases {
 		steps := PhaseSteps(b.Plan, phase)
 		if len(steps) == 0 {
 			continue
@@ -192,6 +192,11 @@ func runs(b *Bundle, s v1alpha2.SwitchoverPlanStep) string {
 			return "restore every pair of spec.data.map"
 		}
 		return "restore " + strings.Join(s.Select, ", ")
+	case "reset":
+		if len(s.Select) == 0 {
+			return "reset the target store of every pair of spec.data.map"
+		}
+		return "reset the target stores of " + strings.Join(s.Select, ", ")
 	case "backup":
 		kind := "backups on request"
 		if s.Final {

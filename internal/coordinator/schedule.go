@@ -388,16 +388,22 @@ func (s *Scheduler) holds() func(context.Context, string) (string, error) {
 
 // restoreHeld is the set of namespaces the restore hold lists, empty (not nil) when it holds none.
 func (s *Scheduler) restoreHeld(ctx context.Context) (map[string]bool, error) {
+	return RestoreHeld(ctx, s.Platform, s.HoldNamespace)
+}
+
+// RestoreHeld is the set of namespaces that the restore hold's ConfigMap RestoreHold in namespace lists, empty (not
+// nil) when it holds none or namespace is "".
+func RestoreHeld(ctx context.Context, platform dynamic.Interface, namespace string) (map[string]bool, error) {
 	held := map[string]bool{}
-	if s.HoldNamespace == "" {
+	if namespace == "" {
 		return held, nil
 	}
-	cm, err := s.Platform.Resource(ConfigMaps).Namespace(s.HoldNamespace).Get(ctx, RestoreHold, metav1.GetOptions{})
+	cm, err := platform.Resource(ConfigMaps).Namespace(namespace).Get(ctx, RestoreHold, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 		return held, nil
 	case err != nil:
-		return nil, fmt.Errorf("the restore hold %s/%s: %w", s.HoldNamespace, RestoreHold, err)
+		return nil, fmt.Errorf("the restore hold %s/%s: %w", namespace, RestoreHold, err)
 	}
 	listed, _, _ := unstructured.NestedString(cm.Object, "data", "namespaces")
 	for _, n := range strings.Split(listed, ",") {

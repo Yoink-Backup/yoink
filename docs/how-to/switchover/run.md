@@ -66,6 +66,32 @@ Ctrl-C or SIGTERM stops a run as `Interrupted`, not `Failed`.
 [What a resumed run does with a step](../../reference/switchover-plans.md#what-a-resumed-run-does-with-a-step) lists
 what happens to each step.
 
+## Run another attempt on the same target
+
+A `fresh` drill whose restore or checks failed can run again on the target it built, without building it again:
+`switchover rerun` undoes the attempt's actions after `provision`, resets the held stores and runs the phases after
+`provision` again. Use it while you fix a drill; the scheduled drill runs from a new target.
+
+1. Check that the plan has a `reset` phase whose `reset` steps select every pair its `data` steps restore, and,
+   before them, the steps that hold the target's namespaces again if the attempt's undo does not
+   ([Hold a fresh target's writers](hold-writers.md)). [Reset steps](../../reference/switchover-plans.md#reset-steps)
+   says what a reset step does.
+2. Check that the target's chart sets `switchover.drillTarget: true`. A rerun refuses every other cluster.
+3. Start the attempt in the run's directory. Add `--accept-plan-change` when you changed the plan in the phases after
+   `provision`:
+
+    ```shell
+    yoink --offline switchover rerun --plan <plan>.yaml --plan <actions>.yaml --in <run dir> \
+      --bind <binding>=<directory of key files>... [--accept-plan-change]
+    ```
+
+4. Read the confirmation, which names the target and the namespaces whose stores the attempt resets, and type the
+   run's ID.
+5. Follow and resume the attempt as a run: `switchover run` with the same `--in` resumes it, the undo of the closed
+   attempt first if the rerun stopped in it. `switchover status` shows the earlier attempts under `attempts`.
+
+[Reruns](../../reference/switchover-plans.md#reruns) lists what a rerun refuses.
+
 ## If it fails
 
 | What you see | Cause | Fix |
@@ -76,6 +102,8 @@ what happens to each step.
 | `before provision:` and a list of problems | The newest point of the objects' data set does not restore under the plan's policy | Fix the policy, [review](review-a-plan.md) the plan, and run again |
 | A data step fails, and a failed Restore's store is no longer empty | A Restore never runs twice, and a `Restore` with `mode: into` needs an empty store | Have the store's owner empty the store, then resume |
 | A data step refuses because the target store is not empty in a `fresh` target | The target's own apps wrote before the data step | [Hold the target's writers](hold-writers.md) |
+| A rerun refuses: the target declares itself no drill target | The target's chart does not set `switchover.drillTarget`, or the binding reaches another cluster | Check the binding; set the value only on a cluster that serves nobody |
+| A reset step refuses: the restore hold does not keep a namespace | The attempt's undo or its earlier steps did not hold the namespace again | Hold it again ([Hold a fresh target's writers](hold-writers.md)), then resume with `switchover run` |
 | The run refuses a changed plan, with `--accept-plan-change` too | The plan changed in what already took effect | Run with the plan the run ran, [roll back or discard](end-a-run.md) the run with `--accept-plan-change`, or [abandon](end-a-run.md#abandon-a-run) it |
 
 ## Related

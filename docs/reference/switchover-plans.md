@@ -18,21 +18,22 @@ in `backup.yoink-backup.org/v1alpha2`.
 | --- | --- |
 | `switchover plan` | Checks the plan and prints the review document; changes nothing |
 | `switchover run` | Runs the phases `provision`, `restore`, `precheck`, `freeze`, `activate` and `verify` in order, up to `--until` |
+| `switchover rerun` | Starts another attempt of a `fresh` run on the target it provisioned: undoes the last attempt's actions after `provision`, then runs `reset` and the phases after `provision` again ([Reruns](#reruns)) |
 | `switchover status` | Prints the journal of the run in `--in` |
 | `switchover rollback` | Runs each action's `undo`, newest first, then the plan's `rollback` steps |
 | `switchover retire` | Runs the plan's `retire` steps |
 | `switchover discard` | Runs a `fresh` plan's `discard` steps |
 | `switchover abandon` | Gives back the run's Leases and closes the run; runs no step |
 
-`run`, `rollback`, `retire` and `discard` take the same options:
+`run`, `rerun`, `rollback`, `retire` and `discard` take the same options:
 
 | Option | What it does |
 | --- | --- |
 | `--plan <file>` | A file of the plan, its actions, runtimes and binding formats (repeatable) |
 | `--in <dir>` | The run's private directory on an encrypted disk: empty for a new run, the run's to resume |
-| `--until <phase>` | The last phase `run` runs (default `verify`) |
+| `--until <phase>` | The last phase `run` or `rerun` runs (default `verify`); `reset` too in an attempt after the first |
 | `--bind <binding>=<dir>` | A binding's directory of key files (repeatable) |
-| `--confirm <phase>.<step>=<phrase>` | A confirmation given ahead, for a run another tool drives (repeatable) |
+| `--confirm <phase>.<step>=<phrase>` | A confirmation given ahead, for a run another tool drives (repeatable); `rerun=<phrase>` gives a rerun's |
 | `--resolve <phase>.<step>=done\|redo` | Tells the run whether an interrupted step took effect, when the run cannot find out itself |
 | `--bundle <OCI layout>` | A recovery bundle's OCI layout, tried for the steps' images before any registry (repeatable, in order) |
 | `--engine podman\|docker` | The container engine; by default podman when it is on the `PATH`, else docker |
@@ -41,9 +42,9 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `--identity <file>` | The escrowed key the points are fetched with; without the option the program asks for the key |
 | `--point <namespace>/<data set>=<point>.tar` | A point restored before (`--offline restore`), taken instead of fetching it (repeatable) |
 | `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); with `""` the run takes no Lease |
-| `--accept-plan-change` | Takes a plan that changed in steps the run has not done; for `rollback` and `discard` also in steps that ran ([A changed plan](#a-changed-plan)) |
+| `--accept-plan-change` | Takes a plan that changed in steps the run has not done; for `rollback` and `discard` also in steps that ran, for `rerun` also in the phases it repeats ([A changed plan](#a-changed-plan)) |
 
-`run` also takes `--keep-going` ([Keep going past failed checks](#keep-going-past-failed-checks)), and `abandon`
+`run` and `rerun` also take `--keep-going` ([Keep going past failed checks](#keep-going-past-failed-checks)), and `abandon`
 takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catalog`, `--worker` and
 `--engine` as above, and two options of its own:
 
@@ -56,15 +57,16 @@ takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catal
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command did what it was asked to: `plan` found no problem; `run` succeeded or stopped at `--until`; `rollback`, `retire`, `discard` or `abandon` closed their part of the run; `status` printed the journal |
+| 0 | The command did what it was asked to: `plan` found no problem; `run` or `rerun` succeeded or stopped at `--until`; `rollback`, `retire`, `discard` or `abandon` closed their part of the run; `status` printed the journal |
 | 1 | `plan` found a problem that keeps the plan from running. A step failed (with `--keep-going`, any check), a signal interrupted the run, a confirmation was not given, or the command refused the plan, the run or a cluster. `status` found no journal |
 | 2 | The command line is wrong: an unknown command or option, or a missing `--plan` or `--in` |
 
 ## Phases
 
-A plan's `spec.phases` holds the steps of `provision`, `restore`, `precheck`, `freeze`, `activate`, `verify`,
+A plan's `spec.phases` holds the steps of `provision`, `reset`, `restore`, `precheck`, `freeze`, `activate`, `verify`,
 `rollback`, `retire` and `discard`. [Phases](../switchover.md#the-phases) says what each is for and which command runs
-it.
+it. Only a `fresh` plan has `reset`, which takes `action`, `confirm` and `reset` steps; a `reset` step belongs to no
+other phase.
 
 ## Step types
 
@@ -75,6 +77,7 @@ it.
 | `data` | A restore of each mapped data set's point into the target's store |
 | `backup` | Backups on request in the source, awaited until they are sealed and copied |
 | `confirm` | Nothing: the run waits until a person confirms |
+| `reset` | In `reset` only: each mapped data set's target store put back for the attempt's `data` step ([Reset steps](#reset-steps)) |
 
 ### Action steps
 
@@ -155,6 +158,9 @@ The step binds `reader` and `master`. It works in this order:
    the order their `after` gives ([The order of the pairs](#the-order-of-the-pairs)).
 4. **Clean up.** When the step ends, whatever its outcome, it removes the import and its Secrets.
 
+In an attempt after the first ([Reruns](#reruns)), each Restore carries `import.replace: true`, and the step refuses,
+before it creates anything, a pair that no `reset` step of the attempt reset.
+
 The target holds the reader credential while the step runs. The `reader` binding serves the import in the target
 cluster; the workstation's own reads use the environment's credential.
 
@@ -190,6 +196,32 @@ A resumed step makes the import and its Secrets again and finds its Restores by 
 | The run's, succeeded or still running | Keeps it |
 | The run's, failed or stopped | Removes it and makes it anew, since a Restore never runs twice |
 | Made by another run or a person | Fails, and leaves the Restore untouched |
+
+### Reset steps
+
+A `reset` step puts the target store of each pair of `spec.data.map` it selects (all by default) back for the data step
+of a rerun's attempt. It binds nothing: it acts with the target's API binding. It refuses, before it changes anything:
+
+- in the first attempt of a run;
+- a target that does not declare itself the plan's drill target ([Reruns](#reruns));
+- a target whose restore hold is not in place for every selected pair's namespace: the
+  `ValidatingAdmissionPolicyBinding` `yoink-restore-hold` must deny through the policy `yoink-restore-hold` with the
+  parameter object `yoink-restore-hold` in `spec.data.namespace`, and that `ConfigMap`'s `namespaces` must list the
+  namespace ([The restore hold](#the-restore-hold)).
+
+Then it works in this order:
+
+1. **Hold the waiting store servers again.** It takes each pair's target data set out of its namespace's annotation
+   `yoink-backup.org/store-servers-released`.
+2. **Remove the earlier Restores.** It deletes the run's Restores of each pair, labelled
+   `yoink-backup.org/switchover: <run ID>`, and waits until they are gone, so that the data step creates them again.
+3. **Stop the writers.** It deletes every Pod of the pairs' namespaces that the hold would not admit now, and waits
+   until they are gone; the hold keeps their controllers from starting them again. The Pods of the coordinator's
+   accounts and of the store servers that the hold admits keep running.
+4. **Record the pairs.** Its record lists each pair with the output `Reset`.
+
+The step empties no store itself: the data step's Restores replace what each store holds, through their procedures'
+into steps ([`$(restore.replace)`](frozen-procedure-steps.md)).
 
 ### Backup steps
 
@@ -386,6 +418,7 @@ The review reads a `CustomResourceDefinition` among the `--plan` files, else the
 <private dir>/logs/<phase>-<nn>-<step>.log       a step's output (<nn> its place in the phase, from 01)
 <private dir>/logs/<phase>-<nn>-<step>-check.log its action's check
 <private dir>/logs/<phase>-<nn>-<step>-undo.log  its action's undo
+<private dir>/attempts/<n>/steps/<phase>-<nn>-<step>  a step of attempt <n> after provision, as a rerun closed it
 ```
 
 | Entry of the journal | What it records |
@@ -394,6 +427,8 @@ The review reads a `CustomResourceDefinition` among the `--plan` files, else the
 | `builds` | Each Yoink! build (the program's version) that ran the run's commands, with the time that build first ran one. One entry means one build ran the whole run. A command of another build than the last recorded one says so |
 | `targetGone` | The output of a `goneWhen` check that proved the target gone |
 | `earlierPlan`, of a step | The digest of the plan a finished step ran under, when a `discard` or `rollback` took a change of that step |
+| `attempt` | The number of the run's current attempt at the phases after `provision`: absent for the first, one more for each `rerun` |
+| `attempts` | The earlier attempts, oldest first: each one's number, outcome, the confirmation of the rerun that closed it, its phases with their steps (each action the rerun took back as `Undone`) and `undone` once every undo ran |
 
 ### States
 
@@ -404,7 +439,7 @@ The review reads a `CustomResourceDefinition` among the `--plan` files, else the
 | `Failed` | step, phase, run | It failed. A failed step ends the run there unless its `onFailure` is `continue`, or it is a check and the run keeps going ([Keep going past failed checks](#keep-going-past-failed-checks)) |
 | `Interrupted` | step, phase, run | A signal (Ctrl-C or SIGTERM) stopped it; the run resumes with the same `--in` |
 | `Skipped` | step | Its `when` did not hold |
-| `Undone` | step | A rollback ran its action's `undo` |
+| `Undone` | step | A rollback or a rerun ran its action's `undo` |
 | `Stopped` | run | It ended at `--until`, before `verify` |
 | `RolledBack`, `Discarded`, `Abandoned` | run | Closed by that command; the run does not run again |
 | `Retired` | record | The run retired its source |
@@ -448,6 +483,10 @@ also in some steps that ran:
 | A step that succeeded and whose undo a rollback would run | Refused by `rollback`, which would run the changed undo |
 | Any step of a started phase, when an older program wrote the journal (no step digests) | Refused |
 
+A `rerun` takes a change of the phases it repeats on `--accept-plan-change`, as a `rollback` does: it refuses a step
+that succeeded and whose undo it runs. It refuses a change of a step of `provision` that took effect, as `run` does.
+It records the plan only once the person confirmed it.
+
 A `discard` or `rollback` that took a change of a step that ran, such as a fix of an action's code that a discard step
 needs after an earlier step used the action, records each such step with the digest of the plan it ran under
 (`earlierPlan`). `switchover status` names each such step, and `run` refuses the run from then on. A rollback that
@@ -462,9 +501,49 @@ run's ID unless the step sets another in `phrase`. The journal records who confi
 
 - a `confirm` step;
 - a step's `confirm: before` or `confirm: after`;
-- the built-in points before the first step of `freeze`, `retire` and `discard`.
+- the built-in points before the first step of `freeze`, `retire` and `discard`, and before a `rerun` changes
+  anything (`--confirm rerun=<phrase>`).
 
 `--confirm <phase>.<step>=<phrase>` gives a confirmation ahead; the run refuses a phrase that is not the step's.
+
+## Reruns
+
+`switchover rerun` starts another attempt of a run at the phases after `provision`, on the target the run provisioned.
+It refuses, before it changes anything:
+
+| What it refuses | Why |
+| --- | --- |
+| An `adopt` run or plan | An adopt target is the source's successor |
+| A run that `rollback`, `retire`, `discard` or `abandon` ended, or one whose `discard` started | Its target is gone or all there is |
+| A run whose `provision` has not succeeded | A rerun repeats only what comes after it: `run` goes on instead |
+| A run with an action of `activate` that ran | Its target took over |
+| A plan without `spec.data.namespace` | The target declares itself a drill target in that namespace |
+| A plan with a pair that a `data` step restores and no `reset` step selects | That store holds what an earlier attempt wrote |
+| A target whose API binding signs in to the source's API server | It is the source |
+| A target that does not declare itself the plan's drill target | It may serve someone |
+
+A cluster declares itself a drill target with the chart value `switchover.drillTarget: true`. The chart then renders
+the `ConfigMap` `yoink-drill-target` in its namespace, whose key `cluster` holds the chart's `cluster.name`, and starts
+the coordinator with `--drill-target`. The rerun reads the `ConfigMap` in `spec.data.namespace` and refuses one that
+is absent or names another cluster than `spec.target.cluster`. A `reset` step checks it again.
+
+Once the person confirms, the rerun works in this order:
+
+1. **Close the attempt.** It moves the phases after `provision` into the journal's `attempts`, with who confirmed, and
+   their step directories below `attempts/<n>/steps`. It records the plan as it is now.
+2. **Undo the closed attempt.** It runs the `undo` of each of the attempt's actions that succeeded, failed, ran or was
+   interrupted, newest first, in the directory the action ran in, and records it `Undone`. An action without an undo
+   is left as it is. A failed undo stops the rerun; `switchover run` with the same `--in` takes the undo up again
+   before any step.
+3. **Run the attempt.** It runs `reset`, then `restore`, `precheck`, `freeze`, `activate` and `verify`, up to
+   `--until`. `switchover run` with the same `--in` resumes an interrupted attempt as it resumes a run.
+
+`switchover rollback` of a run with earlier attempts undoes the current attempt and `provision`; `switchover discard`
+removes the target as after a single attempt.
+
+A Restore with `import.replace: true` restores only in a cluster whose coordinator runs with `--drill-target` and only
+in a namespace that the restore hold's parameter object lists; any other fails before it fetches. Its into steps read
+`$(restore.replace)` as `true`.
 
 ## The check that a target is gone
 
@@ -480,7 +559,8 @@ whose run command exits 0 only on the hosting's positive answer that the cluster
 
 ## The restore hold
 
-The chart value `switchover.holdNamespaces` of the target cluster lists the held namespaces. With a list that is not
+The chart value `switchover.holdNamespaces` of the target cluster lists the held namespaces. A rerun's `reset` step
+changes the stores of held namespaces only ([Reset steps](#reset-steps)). With a list that is not
 empty, the chart renders three objects named `yoink-restore-hold`: the `ValidatingAdmissionPolicy` (the static file
 `deploy/charts/yoink/files/policies/restore-hold.yaml`), its `ValidatingAdmissionPolicyBinding`, and its parameter
 object, a `ConfigMap` in the release's namespace. With an empty list, the normal setting, the chart renders none of

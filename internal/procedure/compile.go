@@ -322,8 +322,9 @@ func (s *Step) compileCommand(a action, spec recipe, supplied map[string]string)
 				scalars[key] = v
 			}
 		case "restore":
-			// the Restore an into step runs for, by the namespace and name a Restore made anew keeps
-			if s.Phase == "into" && (key == "restore.namespace" || key == "restore.name") {
+			// the Restore an into step runs for, by the namespace and name a Restore made anew keeps, and whether it
+			// replaces what its store holds
+			if s.Phase == "into" && (key == "restore.namespace" || key == "restore.name" || key == "restore.replace") {
 				scalars[key] = v
 			}
 		case "chain":
@@ -470,7 +471,7 @@ func matchesType(ref, accepted resourceRef) bool {
 }
 
 var listArgument = regexp.MustCompile(`^\$\(parameters\.([A-Za-z][A-Za-z0-9_-]*)\[\*\]\)$`)
-var scalarPath = regexp.MustCompile(`^(chain\.previousTo|restore\.(?:namespace|name)|point\.outputs\.[A-Za-z][A-Za-z0-9_-]*|inputs\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*|target(\.[A-Za-z][A-Za-z0-9_-]*)+)$`)
+var scalarPath = regexp.MustCompile(`^(chain\.previousTo|restore\.(?:namespace|name|replace)|point\.outputs\.[A-Za-z][A-Za-z0-9_-]*|inputs\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*|target(\.[A-Za-z][A-Za-z0-9_-]*)+)$`)
 
 func expand(value string, scalars map[string]string) (string, error) {
 	var out strings.Builder

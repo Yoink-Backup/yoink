@@ -66,6 +66,7 @@ spec:
                           description: The phase of the step.
                           enum:
                           - provision
+                          - reset
                           - restore
                           - precheck
                           - freeze
@@ -262,7 +263,7 @@ spec:
               phases:
                 description: |-
                   The steps of each phase. A run takes provision, restore, precheck, freeze, activate and verify in order; retire,
-                  rollback and discard are commands of their own.
+                  rollback and discard are commands of their own, and a rerun takes reset before restore.
                 properties:
                   activate:
                     description: Moves the traffic and the names to the target.
@@ -350,8 +351,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -405,7 +406,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -437,13 +438,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -486,10 +489,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -590,8 +593,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -645,7 +648,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -677,13 +680,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -726,10 +731,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -829,8 +834,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -884,7 +889,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -916,13 +921,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -965,10 +972,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1068,8 +1075,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1123,7 +1130,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -1155,13 +1162,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -1204,10 +1213,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1307,8 +1316,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1362,7 +1371,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -1394,13 +1403,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -1443,10 +1454,253 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
+                          - message: 'A procedure step of the action restore changes
+                              the target: it is no check.'
+                            rule: '!has(self.kind) || self.kind != ''check'' || self.type
+                              != ''procedure'' || !has(self.action) || self.action
+                              != ''restore'''
+                        maxItems: 32
+                        type: array
+                    required:
+                    - steps
+                    type: object
+                    x-kubernetes-validations:
+                    - message: Each step of a phase has a name of its own.
+                      rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
+                  reset:
+                    description: |-
+                      fresh only: puts the provisioned target's held stores back for another attempt of the phases after provision;
+                      never part of run, a rerun takes it before restore.
+                    properties:
+                      steps:
+                        description: The phase's steps, which run in order.
+                        items:
+                          properties:
+                            action:
+                              description: 'The procedure''s action: restore, verify
+                                or an extra action''s name.'
+                              maxLength: 63
+                              type: string
+                            actionRef:
+                              description: The SwitchoverAction an action step runs.
+                              maxLength: 253
+                              type: string
+                            bind:
+                              additionalProperties:
+                                type: string
+                              description: 'The step''s bindings: the action''s or
+                                the procedure''s binding names to the plan''s.'
+                              maxProperties: 16
+                              type: object
+                            confirm:
+                              description: A confirmation before or after the step.
+                              enum:
+                              - before
+                              - after
+                              type: string
+                            dataSet:
+                              description: A procedure step's data set, <namespace>/<data
+                                set>.
+                              maxLength: 317
+                              type: string
+                            dataSets:
+                              description: A backup step's data sets, <namespace>/<data
+                                set>.
+                              items:
+                                type: string
+                              maxItems: 64
+                              type: array
+                            final:
+                              description: 'A backup taken after a write stop or the
+                                freeze: the final points.'
+                              type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
+                            kind:
+                              description: |-
+                                Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
+                                failed check with the checks after it and stops before the next step that may change something. Unset: check for
+                                an action step whose action is readOnly and for a procedure step of the action verify, change for every other
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
+                              enum:
+                              - check
+                              - change
+                              type: string
+                            message:
+                              description: What a confirm step asks.
+                              maxLength: 4096
+                              type: string
+                            name:
+                              description: The step's name, its own within the phase.
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            network:
+                              description: 'The engine network the step joins: none
+                                (default), default or a named network.'
+                              maxLength: 63
+                              type: string
+                            onFailure:
+                              description: |-
+                                What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with
+                                the next step.
+                              enum:
+                              - stop
+                              - continue
+                              type: string
+                            phrase:
+                              description: What the person types to confirm; the run's
+                                ID by default.
+                              maxLength: 128
+                              type: string
+                            point:
+                              description: latest, final or a point's ID.
+                              maxLength: 64
+                              type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
+                            select:
+                              description: The data or reset step's pairs of spec.data.map,
+                                by source data set; all by default.
+                              items:
+                                type: string
+                              maxItems: 256
+                              type: array
+                            set:
+                              additionalProperties:
+                                items:
+                                  maxLength: 8192
+                                  type: string
+                                type: array
+                              description: The procedure's parameters set for this
+                                step, each a list of arguments as the procedure declares
+                                it.
+                              maxProperties: 32
+                              type: object
+                            show:
+                              description: The outputs and reports a confirmation
+                                shows, as <step>.<output>.
+                              items:
+                                type: string
+                              maxItems: 16
+                              type: array
+                            timeout:
+                              description: How long an action step may run; one hour
+                                when unset.
+                              type: string
+                            type:
+                              description: |-
+                                What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
+                                of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
+                              enum:
+                              - action
+                              - procedure
+                              - data
+                              - backup
+                              - confirm
+                              - reset
+                              type: string
+                            when:
+                              description: |-
+                                Runs the step only while the source's API answers (sourceReachable) or only while it does not
+                                (sourceUnreachable), and skips it otherwise; always when unset.
+                              enum:
+                              - sourceReachable
+                              - sourceUnreachable
+                              type: string
+                            where:
+                              description: 'Where an action step runs: on this workstation
+                                (default), or as a Pod in the target or source cluster.'
+                              enum:
+                              - workstation
+                              - target
+                              - source
+                              type: string
+                            with:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: The action's parameters.
+                              maxProperties: 64
+                              type: object
+                          required:
+                          - name
+                          - type
+                          type: object
+                          x-kubernetes-validations:
+                          - message: An action step names its action.
+                            rule: self.type != 'action' || has(self.actionRef)
+                          - message: A procedure step names its data set and the procedure's
+                              action.
+                            rule: self.type != 'procedure' || (has(self.dataSet) &&
+                              has(self.action))
+                          - message: A backup step names its data sets.
+                            rule: self.type != 'backup' || has(self.dataSets)
+                          - message: A confirm step says what the person confirms.
+                            rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
+                            rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1546,8 +1800,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1601,7 +1855,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -1633,13 +1887,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -1682,10 +1938,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -1785,8 +2041,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -1840,7 +2096,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -1872,13 +2128,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -1921,10 +2179,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -2024,8 +2282,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -2079,7 +2337,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -2111,13 +2369,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -2160,10 +2420,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -2263,8 +2523,8 @@ spec:
                                 Whether the step only checks (check) or may change something (change). A run with --keep-going goes on past a
                                 failed check with the checks after it and stops before the next step that may change something. Unset: check for
                                 an action step whose action is readOnly and for a procedure step of the action verify, change for every other
-                                step. An action with an undo, a procedure step of the action restore, and a data, backup or confirm step are never
-                                a check.
+                                step. An action with an undo, a procedure step of the action restore, and a data, backup, confirm or reset step
+                                are never a check.
                               enum:
                               - check
                               - change
@@ -2318,7 +2578,7 @@ spec:
                                 of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
-                              description: The data step's pairs of spec.data.map,
+                              description: The data or reset step's pairs of spec.data.map,
                                 by source data set; all by default.
                               items:
                                 type: string
@@ -2350,13 +2610,15 @@ spec:
                               description: |-
                                 What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one
                                 of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until
-                                sealed. confirm: a stop until a person confirms.
+                                sealed. confirm: a stop until a person confirms. reset: in the phase reset only, each selected pair's target store
+                                put back for the next data step, which then replaces what it holds.
                               enum:
                               - action
                               - procedure
                               - data
                               - backup
                               - confirm
+                              - reset
                               type: string
                             when:
                               description: |-
@@ -2399,10 +2661,10 @@ spec:
                               Pod.
                             rule: '!has(self.where) || self.where == ''workstation''
                               || has(self.namespace)'
-                          - message: 'A data, backup or confirm step changes something:
-                              it is no check.'
+                          - message: 'A data, backup, confirm or reset step changes
+                              something: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || !(self.type
-                              in [''data'', ''backup'', ''confirm''])'
+                              in [''data'', ''backup'', ''confirm'', ''reset''])'
                           - message: 'A procedure step of the action restore changes
                               the target: it is no check.'
                             rule: '!has(self.kind) || self.kind != ''check'' || self.type
@@ -2502,6 +2764,9 @@ spec:
             - message: 'Only a fresh switchover discards its target: an adopt target
                 is the source''s successor.'
               rule: self.mode != 'adopt' || !has(self.phases.discard)
+            - message: 'Only a fresh switchover resets its target for a rerun: an
+                adopt target is the source''s successor.'
+              rule: self.mode != 'adopt' || !has(self.phases.reset)
         required:
         - spec
         type: object

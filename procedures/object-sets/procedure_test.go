@@ -7,6 +7,7 @@
 package objectsets_test
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"os"
@@ -107,6 +108,8 @@ type lab struct {
 	network  string
 	files    string
 	dir      string
+	// replace is the Restore's $(restore.replace) an into step reads, false unless a test replaces
+	replace string
 }
 
 // gateway starts versitygw as the recovery service private-s3 runs, extra environment added, and returns its host.
@@ -157,8 +160,12 @@ func (l *lab) run(phase string, point, work string, binding map[string]string) {
 	l.t.Helper()
 	proc := l.v.ProcedureCatalog.SharedProcedures["object-set-v1"]
 	for _, s := range proc.Actions[phase] {
+		args := slices.Clone(s.Exec[1:])
+		for i, a := range args {
+			args[i] = strings.ReplaceAll(a, "$(restore.replace)", cmp.Or(l.replace, "false"))
+		}
 		c := replay.Container{Image: l.v.ProcedureCatalog.SharedRuntimes["object-sets"].Image.ref(), Network: l.network, Tmpfs: []string{"/tmp"},
-			Workdir: "/work", Entrypoint: s.Exec[0], Args: s.Exec[1:], Mounts: []replay.Mount{{Source: point, Target: "/point"}, {Source: work, Target: "/work"},
+			Workdir: "/work", Entrypoint: s.Exec[0], Args: args, Mounts: []replay.Mount{{Source: point, Target: "/point"}, {Source: work, Target: "/work"},
 				{Source: l.files, Target: "/procedure", ReadOnly: true}}}
 		if s.Bind != "" {
 			c.Secrets = binding
@@ -269,5 +276,18 @@ func TestTheStepsRunInTheirUpstreamImages(t *testing.T) {
 	want := []string{"@scope/pkg/-/pkg-1.0.0.tgz", "a/old", "empty", "with space+plus/ü"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the into wrote %q, want %q", got, want)
+	}
+
+	// a replacing into (a switchover rerun's) deletes what the bucket holds, an app's later object among it, first
+	l.python(l.binding(into, "copy"), `import os, sys; sys.path.insert(0, "/procedure"); import object_sets as s; s.Bucket(os.environ).call("PUT", "written-later", body=b"x")`)
+	l.replace = "true"
+	l.run("into", point, l.writable("into-replace"), l.binding(into, "copy"))
+	keys = l.python(l.binding(into, "copy"), `import os, sys, json; sys.path.insert(0, "/procedure"); import object_sets as s; print(json.dumps(sorted(s.Bucket(os.environ).keys())))`)
+	got = nil
+	if err := json.Unmarshal([]byte(keys), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the replacing into left %q, want %q", got, want)
 	}
 }

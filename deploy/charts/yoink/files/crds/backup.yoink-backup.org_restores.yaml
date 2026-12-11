@@ -246,6 +246,13 @@ spec:
                     maxLength: 71
                     pattern: ^sha256:[0-9a-f]{64}$
                     type: string
+                  replace:
+                    description: |-
+                      Whether the restore replaces what the DataSet's own store holds instead of requiring it empty: the procedure's
+                      into steps read it as $(restore.replace) and empty the store first, each in its own way. The coordinator takes it
+                      only in a cluster its chart declares a drill target (switchover.drillTarget) and only in a namespace the restore
+                      hold keeps (switchover.holdNamespaces); a switchover's rerun sets it.
+                    type: boolean
                 required:
                 - dataSet
                 - name

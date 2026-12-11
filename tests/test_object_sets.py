@@ -241,7 +241,9 @@ def handler(s3: FakeS3) -> type[BaseHTTPRequestHandler]:  # noqa: C901 one fake 
             self.answer(200, b"<CompleteMultipartUploadResult/>")
 
         def do_DELETE(self) -> None:
-            self.parse()
+            bucket, key, query = self.parse()
+            if key and "uploadId" not in query and key in s3.buckets.get(bucket, {}):
+                s3.delete(bucket, key)
             self.answer(204)
 
     return Handler
@@ -462,6 +464,20 @@ def test_restore_refuses_a_bucket_with_objects(s3: tuple[FakeS3, str], tmp_path:
     with pytest.raises(object_sets.StepError, match="empty bucket"):
         object_sets.restore(bucket(endpoint, "restore"), io.BytesIO(archive), existing=True, max_objects=None, max_bytes=None)
     assert sorted(fake.current("restore")) == ["there"]
+
+
+def test_a_replacing_restore_removes_what_the_bucket_holds_first(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    source(fake)
+    archive = capture(endpoint, tmp_path)
+    fake.put("restore", "written-by-the-app", b"later")
+    fake.put("restore", "a", b"an earlier attempt's")
+    written = object_sets.restore(
+        bucket(endpoint, "restore"), io.BytesIO(archive), existing=True, max_objects=None, max_bytes=None, replace=True
+    )
+    assert sorted(fake.current("restore")) == sorted(written)
+    assert "written-by-the-app" not in written
+    assert object_sets.verify(bucket(endpoint, "restore"), io.BytesIO(archive), set(written)) == len(written)
 
 
 def test_restore_with_existing_needs_the_bucket(s3: tuple[FakeS3, str], tmp_path: Path) -> None:

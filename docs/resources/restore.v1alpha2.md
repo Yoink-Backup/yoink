@@ -49,6 +49,7 @@ The request: the data set, the point, the mode and target, who asked for it and 
 | `spec.import.dataSet` | string | The other cluster's data set, &lt;namespace&gt;/&lt;name&gt;, as the import lists it. Required. |
 | `spec.import.name` | string | The ClusterBackupImport's name. Required. |
 | `spec.import.point` | string | The point, by its manifest's sha256:&lt;hex&gt;. Required. |
+| `spec.import.replace` | boolean | Whether the restore replaces what the DataSet's own store holds instead of requiring it empty: the procedure's into steps read it as $(restore.replace) and empty the store first, each in its own way. The coordinator takes it only in a cluster its chart declares a drill target (switchover.drillTarget) and only in a namespace the restore hold keeps (switchover.holdNamespaces); a switchover's rerun sets it. |
 | `spec.kind` | string | The earlier engine's data set kind, kept on its retained Restores only. |
 | `spec.mode` | string | drill restores into an isolated target and deletes it; beside restores into a new copy beside the live data; into, where offered, restores into another existing store on a person's request; recover, where offered, overwrites the data set's own subject with the chosen point on a person's request. Required. One of `drill`, `beside`, `into`, `recover`. |
 | `spec.reason` | string | Why the person asked for this restore, in their words; a new restore beside, into or recover needs one. |

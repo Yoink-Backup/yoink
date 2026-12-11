@@ -66,8 +66,14 @@ type Journal struct {
 	// older program has none.
 	Builds []RunBuild `json:"builds,omitempty"`
 	// Abandonment is the run's abandonment (switchover abandon), which closed it: no command takes it again.
-	Abandonment *Abandonment    `json:"abandoned,omitempty"`
-	Extra       json.RawMessage `json:"extra,omitempty"`
+	Abandonment *Abandonment `json:"abandoned,omitempty"`
+	// Attempt is the number of the run's current attempt at the phases after provision: 0 or 1 for the first, one more
+	// for each rerun (switchover rerun), whose phases then include reset.
+	Attempt int `json:"attempt,omitempty"`
+	// Attempts are the run's earlier attempts at the phases after provision, oldest first, each with its steps as they
+	// ran and the undo a rerun took of its actions.
+	Attempts []AttemptRecord `json:"attempts,omitempty"`
+	Extra    json.RawMessage `json:"extra,omitempty"`
 }
 
 // Abandonment is who gave a run up and when, and the actions (<phase>.<step>) whose effects they left without
@@ -85,6 +91,23 @@ func (j *Journal) refuseAbandoned() error {
 	}
 	return nil
 }
+
+// AttemptRecord is one earlier attempt of a run at the phases after provision, closed by a rerun: its number, how it
+// stood, the phases as they ran (each action a rerun undid as Undone), who started the rerun that closed it with
+// their confirmation, and whether the undo of its actions is complete.
+type AttemptRecord struct {
+	Attempt      int           `json:"attempt"`
+	Outcome      string        `json:"outcome"`
+	Closed       time.Time     `json:"closed"`
+	Confirmation *Confirmation `json:"confirmation,omitempty"`
+	Phases       []PhaseRecord `json:"phases"`
+	// Undone says that the rerun took back every action of the attempt that has an undo; a rerun stopped before that
+	// finishes it first when the run goes on.
+	Undone bool `json:"undone,omitempty"`
+}
+
+// attempt is the number of the run's current attempt, 1 for the first.
+func (j *Journal) attempt() int { return max(1, j.Attempt) }
 
 // RunBuild is a Yoink! build of a run's commands (its version, 0.0.0-main.g<commit> for a build of main) and when
 // it first ran one.

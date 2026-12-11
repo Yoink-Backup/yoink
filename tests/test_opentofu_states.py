@@ -123,6 +123,17 @@ def gitlab(request: pytest.FixtureRequest) -> Iterator[GitLab]:  # noqa: C901 - 
                     return
             self.answer(b"not found", 404)
 
+        def do_DELETE(self) -> None:
+            if not self.authorized():
+                return
+            for name in [*g.states, *g.versionless]:
+                if self.path == f"/api/v4/projects/group%2Fproject/terraform/state/{quote(name, safe='')}":
+                    g.states.pop(name, None)
+                    g.versionless = [n for n in g.versionless if n != name]
+                    self.answer(b"", 204)
+                    return
+            self.answer(b"not found", 404)
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     g.url = f"http://127.0.0.1:{server.server_port}"
@@ -703,6 +714,18 @@ def test_empty_names_every_state_beyond_the_baseline_and_fails(gitlab: GitLab) -
         states.main(
             ["empty", "--url", gitlab.url, "--project", "group/project"], stdin=io.BytesIO(), stdout=io.BytesIO(), environ={}
         )
+
+
+@pytest.mark.parametrize("gitlab", [["network", "prod/cluster", "written-later"]], indirect=True)
+def test_a_replacing_empty_removes_every_state_beyond_the_baseline_and_the_point(gitlab: GitLab) -> None:
+    """A Restore that replaces what the project holds, as a switchover's rerun makes, removes each state beyond the
+    baseline and the point through the state API instead of failing, and leaves those another data set keeps."""
+    archive = point({"network": tfstate("n", 1)})
+    err = empty(gitlab, "--point", "--exclude", "prod/.*", "--replace", "true", stdin=archive)
+    assert sorted(gitlab.states) == ["network", "prod/cluster"]
+    assert gitlab.versionless == []
+    assert "removed 2 states beyond its baseline and the point: empty, written-later" in err
+    assert empty(gitlab, "--point", "--exclude", "prod/.*", stdin=archive).count("holds no state beyond") == 1
 
 
 @pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)

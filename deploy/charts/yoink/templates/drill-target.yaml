@@ -1,0 +1,13 @@
+{{- /* switchover.drillTarget: the cluster's declaration that it is a drill target, which a switchover rerun reads in
+the platform's namespace before it resets anything (internal/switchover DrillTargetName); its key cluster names the
+cluster, so that a rerun refuses a declaration of another cluster. */ -}}
+{{- if .Values.switchover.drillTarget }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yoink-drill-target
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+data:
+  cluster: {{ required "cluster.name" .Values.cluster.name | quote }}
+{{- end }}

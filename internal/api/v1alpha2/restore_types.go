@@ -154,6 +154,12 @@ type RestoreImport struct {
 	// +kubebuilder:validation:MaxLength=71
 	// +required
 	Point string `json:"point,omitempty"`
+	// Whether the restore replaces what the DataSet's own store holds instead of requiring it empty: the procedure's
+	// into steps read it as $(restore.replace) and empty the store first, each in its own way. The coordinator takes it
+	// only in a cluster its chart declares a drill target (switchover.drillTarget) and only in a namespace the restore
+	// hold keeps (switchover.holdNamespaces); a switchover's rerun sets it.
+	// +optional
+	Replace bool `json:"replace,omitempty"`
 }
 
 // Original source and requester recorded by admission. Required on new procedure requests.
