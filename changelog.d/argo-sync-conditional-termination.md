@@ -1,1 +1,0 @@
-- The Argo CD switchover action checks again before terminating a sync if the Application changed since it was read.
