@@ -196,6 +196,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.status(409, f"Apply failed with 1 conflict: conflict with another manager: {owned[4]}")
             if not live and not apply:
                 return self.status(404, f"{resource} {name} not found")
+            version = (body.get("metadata") or {}).get("resourceVersion")
+            if live and version is not None and version != live["metadata"]["resourceVersion"]:
+                return self.status(409, "the object has been modified")
             result = merge(live or {}, body)
             return self.answer(200, result if dry else self.store.add(result))
         return self.status(405, "method not allowed")
