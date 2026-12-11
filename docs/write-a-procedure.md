@@ -61,10 +61,12 @@ procedureCatalog:
             $$;
 ```
 
-`sources` says where the image comes from: its registry, and the recovery bundle, from which an offline restore
-takes its copy. The files go under `files.items`, each as a key with the file's text. This procedure needs
-`empty.sql`, whose check fails when the restore target already holds relations. The recipe's runtime carries its other
-procedure's SQL files too.
+`sources` says where the image comes from: its registry, and the recovery bundle, from which an offline restore takes
+its copy. A restore's steps and recovery services pull a point's frozen image from the registry of their cluster's
+runtime of the same kind, namespace and name when that runtime declares the same digest, and from the frozen registry
+otherwise, so a point frozen in another cluster restores from the registry of the cluster it is restored in. The files
+go under `files.items`, each as a key with the file's text. This procedure needs `empty.sql`, whose check fails when
+the restore target already holds relations. The recipe's runtime carries its other procedure's SQL files too.
 
 The later sections name two more runtimes, which the recipe declares in `sharedRuntimes` in the same way:
 

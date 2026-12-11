@@ -1,0 +1,1 @@
+- A restore's steps and recovery services pull the frozen runtime image from the registry of the cluster's own runtime of the same name when that runtime names the same digest, so a point restored in another cluster no longer waits on the registry of the cluster that froze it.

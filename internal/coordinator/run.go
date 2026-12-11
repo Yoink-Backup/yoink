@@ -798,7 +798,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 				return released, declaration(err)
 			}
 		}
-		image, err := runtimeImage(runtimes, frozen.RuntimeDigest)
+		image, err := runtimeImage(ctx, runtimes, frozen.RuntimeDigest, r.liveDeclaration)
 		if err != nil {
 			return released, declaration(err)
 		}
@@ -1002,29 +1002,75 @@ func StepRuntimeOf(doc []byte, ran string, replacements map[procedure.Replacemen
 	return record
 }
 
-func runtimeImage(runtimes []*unstructured.Unstructured, digest string) (string, error) {
+// runtimeImage is the reference a pod pulls the image with digest by, which one of runtimes names: that digest, which
+// pins what runs, from the registry pullRegistry finds for the runtime.
+func runtimeImage(ctx context.Context, runtimes []*unstructured.Unstructured, digest string, current procedure.Declarations) (string, error) {
 	for _, rt := range runtimes {
-		var spec struct {
-			Image struct {
-				Digest  string `json:"digest"`
-				Sources []struct {
-					Registry string `json:"registry"`
-				} `json:"sources"`
-			} `json:"image"`
-		}
-		if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
+		registry, err := pullRegistry(ctx, rt, digest, current)
+		if err != nil {
 			return "", err
 		}
-		if spec.Image.Digest != digest {
-			continue
-		}
-		for _, s := range spec.Image.Sources {
-			if s.Registry != "" {
-				return s.Registry + "@" + digest, nil
-			}
+		if registry != "" {
+			return registry + "@" + digest, nil
 		}
 	}
 	return "", errors.New("the frozen runtime names no registry source for its image")
+}
+
+// pullRegistry is the registry a cluster pulls the image with digest of the runtime rt from, "" when rt names another
+// image or no registry. The sources say where a cluster pulls an image from (contentdigest), so the first registry of
+// the cluster's live declaration of rt's kind, namespace and name (current, nil for none) comes first when it names the
+// same image: a point frozen in one cluster pulls its image from the registry of the cluster it is restored in. The
+// frozen runtime's own registry follows.
+func pullRegistry(ctx context.Context, rt *unstructured.Unstructured, digest string, current procedure.Declarations) (string, error) {
+	if rt == nil {
+		return "", nil
+	}
+	frozen, err := imageRegistry(rt, digest)
+	if err != nil || frozen == "" || current == nil {
+		return frozen, err
+	}
+	switch rt.GetKind() {
+	case "ClusterBackupRuntime", "BackupRuntime":
+	default:
+		return frozen, nil
+	}
+	live, err := current(ctx, rt.GetKind(), rt.GetNamespace(), rt.GetName())
+	if err != nil {
+		return "", fmt.Errorf("the runtime %s %s: %w", rt.GetKind(), rt.GetName(), err)
+	}
+	if live == nil {
+		return frozen, nil
+	}
+	// a live declaration the coordinator cannot read leaves the frozen registry, as one of another image does
+	if registry, err := imageRegistry(live, digest); err == nil && registry != "" {
+		return registry, nil
+	}
+	return frozen, nil
+}
+
+// imageRegistry is the first registry of the runtime rt's image sources when its image has digest, "" otherwise.
+func imageRegistry(rt *unstructured.Unstructured, digest string) (string, error) {
+	var spec struct {
+		Image struct {
+			Digest  string `json:"digest"`
+			Sources []struct {
+				Registry string `json:"registry"`
+			} `json:"sources"`
+		} `json:"image"`
+	}
+	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
+		return "", err
+	}
+	if spec.Image.Digest != digest {
+		return "", nil
+	}
+	for _, s := range spec.Image.Sources {
+		if s.Registry != "" {
+			return s.Registry, nil
+		}
+	}
+	return "", nil
 }
 
 // planData is a step's part of its group's plan: its document (PlanKey) and its runtime's files, each under its own

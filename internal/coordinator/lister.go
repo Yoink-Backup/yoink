@@ -776,7 +776,7 @@ func (l *Lister) runtime(ctx context.Context, kind, name string) (string, int64,
 	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
 		return "", 0, nil, err
 	}
-	image, err := runtimeImage([]*unstructured.Unstructured{rt}, spec.Image.Digest)
+	image, err := runtimeImage(ctx, []*unstructured.Unstructured{rt}, spec.Image.Digest, nil)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("the runtime %s: %w", name, err)
 	}
