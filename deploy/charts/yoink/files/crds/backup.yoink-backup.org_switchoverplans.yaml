@@ -124,6 +124,19 @@ spec:
                       restored.
                     items:
                       properties:
+                        after:
+                          description: |-
+                            The pairs, each named by its from, whose restores must have succeeded before this pair's restore starts: a data
+                            step restores a pair only after them, and only then releases the store servers of its target data set that the
+                            restore hold keeps waiting (switchover.holdWaitingDataSets). Pairs that come after no unrestored pair restore at
+                            the same time.
+                          items:
+                            maxLength: 317
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: set
                         from:
                           description: The source's data set whose point is restored,
                             <namespace>/<data set>.

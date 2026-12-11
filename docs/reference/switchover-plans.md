@@ -150,11 +150,37 @@ The step binds `reader` and `master`. It works in this order:
    the source's restore master). No other namespace's key leaves the workstation.
 3. **Restore.** It creates a `Restore` with `mode: into` and `import` for each pair and waits until each has ended.
    Restore admission admits such a Restore only for a person who may update the target store and use the import. The
-   Restores stay as the run's records. A failed Restore fails the step after every pair ran.
+   Restores stay as the run's records. A failed Restore fails the step after every pair ran. The pairs restore in
+   the order their `after` gives ([The order of the pairs](#the-order-of-the-pairs)).
 4. **Clean up.** When the step ends, whatever its outcome, it removes the import and its Secrets.
 
 The target holds the reader credential while the step runs. The `reader` binding serves the import in the target
 cluster; the workstation's own reads use the environment's credential.
+
+### The order of the pairs
+
+A pair's `after` lists other pairs of the map, each by its `from`, whose restores must have succeeded before its own
+starts:
+
+```yaml
+spec:
+  data:
+    map:
+      - {from: shop/database, to: shop/database}
+      # the web service that serves the states' store writes to the database
+      - {from: shop/states, to: shop/states, after: [shop/database]}
+```
+
+| Pair | What the step does |
+| --- | --- |
+| Without `after`, or every pair before it restored | Starts at once: such pairs restore at the same time |
+| With `after`, once every pair before it succeeded | Adds the target data set's name to the annotation `yoink-backup.org/store-servers-released` of its target namespace, waits until the store servers its DataSet declares (`spec.storeServers`) are ready, then creates its Restore |
+| A pair before it did not succeed | Starts nothing and fails the step, after every other pair ran: `<from> into <to> (not started: <pair> did not succeed)` |
+| A pair before it that the step does not select | Counts as restored when a Restore of the run, labelled `yoink-backup.org/switchover`, restored it, as an earlier data step's do |
+
+The annotation releases the data set's store servers if the restore hold keeps them waiting
+([The restore hold](#the-restore-hold)), and it stays on the namespace. At its start, the step warns about a store
+server of a pair with `after` that already runs before the pairs before it are restored.
 
 A resumed step makes the import and its Secrets again and finds its Restores by the names the run gave them:
 
@@ -280,6 +306,8 @@ the list), so a point that froze an older procedure merges the documents in the 
 - a mode's rule broken: a `fresh` plan gives the target a cluster name of its own and has no `freeze` steps, an
   `adopt` plan gives the target the source's cluster name;
 - a condition a waited-for kind never sets;
+- a pair that comes after itself, after a pair the map does not map, or after pairs that come after it in a cycle;
+- a data step that selects a pair without a pair it comes after, when no earlier data step selects that pair;
 - a point the review cannot fetch;
 - an object no policy class takes under `unmatched: fail`;
 - a transform that failed, under any `unmatched` setting;
@@ -432,6 +460,13 @@ hold lists it under its data set (`switchover.holdStoreServers`, each entry
   ReplicaSet's Deployment), which take the label from the template.
 - Every other workload of the namespace stays held: an app's writer, a new workload, one with the label that nothing
   lists, and a listed one without the label. A refusal says which half is missing.
+
+The chart value `switchover.holdWaitingDataSets` lists data sets, each `<namespace>/<data set>`, whose store servers
+wait for the data step. Such a store server and its ReplicaSet are admitted, so that their controllers keep trying to
+create the Pods, but its Pods are refused until the annotation `yoink-backup.org/store-servers-released` of their
+namespace names the data set. A data step adds the name once the pairs that the data set's pair comes after are
+restored ([The order of the pairs](#the-order-of-the-pairs)). After a refusal, the controller tries again with its own
+backoff, so a Pod can start some minutes after the release.
 
 [Why a fresh target's writers are held](../switchover.md#why-a-fresh-targets-writers-are-held) explains the design, and
 [Hold a fresh target's writers](../how-to/switchover/hold-writers.md) gives the steps.

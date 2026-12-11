@@ -10,10 +10,15 @@
 #   storeServers     the store servers the held namespaces' DataSets declare (spec.storeServers), each
 #                    <namespace>/<data set>/<Kind>/<name>: the Deployments and StatefulSets that serve a store a Restore
 #                    into writes into, admitted with their ReplicaSets and Pods
+#   waitingDataSets  the data sets, each <namespace>/<data set>, whose store servers wait for the data step: their Pods
+#                    start only once the namespace's annotation yoink-backup.org/store-servers-released names the data
+#                    set, which the data step adds once the pairs the data set's pair comes after (after) are restored
 # It matches by the authenticated requester and the Pod's ServiceAccount, and admits a store server only when both
 # halves agree: the hold lists it, and its pod template carries the label yoink-backup.org/store-server naming its data
 # set (a ReplicaSet by the Deployment that owns it, a Pod by its StatefulSet or its ReplicaSet's Deployment and its own
-# label). A workload no DataSet declares, or a declared one without the label, stays held. Deletes stay allowed.
+# label). A workload no DataSet declares, or a declared one without the label, stays held. A waiting data set's store
+# servers and their ReplicaSets are admitted, so that their controllers keep trying to create the Pods, which are refused
+# until the release. Deletes stay allowed.
 # Release the hold by removing a namespace from namespaces (or the parameter object), then sync the held apps again.
 # This file has no templating, so a hosting that runs its own chart applies it unchanged.
 apiVersion: admissionregistration.k8s.io/v1
@@ -44,6 +49,10 @@ spec:
       expression: >-
         has(params.data) && 'storeServers' in params.data
           ? params.data.storeServers.split(',').map(n, n.trim()).filter(n, n != '') : []
+    - name: waitingDataSets
+      expression: >-
+        has(params.data) && 'waitingDataSets' in params.data
+          ? params.data.waitingDataSets.split(',').map(n, n.trim()).filter(n, n != '') : []
     # the store-server label of a workload's pod template, or of a Pod itself: what every chart lets its user set
     - name: storeLabels
       expression: >-
@@ -74,6 +83,15 @@ spec:
       expression: >-
         variables.served != '' && variables.storeLabel != '' &&
           (request.namespace + '/' + variables.storeLabel + '/' + variables.served) in variables.storeServers
+    # a Pod of a store server whose data set waits for the data step, before the namespace's annotation releases it
+    - name: waiting
+      expression: >-
+        request.kind.kind == 'Pod' && variables.storeServer &&
+          (request.namespace + '/' + variables.storeLabel) in variables.waitingDataSets &&
+          !(has(namespaceObject.metadata.annotations) &&
+            'yoink-backup.org/store-servers-released' in namespaceObject.metadata.annotations &&
+            variables.storeLabel in namespaceObject.metadata.annotations['yoink-backup.org/store-servers-released']
+              .split(',').map(n, n.trim()))
     - name: declared
       expression: >-
         variables.served != '' &&
@@ -105,4 +123,11 @@ spec:
         'the namespace ' + request.namespace + ' is held for a switchover\'s data restore: only Pods of Yoink!\'s step
         accounts and its declared store servers start there, not one of ' + (has(object.spec.serviceAccountName) ?
         object.spec.serviceAccountName : 'default') + variables.why + '; ' + variables.release
+      reason: Forbidden
+    - expression: "!variables.held || !variables.waiting"
+      messageExpression: >-
+        'the store server ' + variables.served.replace('/', ' ') + ' of the data set ' + variables.storeLabel + ' waits
+        until a switchover\'s data step restored the pairs that its pair comes after: the data step then adds ' +
+        variables.storeLabel + ' to the annotation yoink-backup.org/store-servers-released of the namespace ' +
+        request.namespace
       reason: Forbidden

@@ -2,6 +2,7 @@ package offline
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
@@ -31,6 +33,9 @@ type dataRig struct {
 	imports map[string]*unstructured.Unstructured
 	secrets map[string]*unstructured.Unstructured
 	asked   []string
+	// running holds a source data set's Restore as Running for that many reads before it ends in its outcome
+	running map[string]int
+	events  []string
 }
 
 func newDataRig(t *testing.T, outcome map[string]string) *dataRig {
@@ -55,21 +60,52 @@ func newDataRig(t *testing.T, outcome map[string]string) *dataRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &dataRig{e: e, imports: map[string]*unstructured.Unstructured{}, secrets: map[string]*unstructured.Unstructured{}}
+	r := &dataRig{e: e, imports: map[string]*unstructured.Unstructured{}, secrets: map[string]*unstructured.Unstructured{}, running: map[string]int{}}
 	r.client = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		restores: "RestoreList", api.Imports: "ClusterBackupImportList", secrets: "SecretList"})
+		restores: "RestoreList", api.Imports: "ClusterBackupImportList", secrets: "SecretList", namespaces: "NamespaceList",
+		dataSets: "DataSetList", deployments: "DeploymentList", statefulSets: "StatefulSetList"})
 	r.client.PrependReactor("create", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		obj := a.(k8stesting.CreateAction).GetObject().(*unstructured.Unstructured)
 		r.created = append(r.created, obj.GetKind()+" "+obj.GetNamespace()+"/"+obj.GetName())
 		switch obj.GetKind() {
 		case "Restore":
 			from, _, _ := unstructured.NestedString(obj.Object, "spec", "import", "dataSet")
-			_ = unstructured.SetNestedField(obj.Object, outcome[from], "status", "phase")
+			r.events = append(r.events, "started "+from)
+			phase := outcome[from]
+			if r.running[from] > 0 {
+				phase = "Running"
+			} else {
+				r.events = append(r.events, "ended "+from)
+			}
+			_ = unstructured.SetNestedField(obj.Object, phase, "status", "phase")
 		case "ClusterBackupImport":
 			r.imports[obj.GetName()] = obj.DeepCopy()
 		case "Secret":
 			r.secrets[obj.GetName()] = obj.DeepCopy()
 		}
+		return false, nil, nil
+	})
+	r.client.PrependReactor("get", "restores", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		g := a.(k8stesting.GetAction)
+		obj, err := r.client.Tracker().Get(restores, g.GetNamespace(), g.GetName())
+		if err != nil {
+			return false, nil, nil
+		}
+		live := obj.(*unstructured.Unstructured)
+		from, _, _ := unstructured.NestedString(live.Object, "spec", "import", "dataSet")
+		if phase, _, _ := unstructured.NestedString(live.Object, "status", "phase"); phase == "Running" {
+			if r.running[from]--; r.running[from] <= 0 {
+				_ = unstructured.SetNestedField(live.Object, outcome[from], "status", "phase")
+				r.events = append(r.events, "ended "+from)
+				if err := r.client.Tracker().Update(restores, live, g.GetNamespace()); err != nil {
+					return true, nil, err
+				}
+			}
+		}
+		return true, live.DeepCopy(), nil
+	})
+	r.client.PrependReactor("patch", "namespaces", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		r.events = append(r.events, "released "+a.(k8stesting.PatchAction).GetName()+" "+string(a.(k8stesting.PatchAction).GetPatch()))
 		return false, nil, nil
 	})
 	r.client.PrependReactor("delete", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -78,6 +114,46 @@ func newDataRig(t *testing.T, outcome map[string]string) *dataRig {
 		return false, nil, nil
 	})
 	return r
+}
+
+// waitingStoreServer gives the target the namespace shop and the DataSet shop/<dataSet> with the store server Deployment
+// api, which the restore hold keeps waiting: it is ready only once the namespace's annotation releases the data set.
+func (r *dataRig) waitingStoreServer(t *testing.T, dataSet string) {
+	t.Helper()
+	ctx := context.Background()
+	for gvr, obj := range map[schema.GroupVersionResource]map[string]any{
+		namespaces: {"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "shop",
+			"annotations": map[string]any{api.AnnotationStoreServersReleased: "carts"}}},
+		dataSets: {"apiVersion": api.Group + "/v1alpha2", "kind": "DataSet", "metadata": map[string]any{"name": dataSet, "namespace": "shop"},
+			"spec": map[string]any{"storeServers": []any{map[string]any{"kind": "Deployment", "name": "api"}}}},
+		deployments: {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "api", "namespace": "shop", "generation": int64(1)},
+			"spec": map[string]any{"replicas": int64(2)}},
+	} {
+		u := &unstructured.Unstructured{Object: obj}
+		if _, err := r.client.Resource(gvr).Namespace(u.GetNamespace()).Create(ctx, u, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.client.PrependReactor("get", "deployments", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		ns, err := r.client.Tracker().Get(namespaces, "", "shop")
+		if err != nil {
+			return true, nil, err
+		}
+		released := strings.Split(ns.(*unstructured.Unstructured).GetAnnotations()[api.AnnotationStoreServersReleased], ",")
+		obj, err := r.client.Tracker().Get(deployments, "shop", a.(k8stesting.GetAction).GetName())
+		if err != nil {
+			return true, nil, err
+		}
+		d := obj.(*unstructured.Unstructured).DeepCopy()
+		if slices.Contains(released, dataSet) {
+			_ = unstructured.SetNestedField(d.Object, int64(1), "status", "observedGeneration")
+			_ = unstructured.SetNestedField(d.Object, int64(2), "status", "readyReplicas")
+			if !slices.Contains(r.events, "ready api") {
+				r.events = append(r.events, "ready api")
+			}
+		}
+		return true, d, nil
+	})
 }
 
 func (r *dataRig) steps(t *testing.T) *SwitchoverSteps {
@@ -204,6 +280,79 @@ func TestADataStepOfTheFinalPointsTakesTheRunsFinalPoints(t *testing.T) {
 	}
 	if strings.Join(r.asked, ",") != "cluster-a shop/orders 20270114t0850z,cluster-a shop/images 20270114t0851z" {
 		t.Fatalf("asked for %v", r.asked)
+	}
+}
+
+// A pair restores only after the pairs it comes after succeeded, while the pairs that come after none restore at the
+// same time: its data set's waiting store servers are released then, in the target namespace's annotation that the
+// restore hold reads, and its Restore starts once they are ready.
+func TestADataStepRestoresAPairOnlyAfterThePairsItComesAfter(t *testing.T) {
+	r := newDataRig(t, map[string]string{"shop/orders": "Succeeded", "shop/images": "Succeeded", "shop/carts": "Succeeded"})
+	p := &r.e.Bundle().Plan.Spec
+	p.Data.Map[1].After = []string{"shop/orders"}
+	p.Data.Map = append(p.Data.Map, v1alpha2.SwitchoverPlanDataPair{From: "shop/carts", To: "shop/carts"})
+	r.running["shop/orders"], r.running["shop/carts"] = 3, 5
+	r.waitingStoreServer(t, "images")
+	rec, err := r.run(t, r.steps(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"started shop/orders", "started shop/carts", "ended shop/orders",
+		`released shop {"metadata":{"annotations":{"yoink-backup.org/store-servers-released":"carts,images"}}}`,
+		"ready api", "started shop/images", "ended shop/images", "ended shop/carts"}
+	if !slices.Equal(r.events, want) {
+		t.Fatalf("the order\n got %v\nwant %v", r.events, want)
+	}
+	if len(rec.Outputs) != 3 || !strings.HasPrefix(rec.Outputs["shop/images"], "Succeeded shop/") {
+		t.Fatalf("outputs %v", rec.Outputs)
+	}
+}
+
+// A pair whose earlier pair did not succeed is not restored, and its store servers stay waiting: the step fails naming
+// both, after every other pair ran.
+func TestADataStepRestoresNoPairAfterAFailedOne(t *testing.T) {
+	r := newDataRig(t, map[string]string{"shop/orders": "Failed", "shop/images": "Succeeded", "shop/carts": "Succeeded"})
+	p := &r.e.Bundle().Plan.Spec
+	p.Data.Map[1].After = []string{"shop/orders"}
+	p.Data.Map = append(p.Data.Map, v1alpha2.SwitchoverPlanDataPair{From: "shop/carts", To: "shop/carts"})
+	r.waitingStoreServer(t, "images")
+	_, err := r.run(t, r.steps(t))
+	if err == nil || !strings.Contains(err.Error(), "2 of 3 restores") ||
+		!strings.Contains(err.Error(), "shop/images into shop/images (not started: shop/orders did not succeed)") {
+		t.Fatalf("a pair after a failed one: %v", err)
+	}
+	for _, e := range r.events {
+		if strings.HasPrefix(e, "released") || e == "started shop/images" {
+			t.Fatalf("events %v", r.events)
+		}
+	}
+	if !slices.Contains(r.events, "ended shop/carts") {
+		t.Fatalf("the independent pair did not run: %v", r.events)
+	}
+}
+
+// A data step that selects a pair without the pair it comes after restores it only when a Restore of the same run
+// restored that pair before, as an earlier data step does.
+func TestADataStepTakesAPairRestoredByAnEarlierStepOfTheRun(t *testing.T) {
+	r := newDataRig(t, map[string]string{"shop/orders": "Succeeded", "shop/images": "Succeeded"})
+	p := &r.e.Bundle().Plan.Spec
+	p.Data.Map[1].After = []string{"shop/orders"}
+	p.Phases.Restore.Steps[2].Select = []string{"shop/images"}
+	r.waitingStoreServer(t, "images")
+	if _, err := r.run(t, r.steps(t)); err == nil || !strings.Contains(err.Error(), "shop/orders did not succeed") {
+		t.Fatalf("without the earlier pair's Restore: %v", err)
+	}
+	earlier := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": api.Group + "/v1alpha2", "kind": "Restore",
+		"metadata": map[string]any{"name": "earlier", "namespace": "shop", "labels": map[string]any{"yoink-backup.org/switchover": r.e.Journal.ID}},
+		"spec":     map[string]any{"mode": "into", "import": map[string]any{"dataSet": "shop/orders"}},
+		"status":   map[string]any{"phase": "Succeeded"},
+	}}
+	if _, err := r.client.Resource(restores).Namespace("shop").Create(context.Background(), earlier, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.run(t, r.steps(t)); err != nil {
+		t.Fatal(err)
 	}
 }
 

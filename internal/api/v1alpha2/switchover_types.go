@@ -285,6 +285,16 @@ type SwitchoverPlanDataPair struct {
 	// +kubebuilder:validation:MaxLength=317
 	// +required
 	To string `json:"to,omitempty"`
+	// The pairs, each named by its from, whose restores must have succeeded before this pair's restore starts: a data
+	// step restores a pair only after them, and only then releases the store servers of its target data set that the
+	// restore hold keeps waiting (switchover.holdWaitingDataSets). Pairs that come after no unrestored pair restore at
+	// the same time.
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	// +kubebuilder:validation:items:MaxLength=317
+	// +listType=set
+	// +optional
+	After []string `json:"after,omitempty"`
 }
 
 // ---

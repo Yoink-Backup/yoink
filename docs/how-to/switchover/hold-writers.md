@@ -49,7 +49,26 @@ namespaces in which the target's own apps start with the cluster.
     Render `holdStoreServers` from the same declaration as the data sets' `storeServers`, so that the two never
     differ.
 
-3. If your hosting runs a chart of its own, apply the static policy file
+3. If a store server writes into another pair's store, such as a web service that writes to the database it stores
+   its data in, have its pair come after that pair in the plan's data map, and keep its data set waiting in the hold:
+
+    ```yaml
+    # the plan's data map
+    spec:
+      data:
+        map:
+          - {from: <namespace>/<database data set>, to: <namespace>/<database data set>}
+          - {from: <namespace>/<data set>, to: <namespace>/<data set>, after: [<namespace>/<database data set>]}
+    ---
+    # the target cluster's chart values
+    switchover:
+      holdWaitingDataSets: [<namespace>/<data set>]
+    ```
+
+    The server's Pods then start only once the data step restored the pairs before it
+    ([The order of the pairs](../../reference/switchover-plans.md#the-order-of-the-pairs)).
+
+4. If your hosting runs a chart of its own, apply the static policy file
    `deploy/charts/yoink/files/policies/restore-hold.yaml` unchanged, and render the binding and the parameter object
    yourself:
 
@@ -75,6 +94,8 @@ namespaces in which the target's own apps start with the cluster.
       podAccounts: yoink-step,yoink-prepare,yoink-seal,yoink-fetch,yoink-target
       # <namespace>/<data set>/<kind>/<name> of each store server, as holdStoreServers lists them; may be empty
       storeServers: <namespace>/<data set>/StatefulSet/<store server>
+      # <namespace>/<data set> of each waiting data set, as holdWaitingDataSets lists them; may be empty
+      waitingDataSets: <namespace>/<data set>
     ```
 
 ## Hold, restore, release
@@ -150,6 +171,7 @@ The release is a change of the target's chart values, so it goes through the too
 | The data step's Restore refuses, because the target store is not empty | A writer of the namespace ran before the hold, or the namespace is not held | Have the store's owner empty the store, hold the namespace, and resume the run |
 | The cluster refuses a workload and names the hold | The workload's namespace is held | Release the hold as above, or wait for the run's release step |
 | The cluster refuses a store server and says which half is missing | The hold lists the server without the label on its pod template, or the template carries the label and the hold does not list it | Add the missing half: the entry of `holdStoreServers`, or the label `yoink-backup.org/store-server: <data set>` |
+| The cluster refuses a store server's Pod and says it waits | Its data set is in `holdWaitingDataSets` and the data step has not restored the pairs before it | Wait for the data step; if its pair has no `after`, add it to the data map |
 | An Application of a held namespace stays out of sync after the release | Argo CD does not sync a held Application again by itself | Add the `argo-sync` step |
 | The policy holds nothing with a chart of your own | The parameter object is missing, or its `namespaces` is empty | Render the ConfigMap `yoink-restore-hold` with the held namespaces |
 

@@ -147,3 +147,118 @@ func TestAHeldNamespaceAdmitsOnlyItsDeclaredStoreServers(t *testing.T) {
 		}
 	}
 }
+
+// switchover.holdWaitingDataSets renders into the hold's parameter object: the data sets whose store servers wait for
+// the data step's release.
+func TestTheHoldListsTheWaitingDataSets(t *testing.T) {
+	objects := render(t, "switchover.holdNamespaces={shop}", "switchover.holdStoreServers={shop/states/Deployment/web}",
+		"switchover.holdWaitingDataSets={shop/states}")
+	if got := dig(named(t, objects, "ConfigMap", "yoink-restore-hold"), "data", "waitingDataSets"); got != "shop/states" {
+		t.Fatalf("the waiting data sets %v", got)
+	}
+	if got := dig(named(t, render(t, "switchover.holdNamespaces={shop}"), "ConfigMap", "yoink-restore-hold"), "data", "waitingDataSets"); got != "" {
+		t.Fatalf("a hold without waiting data sets lists %v", got)
+	}
+}
+
+// TestAWaitingStoreServerStartsOnlyOnceReleased: the store server of a waiting data set is admitted with its
+// ReplicaSet, so that its controllers keep trying, but its Pods are refused until the namespace's annotation
+// yoink-backup.org/store-servers-released names the data set, which a data step sets once the pairs the data set's pair
+// comes after are restored. Another data set's store server starts at once. Skipped without the binaries.
+func TestAWaitingStoreServerStartsOnlyOnceReleased(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	objects := render(t, "switchover.holdNamespaces={shop}",
+		"switchover.holdStoreServers={shop/states/Deployment/web,shop/store/StatefulSet/db}", "switchover.holdWaitingDataSets={shop/states}")
+	config := apiServerConfig(t, assets)
+	admin := as(t, config, "")
+	ctx := t.Context()
+	namespaces := schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	for _, ns := range []string{"yoink", "shop"} {
+		if _, err := admin.Resource(namespaces).Create(ctx,
+			&unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": ns}}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resources := map[string]schema.GroupVersionResource{
+		"ValidatingAdmissionPolicy":        {Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"},
+		"ValidatingAdmissionPolicyBinding": {Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"},
+		"ConfigMap":                        {Version: "v1", Resource: "configmaps"},
+	}
+	for _, h := range holdObjects {
+		o := named(t, objects, h.kind, h.name)
+		var r dynamic.ResourceInterface = admin.Resource(resources[h.kind])
+		if ns, _ := dig(o, "metadata", "namespace").(string); ns != "" {
+			r = admin.Resource(resources[h.kind]).Namespace(ns)
+		}
+		if _, err := r.Create(ctx, &unstructured.Unstructured{Object: o}, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("the API server refuses %s: %v", h.kind, err)
+		}
+	}
+	const (
+		app      = "system:serviceaccount:argocd:argocd-application-controller"
+		replicas = "system:serviceaccount:kube-system:replicaset-controller"
+		sets     = "system:serviceaccount:kube-system:statefulset-controller"
+		label    = "yoink-backup.org/store-server"
+	)
+	gvr := map[string]schema.GroupVersionResource{
+		"Deployment": {Group: "apps", Version: "v1", Resource: "deployments"},
+		"ReplicaSet": {Group: "apps", Version: "v1", Resource: "replicasets"},
+		"Pod":        {Version: "v1", Resource: "pods"},
+	}
+	pod := object{"containers": []any{object{"name": "c", "image": "registry.example.com/app@sha256:" + strings.Repeat("1", 64)}}}
+	ownedBy := func(kind, name string) []any {
+		return []any{object{"apiVersion": "apps/v1", "kind": kind, "name": name, "uid": "00000000-0000-0000-0000-000000000001", "controller": true}}
+	}
+	labels := object{"app": "web", label: "states"}
+	web := &unstructured.Unstructured{Object: object{"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": object{"name": "web", "namespace": "shop"},
+		"spec":     object{"selector": object{"matchLabels": object{"app": "web"}}, "template": object{"metadata": object{"labels": labels}, "spec": pod}}}}
+	webSet := &unstructured.Unstructured{Object: object{"apiVersion": "apps/v1", "kind": "ReplicaSet",
+		"metadata": object{"name": "web-7d9f", "namespace": "shop", "ownerReferences": ownedBy("Deployment", "web")},
+		"spec":     object{"selector": object{"matchLabels": object{"app": "web"}}, "template": object{"metadata": object{"labels": labels}, "spec": pod}}}}
+	webPod := &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Pod",
+		"metadata": object{"name": "web-7d9f-x2", "namespace": "shop", "labels": labels, "ownerReferences": ownedBy("ReplicaSet", "web-7d9f")}, "spec": pod}}
+	dbPod := &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Pod",
+		"metadata": object{"name": "db-0", "namespace": "shop", "labels": object{"app": "db", label: "store"}, "ownerReferences": ownedBy("StatefulSet", "db")}, "spec": pod}}
+	create := func(user string, o *unstructured.Unstructured) error {
+		_, err := as(t, config, user).Resource(gvr[o.GetKind()]).Namespace("shop").Create(ctx, o, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for create(replicas, webPod) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the hold refused no Pod of the waiting store server")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err := create(replicas, webPod); err == nil || !strings.Contains(err.Error(), "waits") ||
+		!strings.Contains(err.Error(), "yoink-backup.org/store-servers-released") {
+		t.Fatalf("the waiting store server's Pod: %v", err)
+	}
+	for _, c := range []struct {
+		user string
+		o    *unstructured.Unstructured
+	}{{app, web}, {"system:serviceaccount:kube-system:deployment-controller", webSet}, {sets, dbPod}} {
+		if err := create(c.user, c.o); err != nil {
+			t.Fatalf("%s %s: refused: %v", c.o.GetKind(), c.o.GetName(), err)
+		}
+	}
+	shop, err := admin.Resource(namespaces).Get(ctx, "shop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shop.SetAnnotations(map[string]string{"yoink-backup.org/store-servers-released": "other,states"})
+	if _, err := admin.Resource(namespaces).Update(ctx, shop, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(30 * time.Second)
+	for err := create(replicas, webPod); err != nil; err = create(replicas, webPod) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the released store server's Pod: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

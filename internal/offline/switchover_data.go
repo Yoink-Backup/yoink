@@ -2,6 +2,7 @@ package offline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -26,8 +28,12 @@ import (
 )
 
 var (
-	restores = schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "restores"}
-	secrets  = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	restores     = schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "restores"}
+	secrets      = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	namespaces   = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	dataSets     = api.DataSets
+	deployments  = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	statefulSets = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}
 )
 
 // importLasts is how long a data step's import lasts: under api.MaxImportFor, so that a clock a little ahead of the
@@ -37,6 +43,7 @@ const importLasts = api.MaxImportFor - time.Hour
 // dataPair is one pair of a data step: the source's data set, the target's, and the point restored.
 type dataPair struct {
 	from, to, point string
+	after           []string
 	request         *unstructured.Unstructured
 	existing        bool
 }
@@ -44,7 +51,7 @@ type dataPair struct {
 // dataStep restores each selected pair of spec.data.map from the source's point into the target's store, via the
 // cluster: with the person's target binding it creates a ClusterBackupImport in the target with Secrets that hold the
 // reader credential and the mapped namespaces' keys, derived from the source's restore master, then a Restore into
-// for each pair that names the import, and waits for each. The import and its Secrets are removed when the step ends,
+// for each pair that names the import, in the order the pairs' after gives (restorePairs), and waits for each. The import and its Secrets are removed when the step ends,
 // whatever its outcome; a resumed step makes them again and finds its Restores by the names the run gave them, and
 // makes anew those that ended without success (replaceEnded).
 func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
@@ -133,31 +140,295 @@ func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, re
 	if rec.Outputs == nil {
 		rec.Outputs = map[string]string{}
 	}
-	var failed []string
+	return r.restorePairs(ctx, client, e, ref, s, pairs, rec)
+}
+
+// pairState is where one pair of a data step stands.
+type pairState int
+
+const (
+	pairPending   pairState = iota // waits for the pairs it comes after
+	pairReleased                   // its store servers are released; waits until they are ready
+	pairRestoring                  // its Restore runs
+	pairEnded                      // its Restore ended, or it was not started
+)
+
+// restorePairs restores the pairs in the order their after gives: a pair starts once every pair it comes after
+// succeeded, those of the step by the step's Restores and the others by an earlier Restore of the run, so that pairs
+// that come after no unrestored pair restore at the same time. Before a pair with after starts, its target data set's
+// store servers are released in the target namespace's annotation that the restore hold reads, and its Restore is
+// created once they are ready. A pair after one that did not succeed is not started. A failed or unstarted pair fails
+// the step after every other pair ran.
+func (r *SwitchoverSteps) restorePairs(ctx context.Context, client dynamic.Interface, e *switchover.Engine, ref switchover.StepRef,
+	s v1alpha2.SwitchoverPlanStep, pairs []dataPair, rec *switchover.StepRecord) error {
+	timeout := 6 * time.Hour
+	if s.Timeout != nil && s.Timeout.Duration > 0 {
+		timeout = s.Timeout.Duration
+	}
+	index := map[string]int{}
+	for i, p := range pairs {
+		index[p.from] = i
+	}
+	// the pairs come after pairs outside the step: restored by an earlier Restore of the run, or never in this step
+	earlier := map[string]bool{}
 	for _, p := range pairs {
+		for _, dep := range p.after {
+			if _, ok := index[dep]; ok {
+				continue
+			}
+			if _, ok := earlier[dep]; ok {
+				continue
+			}
+			done, err := r.restoredByRun(ctx, client, e.Journal.ID, dep, e.Bundle().Plan.Spec.Data.Map)
+			if err != nil {
+				return err
+			}
+			earlier[dep] = done
+		}
+	}
+	for _, p := range pairs {
+		if len(p.after) == 0 || p.existing || slices.ContainsFunc(p.after, func(dep string) bool {
+			i, ok := index[dep]
+			return earlier[dep] || ok && pairs[i].existing
+		}) {
+			continue
+		}
+		if running, err := r.storeServersRun(ctx, client, p.to); err != nil {
+			return err
+		} else if running != "" {
+			fmt.Fprintf(e.Output(), "%s: warning: the store server %s of %s runs before the pairs %s comes after are restored: the "+
+				"restore hold does not keep it waiting (switchover.holdWaitingDataSets)\n", ref, running, p.to, p.from)
+		}
+	}
+	state := make([]pairState, len(pairs))
+	outcome := make([]string, len(pairs))
+	deadline := make([]time.Time, len(pairs))
+	var failed []string
+	end := func(i int, phase, why string) {
+		p := pairs[i]
+		state[i], outcome[i] = pairEnded, phase
+		if why != "" {
+			rec.Outputs[p.from] = "NotStarted " + why
+			failed = append(failed, fmt.Sprintf("%s into %s (not started: %s)", p.from, p.to, why))
+			fmt.Fprintf(e.Output(), "%s: %s into %s not started: %s\n", ref, p.from, p.to, why)
+			return
+		}
+		rec.Outputs[p.from] = fmt.Sprintf("%s %s/%s %s", phase, p.request.GetNamespace(), p.request.GetName(), p.point)
+		if phase != api.Succeeded {
+			failed = append(failed, fmt.Sprintf("%s into %s (Restore %s/%s)", p.from, p.to, p.request.GetNamespace(), p.request.GetName()))
+		}
+	}
+	start := func(i int) error {
+		p := pairs[i]
 		obj := p.request
-		ns, restore := obj.GetNamespace(), obj.GetName()
 		if p.existing {
 			if err := r.replaceEnded(ctx, client, e.Output(), ref, obj); err != nil {
 				return fmt.Errorf("the Restore of %s into %s: %w", p.from, p.to, err)
 			}
-		} else if _, err := client.Resource(restores).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		} else if _, err := client.Resource(restores).Namespace(obj.GetNamespace()).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("the Restore of %s into %s: %w", p.from, p.to, err)
 		}
-		fmt.Fprintf(e.Output(), "%s: waiting for Restore %s/%s of %s into %s\n", ref, ns, restore, p.from, p.to)
-		outcome, err := r.awaitRestore(ctx, client, s, obj)
-		if err != nil {
-			return err
+		fmt.Fprintf(e.Output(), "%s: waiting for Restore %s/%s of %s into %s\n", ref, obj.GetNamespace(), obj.GetName(), p.from, p.to)
+		state[i], deadline[i] = pairRestoring, time.Now().Add(timeout)
+		return nil
+	}
+	for {
+		open := false
+		for i, p := range pairs {
+			switch state[i] {
+			case pairPending:
+				ready, blocked := true, ""
+				for _, dep := range p.after {
+					j, ok := index[dep]
+					switch {
+					case !ok && !earlier[dep], ok && state[j] == pairEnded && outcome[j] != api.Succeeded:
+						blocked = dep + " did not succeed"
+					case ok && state[j] != pairEnded:
+						ready = false
+					}
+				}
+				switch {
+				case blocked != "":
+					end(i, "", blocked)
+					continue
+				case !ready:
+				case len(p.after) > 0:
+					if err := r.releaseStoreServers(ctx, client, e.Output(), ref, p.to); err != nil {
+						return err
+					}
+					state[i], deadline[i] = pairReleased, time.Now().Add(timeout)
+				default:
+					if err := start(i); err != nil {
+						return err
+					}
+				}
+			case pairReleased:
+				if running, err := r.storeServersReady(ctx, client, p.to); err != nil {
+					return err
+				} else if running {
+					if err := start(i); err != nil {
+						return err
+					}
+				} else if time.Now().After(deadline[i]) {
+					return fmt.Errorf("the store servers of %s were not ready within %s", p.to, timeout)
+				}
+			case pairRestoring:
+				phase, err := r.restorePhase(ctx, client, p.request)
+				if err != nil {
+					return err
+				}
+				switch phase {
+				case api.Succeeded, "Failed", "Stopped":
+					end(i, phase, "")
+					continue
+				}
+				if time.Now().After(deadline[i]) {
+					return fmt.Errorf("the Restore %s/%s did not end within %s", p.request.GetNamespace(), p.request.GetName(), timeout)
+				}
+			}
+			if state[i] != pairEnded {
+				open = true
+			}
 		}
-		rec.Outputs[p.from] = fmt.Sprintf("%s %s/%s %s", outcome, ns, restore, p.point)
-		if outcome != api.Succeeded {
-			failed = append(failed, fmt.Sprintf("%s into %s (Restore %s/%s)", p.from, p.to, ns, restore))
+		if !open {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.poll()):
 		}
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("%d of %d restores did not succeed: %s", len(failed), len(pairs), strings.Join(failed, "; "))
 	}
 	return nil
+}
+
+// restoredByRun says whether a Restore of the run restored the source data set dataSet into its target data set of the
+// map: one in the target's namespace, labelled with the run, that imported it and succeeded, as an earlier data step's do.
+func (r *SwitchoverSteps) restoredByRun(ctx context.Context, client dynamic.Interface, run, dataSet string, pairs []v1alpha2.SwitchoverPlanDataPair) (bool, error) {
+	i := slices.IndexFunc(pairs, func(p v1alpha2.SwitchoverPlanDataPair) bool { return p.From == dataSet })
+	if i < 0 {
+		return false, nil
+	}
+	namespace, _, _ := strings.Cut(pairs[i].To, "/")
+	list, err := client.Resource(restores).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: "yoink-backup.org/switchover=" + run})
+	if err != nil {
+		return false, fmt.Errorf("the run's Restores: %w", err)
+	}
+	for _, item := range list.Items {
+		from, _, _ := unstructured.NestedString(item.Object, "spec", "import", "dataSet")
+		phase, _, _ := unstructured.NestedString(item.Object, "status", "phase")
+		if from == dataSet && phase == api.Succeeded {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// releaseStoreServers adds the target data set's name to its namespace's annotation AnnotationStoreServersReleased, so
+// that the restore hold admits the Pods of its store servers if it keeps them waiting; the annotation stays.
+func (r *SwitchoverSteps) releaseStoreServers(ctx context.Context, client dynamic.Interface, w io.Writer, ref switchover.StepRef, to string) error {
+	namespace, dataSet, _ := strings.Cut(to, "/")
+	ns, err := client.Resource(namespaces).Get(ctx, namespace, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("the namespace %s: %w", namespace, err)
+	}
+	var released []string
+	if v := ns.GetAnnotations()[api.AnnotationStoreServersReleased]; v != "" {
+		released = strings.Split(v, ",")
+	}
+	if slices.Contains(released, dataSet) {
+		return nil
+	}
+	released = append(released, dataSet)
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{
+		api.AnnotationStoreServersReleased: strings.Join(released, ",")}}})
+	if err != nil {
+		return err
+	}
+	if _, err := client.Resource(namespaces).Patch(ctx, namespace, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("releasing the store servers of %s: %w", to, err)
+	}
+	fmt.Fprintf(w, "%s: the store servers of %s released (namespace %s, annotation %s)\n", ref, to, namespace, api.AnnotationStoreServersReleased)
+	return nil
+}
+
+// storeServer is one store server of a target data set, as its DataSet's spec.storeServers declares it, read live.
+type storeServer struct {
+	name                 string
+	desired, ready       int64
+	generation, observed int64
+}
+
+// storeServers reads the store servers the target data set's DataSet declares; a workload that does not exist yet is
+// one with no ready replica.
+func (r *SwitchoverSteps) storeServers(ctx context.Context, client dynamic.Interface, to string) ([]storeServer, error) {
+	namespace, name, _ := strings.Cut(to, "/")
+	ds, err := client.Resource(dataSets).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the DataSet %s: %w", to, err)
+	}
+	declared, _, _ := unstructured.NestedSlice(ds.Object, "spec", "storeServers")
+	var servers []storeServer
+	for _, d := range declared {
+		m, _ := d.(map[string]any)
+		kind, _ := m["kind"].(string)
+		workload, _ := m["name"].(string)
+		gvr := deployments
+		if kind == "StatefulSet" {
+			gvr = statefulSets
+		}
+		server := storeServer{name: kind + " " + workload, desired: 1, generation: 1}
+		live, err := client.Resource(gvr).Namespace(namespace).Get(ctx, workload, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+		case err != nil:
+			return nil, fmt.Errorf("the store server %s of %s: %w", server.name, to, err)
+		default:
+			if n, ok, _ := unstructured.NestedInt64(live.Object, "spec", "replicas"); ok {
+				server.desired = n
+			}
+			server.ready, _, _ = unstructured.NestedInt64(live.Object, "status", "readyReplicas")
+			server.generation = live.GetGeneration()
+			server.observed, _, _ = unstructured.NestedInt64(live.Object, "status", "observedGeneration")
+		}
+		servers = append(servers, server)
+	}
+	return servers, nil
+}
+
+// storeServersReady says whether every store server of the target data set has observed its spec and has as many
+// ready replicas as it asks for.
+func (r *SwitchoverSteps) storeServersReady(ctx context.Context, client dynamic.Interface, to string) (bool, error) {
+	servers, err := r.storeServers(ctx, client, to)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range servers {
+		if s.observed < s.generation || s.ready < s.desired {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// storeServersRun names a store server of the target data set that has a ready replica, or is empty.
+func (r *SwitchoverSteps) storeServersRun(ctx context.Context, client dynamic.Interface, to string) (string, error) {
+	servers, err := r.storeServers(ctx, client, to)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range servers {
+		if s.ready > 0 {
+			return s.name, nil
+		}
+	}
+	return "", nil
 }
 
 // replaceEnded makes anew an earlier attempt's Restore of the request that ended without success: a Restore never
@@ -240,7 +511,7 @@ func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, r
 		if err := unstructured.SetNestedField(request.Object, point, "spec", "import", "point"); err != nil {
 			return nil, err
 		}
-		pairs = append(pairs, dataPair{from: m.From, to: m.To, point: point, request: request, existing: live != nil})
+		pairs = append(pairs, dataPair{from: m.From, to: m.To, after: m.After, point: point, request: request, existing: live != nil})
 	}
 	if len(pairs) == 0 {
 		return nil, errors.New("the data step selects no pair of spec.data.map")
@@ -332,36 +603,17 @@ func (e *Env) PointID(ctx context.Context, stores []string, cluster, dataSet, ru
 	return repository.PointID(point.data), nil
 }
 
-// awaitRestore waits until a Restore ended and returns its phase.
-func (r *SwitchoverSteps) awaitRestore(ctx context.Context, client dynamic.Interface, s v1alpha2.SwitchoverPlanStep, request *unstructured.Unstructured) (string, error) {
-	namespace, name := request.GetNamespace(), request.GetName()
-	timeout := 6 * time.Hour
-	if s.Timeout != nil && s.Timeout.Duration > 0 {
-		timeout = s.Timeout.Duration
+// restorePhase is the phase of a step's Restore, which must still be the step's request.
+func (r *SwitchoverSteps) restorePhase(ctx context.Context, client dynamic.Interface, request *unstructured.Unstructured) (string, error) {
+	live, err := client.Resource(restores).Namespace(request.GetNamespace()).Get(ctx, request.GetName(), metav1.GetOptions{})
+	if err != nil {
+		return "", err
 	}
-	deadline := time.Now().Add(timeout)
-	for {
-		live, err := client.Resource(restores).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return "", err
-		}
-		if err := matchesStepRequest(request, live); err != nil {
-			return "", err
-		}
-		phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")
-		switch phase {
-		case api.Succeeded, "Failed", "Stopped":
-			return phase, nil
-		}
-		if time.Now().After(deadline) {
-			return "", fmt.Errorf("the Restore %s/%s did not end within %s", namespace, name, timeout)
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(r.poll()):
-		}
+	if err := matchesStepRequest(request, live); err != nil {
+		return "", err
 	}
+	phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")
+	return phase, nil
 }
 
 // removeImport deletes a data step's import and its Secrets, telling w what it removed.

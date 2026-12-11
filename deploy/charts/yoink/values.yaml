@@ -157,6 +157,11 @@ switchover:
   # store serving, when they also carry the label yoink-backup.org/store-server naming their data set. Every other
   # workload stays held.
   holdStoreServers: []
+  # The data sets, each <namespace>/<data set>, whose store servers wait for the switchover's data step: their Pods
+  # start only once the data step restored the pairs that the data set's pair comes after (the data map's after) and
+  # released them in the namespace's annotation yoink-backup.org/store-servers-released. Their workloads and
+  # ReplicaSets are admitted, so that their controllers keep trying to start the Pods.
+  holdWaitingDataSets: []
 
 # External points: recovery points someone else makes, such as a provider's snapshots, which the platform lists,
 # and never counts as a backup. namespace is the platform's namespace for them, which this chart creates: the

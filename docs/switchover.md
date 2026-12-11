@@ -227,6 +227,12 @@ servers, such as a database server or a repository server, in a held namespace. 
 everything else waits. The hold admits one only when two declarations agree, the hold's own list and a label on the
 workload, so that neither a label nor a list entry alone opens the hold.
 
+A store server can write into another pair's store, such as a web service that writes to the database whose pair
+the data step restores too. Such a server must not run while that pair is restored and checked. The data map
+declares that its pair comes after the database's pair (`after`), and the hold keeps the server's data set waiting:
+its Pods start only once the data step restored the pairs before it and released the data set in an annotation of
+the namespace, which the policy reads with the request.
+
 The release is a change of the target's chart values, so it goes through the tool that applies them, as every change
 to something a configuration manager owns does ([Hold a fresh target's writers](how-to/switchover/hold-writers.md)).
 

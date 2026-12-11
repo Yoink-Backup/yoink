@@ -91,6 +91,45 @@ func TestAPlanThatCannotRunIsRefusedWithEveryProblem(t *testing.T) {
 	}
 }
 
+// A pair comes after other pairs of the map only: the review refuses an after that names no pair, the pair itself or a
+// cycle, and a data step that selects a pair without the pairs it comes after when no earlier data step selects them.
+func TestAPairComesAfterOtherPairsOfTheMapWithoutACycle(t *testing.T) {
+	b, err := Load([]string{filepath.Join("testdata", "fresh", "plan.yaml"), filepath.Join("testdata", "actions.yaml")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &b.Plan.Spec
+	p.Data.Map = append(p.Data.Map,
+		v1alpha2.SwitchoverPlanDataPair{From: "shop/carts", To: "shop/carts", After: []string{"shop/carts"}},
+		v1alpha2.SwitchoverPlanDataPair{From: "shop/states", To: "shop/states", After: []string{"shop/absent"}})
+	p.Data.Map[0].After = []string{"shop/images"}
+	p.Data.Map[1].After = []string{"shop/orders"}
+	p.Phases.Restore.Steps[2].Select = []string{"shop/images"}
+	problems := Validate(b)
+	for _, want := range []string{
+		"data: shop/carts comes after itself",
+		"data: shop/states comes after shop/absent, which spec.data.map does not map",
+		"data: the pairs come after each other in a cycle: shop/orders, shop/images",
+		"restore.data: selects shop/images without shop/orders, which it comes after and no earlier data step selects",
+	} {
+		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, want) }) {
+			t.Errorf("no problem says %q:\n%s", want, strings.Join(problems, "\n"))
+		}
+	}
+
+	b, err = Load([]string{filepath.Join("testdata", "fresh", "plan.yaml"), filepath.Join("testdata", "actions.yaml")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Plan.Spec.Data.Map[1].After = []string{"shop/orders"}
+	if problems := Validate(b); len(problems) != 0 {
+		t.Fatalf("a pair after another: %v", problems)
+	}
+	if r := Report(b); !slices.Contains(r.Data, "shop/images -> shop/images (point latest, via cluster, after shop/orders)") {
+		t.Fatalf("the review's data: %v", r.Data)
+	}
+}
+
 func TestOneSwitchoverRunsOnePlan(t *testing.T) {
 	plan := filepath.Join("testdata", "fresh", "plan.yaml")
 	if _, err := Load([]string{plan, plan}); err == nil || !strings.Contains(err.Error(), "a second SwitchoverPlan") {

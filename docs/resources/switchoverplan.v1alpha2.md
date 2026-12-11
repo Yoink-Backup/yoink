@@ -32,6 +32,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.data.defaults` | object | What every pair takes unless a step says otherwise. |
 | `spec.data.defaults.point` | string | latest, final (taken after a write stop or the freeze) or a point's ID. |
 | `spec.data.map` | list of object | The pairs of source and target data sets, &lt;namespace&gt;/&lt;data set&gt; each; a data set the map does not name is not restored. |
+| `spec.data.map[].after` | list of string | The pairs, each named by its from, whose restores must have succeeded before this pair's restore starts: a data step restores a pair only after them, and only then releases the store servers of its target data set that the restore hold keeps waiting (switchover.holdWaitingDataSets). Pairs that come after no unrestored pair restore at the same time. |
 | `spec.data.map[].from` | string | The source's data set whose point is restored, &lt;namespace&gt;/&lt;data set&gt;. Required. |
 | `spec.data.map[].to` | string | The target's data set it is restored into, &lt;namespace&gt;/&lt;data set&gt;. Required. |
 | `spec.data.namespace` | string | The platform's namespace in the target, whose broker serves imports: where a data step keeps its import's Secrets for the step's duration. Required with a data step. |
