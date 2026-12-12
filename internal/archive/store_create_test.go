@@ -3,6 +3,7 @@ package archive_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -85,5 +86,44 @@ func TestStepLogSurvivesLostMetadataWriteResponse(t *testing.T) {
 	got, err := logs.Get(t.Context(), log.Namespace, log.Name)
 	if err != nil || got.Log != log.Log {
 		t.Fatalf("read after retry: %+v, %v", got, err)
+	}
+}
+
+// answer412AfterMetadataWrite stores the metadata, then answers 412 as the store does to an HTTP client's own resend of
+// a write that took effect.
+type answer412AfterMetadataWrite struct {
+	store.Store
+	store.Remover
+}
+
+func (s answer412AfterMetadataWrite) Put(ctx context.Context, key string, data []byte, ifAbsent bool) (string, error) {
+	version, err := s.Store.Put(ctx, key, data, ifAbsent)
+	if err == nil && strings.HasSuffix(key, ".json") {
+		return "", &store.Error{Op: "put", Action: "PutObject", Status: http.StatusPreconditionFailed, Code: "PreconditionFailed"}
+	}
+	return version, err
+}
+
+// A create whose metadata write took effect but answered 412 keeps the log: the metadata under the name is its own.
+func TestStepLogSurvivesA412ToItsOwnMetadataWrite(t *testing.T) {
+	logs, srv := archivetest.Store(t)
+	open := logs.Open
+	logs.Open = func() (store.Store, error) {
+		backend, err := open()
+		if err != nil {
+			return nil, err
+		}
+		return answer412AfterMetadataWrite{backend, backend.(store.Remover)}, nil
+	}
+	log := archivetest.StepLog("shop", "run", "capture", "pod", "kept")
+	if err := logs.Put(t.Context(), log); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := logs.Get(t.Context(), log.Namespace, log.Name)
+	if err != nil || got.Log != "kept" {
+		t.Fatalf("read: %+v, %v", got, err)
+	}
+	if keys := srv.Keys(archivetest.Bucket); len(keys) != 2 {
+		t.Errorf("objects after the create: %v", keys)
 	}
 }

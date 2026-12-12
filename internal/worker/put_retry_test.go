@@ -79,12 +79,46 @@ func TestAPartWrittenBeforeItsAnswerWasLostCountsAsWritten(t *testing.T) {
 	}
 }
 
-// A 412 to a first upload is a name already taken by other bytes: the seal fails, as before.
+// A first upload whose write took effect can still answer 412: an HTTP/2 client sends a request again on its own when
+// the connection or stream breaks after the store took it (GOAWAY, RST_STREAM), and the store then answers the repeat.
+// The part, under its new random name, holds exactly the bytes the seal sent, so it counts as written.
+func TestAFirstUploadAnswered412AfterItsWriteCountsAsWritten(t *testing.T) {
+	p, point := chunkedPoint(t)
+	hits := interruptOnce(p, http.StatusPreconditionFailed, true)
+	if err := trySeal(p, t, point); err != nil {
+		t.Fatalf("a 412 to a write that took effect failed the seal: %v", err)
+	}
+	if *hits == 0 {
+		t.Fatal("no upload was interrupted")
+	}
+}
+
+// A 412 to a first upload whose name holds nothing the seal wrote fails the seal, naming the conflict.
 func TestATakenNameFailsTheSeal(t *testing.T) {
 	p, point := chunkedPoint(t)
 	interruptOnce(p, http.StatusPreconditionFailed, false)
-	if err := trySeal(p, t, point); err == nil {
-		t.Fatal("a name taken at the first upload passed")
+	if err := trySeal(p, t, point); err == nil || !strings.Contains(err.Error(), "not the bytes this upload sent") {
+		t.Fatalf("a name taken at the first upload: %v", err)
+	}
+}
+
+// A first upload answered 412 under a name that holds other bytes fails the seal, naming the conflict.
+func TestAFirstUploadFindingOtherBytesFailsTheSeal(t *testing.T) {
+	p, point := chunkedPoint(t)
+	var mu sync.Mutex
+	taken := false
+	p.srv.Interrupt = func(method, bucket, key string) (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if method != http.MethodPut || bucket != siteAObjects || !strings.Contains(key, "/objects/") || taken {
+			return 0, false
+		}
+		taken = true
+		p.srv.Buckets[bucket].Objects[key] = &s3test.Object{VersionID: "other", Body: []byte("other bytes")}
+		return http.StatusPreconditionFailed, false
+	}
+	if err := trySeal(p, t, point); err == nil || !strings.Contains(err.Error(), "not the bytes this upload sent") {
+		t.Fatalf("a name taken by other bytes at the first upload: %v", err)
 	}
 }
 
@@ -104,7 +138,7 @@ func TestARetryFindingOtherBytesFailsTheSeal(t *testing.T) {
 		p.srv.Buckets[bucket].Objects[key] = &s3test.Object{VersionID: "other", Body: []byte("other bytes")}
 		return http.StatusServiceUnavailable, false
 	}
-	if err := trySeal(p, t, point); err == nil || !strings.Contains(err.Error(), "other bytes than") {
+	if err := trySeal(p, t, point); err == nil || !strings.Contains(err.Error(), "not the bytes this upload sent") {
 		t.Fatalf("a name taken by other bytes before the retry: %v", err)
 	}
 }

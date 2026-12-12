@@ -1,0 +1,1 @@
+- A create-only upload, of a backup's part or of a step log, that object storage answers 412 counts as written when its name holds exactly the bytes it sent, as after an HTTP/2 client sent the write again on its own, instead of failing the backup with "answered 412 without a version" or discarding the step log; other bytes under the name still fail it.

@@ -273,6 +273,26 @@ func StatusOf(err error) int {
 	return 0
 }
 
+// Create writes body under key only if no object lies there, and answers the version it wrote. A 412 does not prove
+// another writer: an HTTP/2 client sends a request again on its own when the connection or stream breaks after the
+// store took it (GOAWAY, RST_STREAM), and a create then sees the 412 to its own repeat. So a 412 counts as written when
+// key holds exactly body; anything else under key answers the 412, for the caller to treat as a name taken.
+func Create(ctx context.Context, c Store, key string, body []byte) (string, error) {
+	version, err := c.Put(ctx, key, body, true)
+	if StatusOf(err) != http.StatusPreconditionFailed {
+		return version, err
+	}
+	info, headErr := c.Head(ctx, key, "")
+	if headErr != nil || info.Size != int64(len(body)) {
+		return "", err
+	}
+	held, getErr := c.Get(ctx, key, "", info.ETag, int64(len(body))+1)
+	if getErr != nil || !bytes.Equal(held, body) {
+		return "", err
+	}
+	return info.VersionID, nil
+}
+
 // Checksum is the base64 SHA-256 of data, the digest the platform's manifests record.
 func Checksum(data []byte) string {
 	sum := sha256.Sum256(data)
