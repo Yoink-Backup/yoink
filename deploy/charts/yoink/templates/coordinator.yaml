@@ -238,6 +238,7 @@ spec:
             {{- end }}
             - {{ printf "--run-volume=%s" .runVolume | quote }}
             - {{ printf "--step-deadline=%s" .stepDeadline | quote }}
+            - {{ printf "--placement-deadline=%s" .placementDeadline | quote }}
             - {{ printf "--every=%s" .every | quote }}
             - --listen=:9090
             {{- range .isolationProbes }}

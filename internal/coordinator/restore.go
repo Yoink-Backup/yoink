@@ -133,6 +133,9 @@ type restoreStatus struct {
 	// the platform image, recorded before the first step starts.
 	ProcedureDigest string `json:"procedureDigest,omitempty"`
 	StepImage       string `json:"stepImage,omitempty"`
+	// AvoidedNodes are the nodes the fetch's server moved off because a step found no room beside it there
+	// (server_placement.go).
+	AvoidedNodes []string `json:"avoidedNodes,omitempty"`
 }
 
 // Succeeded is a procedure Restore's outcome condition: Unknown while it runs, False with the cause as soon as it is
@@ -529,13 +532,31 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		if err != nil {
 			return false, err
 		}
-		want.Spec.Template.Spec.Affinity = requireNodes(nodes)
+		want.Spec.Template.Spec.Affinity = requireNodes(avoidNodes(nodes, status.AvoidedNodes))
 	} else if err != nil {
 		return false, err
 	}
 	job, err := r.createOrGetJob(ctx, want, restore.GetUID())
 	if err != nil {
 		return false, err
+	}
+	// a fetch that moves is gone before it starts again; a step that finds no room beside it moves it
+	if job.DeletionTimestamp != nil {
+		return false, nil
+	}
+	node, err := r.serverPlacement(ctx, restore, name, fetchStep, status.AvoidedNodes)
+	if failure.ClassOf(err) == failure.Unschedulable {
+		return false, failStep(status, "fetch", failure.Unschedulable, err, r.Now())
+	}
+	if err != nil {
+		return false, err
+	}
+	if node != "" {
+		status.AvoidedNodes = append(status.AvoidedNodes, node)
+		if err := r.writeRestore(ctx, restore, *status); err != nil {
+			return false, err
+		}
+		return false, r.moveServer(ctx, ns, name)
 	}
 	if stepState(*status, "fetch") == "" {
 		setStep(status, "fetch", api.Running, "", r.Now())

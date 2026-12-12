@@ -1,0 +1,1 @@
+- A capture's stream server or a restore's fetch moves to another node when a step finds no room beside it, at most three times, and a run that still cannot be placed fails as `Unschedulable` instead of waiting until its step deadline; a Backup still running past the sum of its waits fails as `Timeout`.

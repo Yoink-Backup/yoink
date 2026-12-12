@@ -81,6 +81,10 @@ func podAttempt(pod core.Pod) api.Attempt {
 	if pod.Status.Phase == core.PodFailed {
 		a.Reason, a.Message = pod.Status.Reason, pod.Status.Message
 	}
+	// a Pod the scheduler found no node for says why it waits
+	if why, waits := unschedulable(&pod); pod.Spec.NodeName == "" && waits {
+		a.Reason, a.Message = core.PodReasonUnschedulable, why
+	}
 	return a
 }
 

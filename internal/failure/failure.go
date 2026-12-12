@@ -52,6 +52,8 @@ const (
 	SubjectNotReady Class = "SubjectNotReady"
 	// AdmissionRefused: the cluster's admission (the restore reviewer, a policy) refused to create a scheduled run.
 	AdmissionRefused Class = "AdmissionRefused"
+	// Unschedulable: a Pod of the run found no node with room for it within the placement deadline.
+	Unschedulable Class = "Unschedulable"
 )
 
 // The classes a procedure may declare for its tool's messages.
@@ -148,6 +150,10 @@ var catalog = map[Class]entry{
 		Summary: "The cluster refused to create the scheduled restore test, so it did not run; the data set's backups go on.",
 		Action:  "Read the refusal's message: the restore reviewer's names what it could not check, which is usually a right its role lacks or a registration that changed. Tell the platform's operators.",
 	}},
+	Unschedulable: {transient: true, Explanation: Explanation{
+		Summary: "A Pod of the run found no node with room for it within the placement deadline, so the run ended without a result. Nothing was deleted.",
+		Action:  "Read in the message which Pod waited where and the scheduler's reasons. Give the cluster room for the run's Pods, such as a larger node pool limit or fewer requests on the nodes; the next run tries again.",
+	}},
 	AuthenticationFailed: {declarable: true, Explanation: Explanation{
 		Summary: "The step could not sign in to the data store.",
 		Action:  "Check the credential the step's grant provides and whether the data store accepts it.",
@@ -190,8 +196,8 @@ func Known(name string) bool {
 	return ok
 }
 
-// Transient reports whether a class is one of the transient ones, Evicted, ImageUnavailable and SourceUnreachable: a
-// failure that says nothing of the data or the procedure, which a change test tries once more.
+// Transient reports whether a class is one of the transient ones, Evicted, ImageUnavailable, SourceUnreachable and
+// Unschedulable: a failure that says nothing of the data or the procedure, which a change test tries once more.
 func Transient(c Class) bool { return catalog[c].transient }
 
 // Declarable reports whether a procedure may declare name for its tool's messages.
