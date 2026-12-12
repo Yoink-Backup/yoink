@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"strconv"
@@ -155,5 +156,15 @@ func BenchmarkReadFirstTarBlock(b *testing.B) {
 		if n, err := d.WriteRange(b.Context(), io.Discard, x, nil, 0, tarBlock); n != tarBlock || err != nil {
 			b.Fatalf("read %d bytes: %v", n, err)
 		}
+	}
+}
+
+// A chunk index whose archive cannot be read names the read's failure, not the archive's layout.
+func TestReadingAChunkIndexNamesTheReadsFailure(t *testing.T) {
+	r, w := io.Pipe()
+	_ = w.CloseWithError(errors.New("decrypt data/00000.age: no identity matched any of the recipients"))
+	_, err := ReadChunkIndex(r, nil)
+	if err == nil || !strings.Contains(err.Error(), "no identity matched") || strings.Contains(err.Error(), "does not start with its catalog") {
+		t.Fatalf("the error does not name the read's failure: %v", err)
 	}
 }

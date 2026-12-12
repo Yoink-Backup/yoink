@@ -126,7 +126,11 @@ func (m *Manifest) AddReferenceCounts(out map[string]int) {
 func ReadChunkIndex(r io.Reader, checks map[string]string) (*ChunkIndex, error) {
 	t := tar.NewReader(r)
 	h, err := t.Next()
-	if err != nil || h.Name != CatalogName {
+	if err != nil {
+		// the archive's reader failed (a part's fetch or decryption): its reason, not a guess at the layout
+		return nil, fmt.Errorf("the point's archive: %w", err)
+	}
+	if h.Name != CatalogName {
 		return nil, errors.New("the point's archive does not start with its catalog")
 	}
 	h, err = t.Next()

@@ -1,0 +1,1 @@
+- A seal that cannot read its data set's newest point, for example after the cluster's restore master changed, names the read's failure in its warning instead of reporting that the point's archive does not start with its catalog.
