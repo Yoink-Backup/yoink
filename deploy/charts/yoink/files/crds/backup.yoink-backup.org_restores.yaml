@@ -499,6 +499,16 @@ spec:
               What the coordinator records of the restore: its phase and conditions, its steps, the new store of a beside
               and, for an into or a recover, the final point it took first.
             properties:
+              avoidedNodes:
+                description: |-
+                  The nodes the restore's fetch, which serves its steps, moved off because a step Pod found no room beside it there within the placement
+                  deadline; it may not run on them again.
+                items:
+                  maxLength: 253
+                  type: string
+                maxItems: 8
+                type: array
+                x-kubernetes-list-type: atomic
               backup:
                 description: the run of the backup it restores
                 type: string
@@ -843,7 +853,7 @@ spec:
                     attempts:
                       description: |-
                         The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
-                        reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+                        reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's own (Evicted, the Job's
                         DeadlineExceeded).
                       items:
                         properties:
@@ -873,7 +883,7 @@ spec:
                             type: string
                           reason:
                             description: |-
-                              The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted,
+                              The container's reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's (Evicted,
                               DeadlineExceeded).
                             maxLength: 1024
                             type: string

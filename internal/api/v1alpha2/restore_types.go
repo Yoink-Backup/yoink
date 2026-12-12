@@ -327,6 +327,13 @@ type RestoreSchedule struct {
 // ---
 // RestoreStatus is a part of the Restore schema.
 type RestoreStatus struct {
+	// The nodes the restore's fetch, which serves its steps, moved off because a step Pod found no room beside it there within the placement
+	// deadline; it may not run on them again.
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=atomic
+	// +optional
+	AvoidedNodes []string `json:"avoidedNodes,omitempty"`
 	// the run of the backup it restores
 	// +optional
 	Backup string `json:"backup,omitempty"`
@@ -473,7 +480,7 @@ type RestoreIsolationCheck struct {
 // RestoreStep is a part of the Restore schema.
 type RestoreStep struct {
 	// The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
-	// reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+	// reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's own (Evicted, the Job's
 	// DeadlineExceeded).
 	// +kubebuilder:validation:MaxItems=16
 	// +optional

@@ -100,11 +100,14 @@ type Runner struct {
 	DrillTarget   bool
 	PlatformImage string
 	// Broker is the broker's address for seal Jobs.
-	Broker        string
-	StorageClass  string
-	RunVolume     resource.Quantity
-	StepDeadline  time.Duration
-	StepResources core.ResourceRequirements
+	Broker       string
+	StorageClass string
+	RunVolume    resource.Quantity
+	StepDeadline time.Duration
+	// PlacementDeadline is how long a run's stream server and the step Pods beside it may stay unschedulable before
+	// the server moves or the run fails (server_placement.go); DefaultPlacementDeadline when zero.
+	PlacementDeadline time.Duration
+	StepResources     core.ResourceRequirements
 	// Isolation is what every target's isolation check tries to reach.
 	Isolation TargetIsolation
 	// APIAudiences are the API server's token audiences, which no grant's token may have: a step signs in to a store,
@@ -167,6 +170,9 @@ type RunStatus struct {
 	// failed and why (subject_ready.go); empty when all were, or when that could not be read. A change test retries
 	// a capture that failed while one was not.
 	NotReadyAtFailure string `json:"notReadyAtFailure,omitempty"`
+	// AvoidedNodes are the nodes the run's stream server moved off because a step found no room beside it there
+	// (server_placement.go).
+	AvoidedNodes []string `json:"avoidedNodes,omitempty"`
 }
 
 // RuntimeImage is one runtime image by its pinned manifest digest and platform.
@@ -404,6 +410,11 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 			return err
 		}
 	}
+	// whatever keeps a run, it never runs without end: past the bound of every wait it may have, it fails
+	if limit := r.runDeadline(len(proc.Actions.Capture)); status.Phase == PhaseRunning && status.StartedAt != nil && r.Now().Sub(status.StartedAt.Time) > limit {
+		return r.fail(ctx, backup, status, failure.Classed(failure.Timeout, fmt.Errorf("the run did not end within %s, the bound of its steps' deadlines, "+
+			"their inputs' waits and its stream server's placement", limit)))
+	}
 	if err := r.ensureRunVolume(ctx, backup); err != nil {
 		return err
 	}
@@ -419,11 +430,18 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		return r.fail(ctx, backup, status, err)
 	}
 	if streams {
-		if err := r.captureServer(ctx, backup, c, proc); err != nil {
+		if err := r.captureServer(ctx, backup, c, proc, status.AvoidedNodes); err != nil {
 			if transient(err) {
 				return err
 			}
 			return r.fail(ctx, backup, status, err)
+		}
+		moved, err := r.placeCaptureServer(ctx, backup, &status)
+		if failure.ClassOf(err) == failure.Unschedulable {
+			return r.fail(ctx, backup, status, err)
+		}
+		if err != nil || moved {
+			return err
 		}
 	}
 	index := 1 + len(slices.DeleteFunc(slices.Clone(status.Steps), func(s StepStatus) bool { return s.Phase != "capture" || s.State != StepSucceeded }))
@@ -517,6 +535,13 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		}
 	}
 	return r.writeStatus(ctx, backup, status)
+}
+
+// runDeadline bounds a capture run of this many capture steps from its start until it is captured: each step may run
+// for the step deadline and wait as long for its inputs, and its stream server may wait for its placement once more
+// than it may move (server_placement.go). The seal that follows has a deadline of its own.
+func (r *Runner) runDeadline(steps int) time.Duration {
+	return r.StepDeadline*time.Duration(2*steps) + r.placementDeadline()*(MaxServerMoves+1)
 }
 
 // due is when the run's next capture steps became due: when the last of its finished steps ended, else when it started.

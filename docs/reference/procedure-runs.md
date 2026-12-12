@@ -137,6 +137,7 @@ needs room for `/work` and the small files steps write into `/point` themselves,
 | Capture | Before the first capture step of a procedure whose capture writes an artifact, the coordinator starts the capture's stream server: a Job of `yoink-seal` (`worker stream`) that begins the run with the broker, cuts each stream into chunks as the seal does, stores each chunk the run and the data set's newest point lack, and keeps a record of the file's chunks (about 300 bytes per MiB) in the run volume's `stream-records`, which no step mounts. The coordinator removes the server once the capture ended, before the seal |
 | Restore | The fetch Job's init container `fetch` checks the point against its file list and writes the files the capture steps wrote into `/point` themselves. Its container `serve` (`worker serve`) then gives each step the artifact it reads: the chunks read a few ahead from the repository, each checked against the point's index before it reaches the step, and the whole file against its SHA-256 before its last bytes do. The server is removed when the Restore ends |
 | Pipes | A step and its run's server exchange each stream through a named pipe in the run volume's `streams` (`/run/yoink/streams`), with a request and a result file. A named pipe joins processes of one node only, so every Pod of the run that mounts the run volume requires the server Pod's node (a Pod affinity on `kubernetes.io/hostname`), and the run volume's StorageClass must be one whose file system holds named pipes, as a block volume with a Linux file system does |
+| Placement | The scheduler places the server first, and a step Pod that then finds no room on the server's node could wait there without end: its Pod affinity keeps it off every other node and keeps the cluster autoscaler from adding one for it. A step Pod that stays unschedulable for the coordinator's placement deadline (`coordinator.placementDeadline`, 15 minutes by default, measured from when the server was placed) moves the server: the coordinator records the server's node in the run's `status.avoidedNodes`, removes the server and starts it again on any other node its volumes allow, a node the autoscaler adds among them, and the step Pod follows it there. A server moves at most three times and never once a step ran beside it. A step Pod that still finds no room, and a server that finds no node itself within the deadline, fail the run as `Unschedulable` with the scheduler's words |
 | Memory | The pipe holds the kernel's pipe buffer, the chunker a largest chunk twice (16 MiB) and each of the stream server's object workers a batch of at most 8 MiB and its sealed copy. A slow repository holds the step's program back instead of filling memory; a restore stream holds four chunks ahead |
 | A step fails | Its stream ends. The server's record of it is never part of a point: the step reports no result, the run fails, and the seal takes only a record whose bytes a step reported |
 | The server fails | A chunk the repository does not take ends the stream: the step's program is killed at once and the step fails with the server's reason. A capture's stream server that ended fails the Backup, and a fetch whose server ended fails the Restore |
@@ -199,6 +200,11 @@ before it starts any Pod.
 yet, as while a new store is not ready and its provisioner has not written its credential: the steps stay prepared, the
 Backup's `message` names what is missing, and each pass looks again. What has not appeared within the step deadline
 from when the steps became due fails the run as `InputMissing`, not as `InvalidDeclaration`.
+
+**A run's own bound.** Every wait of a capture has its deadline, and a Backup that is still `Running` past their sum
+fails as `Timeout` whatever kept it, so the next Backup of its data set starts: twice the step deadline per capture
+step (its run and its inputs' wait), and the placement deadline once more than the stream server may move. The seal
+that follows has its own deadline.
 
 ### Outputs and files
 
@@ -499,7 +505,7 @@ A change test passed when its restore test succeeded; a failed capture fails it 
 
 | A capture or restore test failed | Retry |
 | --- | --- |
-| With a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`) | Once more as `<name>-retry`, once per change test. A retried capture's restore test takes the retry's name |
+| With a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`, `Unschedulable`) | Once more as `<name>-retry`, once per change test. A retried capture's restore test takes the retry's name |
 | A capture, while its subject or a readiness ref was not Ready, whatever its class | Also once. The failed Backup records which one and why in `status.notReadyAtFailure`, by the rules of [the subject's readiness](copier-and-age-reader.md#the-subjects-readiness). The retry waits until all of them are Ready again (served as the result `subjectNotReady`), for at most the tier's `captureEvery` after the failure; then the change test stays failed and the coordinator logs that it is not retried |
 
 The leader serves:
@@ -518,6 +524,7 @@ A failed step, Backup and procedure Restore each name a class of the platform's 
 | --- | --- |
 | `OutOfMemory`, `Evicted`, `ImageUnavailable`, `Timeout` | What Kubernetes saw of the step's Pod; `Timeout` is a Job's deadline |
 | `QuotaExceeded` | A full ResourceQuota |
+| `Unschedulable` | A run's stream server or a step Pod beside it that found no node with room within the placement deadline ([streams](#streams)) |
 | `VerifyMismatch` | Data that is not what its record says |
 | `InvalidDeclaration` | A declaration that does not resolve |
 | `InputMissing` | A granted Secret, ConfigMap or key that did not appear within the step deadline |

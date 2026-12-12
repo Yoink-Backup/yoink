@@ -83,6 +83,7 @@ What the coordinator records of the restore: its phase and conditions, its steps
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `status.avoidedNodes` | list of string | The nodes the restore's fetch, which serves its steps, moved off because a step Pod found no room beside it there within the placement deadline; it may not run on them again. |
 | `status.backup` | string | the run of the backup it restores |
 | `status.checked` | map of string | an into's: what its steps checked, the string outputs of its into steps by name |
 | `status.conditions` | list of object | Succeeded: True once the restore is verified (reason Verified, or RestoredNothing when it restored nothing), False naming why it failed. |
@@ -148,14 +149,14 @@ What the coordinator records of the restore: its phase and conditions, its steps
 | `status.run` | string | the restore's run |
 | `status.stepImage` | string | The platform image the restore's steps ran with. |
 | `status.steps` | list of object | The restore's steps, by whoever does them; names and counts, never data, keys or tool output. |
-| `status.steps[].attempts` | list of object | The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's DeadlineExceeded). |
+| `status.steps[].attempts` | list of object | The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's own (Evicted, the Job's DeadlineExceeded). |
 | `status.steps[].attempts[].container` | string | The container that ended the attempt. |
 | `status.steps[].attempts[].exitCode` | integer (int32) | Its exit code. |
 | `status.steps[].attempts[].finishedAt` | string (date-time) | When it ended. |
 | `status.steps[].attempts[].message` | string | The container's or the Pod's message. |
 | `status.steps[].attempts[].node` | string | The node the Pod ran on. |
 | `status.steps[].attempts[].pod` | string | The Pod. Required. |
-| `status.steps[].attempts[].reason` | string | The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted, DeadlineExceeded). |
+| `status.steps[].attempts[].reason` | string | The container's reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's (Evicted, DeadlineExceeded). |
 | `status.steps[].attempts[].signal` | integer (int32) | The signal that ended the container. |
 | `status.steps[].attempts[].startedAt` | string (date-time) | When the Pod started. |
 | `status.steps[].finished` | string (date-time) | When the step ended. |

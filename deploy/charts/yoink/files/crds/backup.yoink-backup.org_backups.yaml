@@ -183,6 +183,16 @@ spec:
               What the coordinator records of the run: its phase, the procedure and runtimes it froze, every step's attempts
               and the sealed point.
             properties:
+              avoidedNodes:
+                description: |-
+                  The nodes the run's stream server moved off because a step Pod found no room beside it there within the placement
+                  deadline; it may not run on them again.
+                items:
+                  maxLength: 253
+                  type: string
+                maxItems: 8
+                type: array
+                x-kubernetes-list-type: atomic
               catalog:
                 description: The SHA-256 of the run's frozen catalog, which the coordinator
                   keeps in its journal and reads back by it.
@@ -364,7 +374,7 @@ spec:
                     attempts:
                       description: |-
                         The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
-                        reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+                        reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's own (Evicted, the Job's
                         DeadlineExceeded).
                       items:
                         properties:
@@ -394,7 +404,7 @@ spec:
                             type: string
                           reason:
                             description: |-
-                              The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted,
+                              The container's reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's (Evicted,
                               DeadlineExceeded).
                             maxLength: 1024
                             type: string

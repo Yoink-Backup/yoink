@@ -55,6 +55,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
 	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
+	placement := fs.Duration("placement-deadline", coordinator.DefaultPlacementDeadline, "how long a run's stream server and the step Pods beside it may stay unschedulable before the server moves or the run fails")
 	holdNamespace := fs.String("restore-hold-namespace", "", "the namespace of the restore hold's ConfigMap yoink-restore-hold, the chart's release namespace; the journal's when empty")
 	drillTarget := fs.Bool("drill-target", false, "the cluster is a drill target (the chart's switchover.drillTarget): an into from an import may replace what a store the restore hold keeps holds")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
@@ -71,7 +72,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		return err
 	}
 	size, err := resource.ParseQuantity(*volume)
-	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || fs.NArg() != 0 {
+	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || *placement <= 0 || fs.NArg() != 0 {
 		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
 	}
 	if *changeImage == "" {
@@ -126,7 +127,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	runner := &coordinator.Runner{
 		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
-		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, Now: time.Now, Log: log,
+		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, PlacementDeadline: *placement, Now: time.Now, Log: log,
 		StepResources: coordinator.DefaultStepResources, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
 		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass, DrillTarget: *drillTarget, HoldNamespace: cmp.Or(*holdNamespace, *journal),
 	}

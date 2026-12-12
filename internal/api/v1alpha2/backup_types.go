@@ -126,6 +126,13 @@ type BackupStop struct {
 // ---
 // BackupStatus is a part of the Backup schema.
 type BackupStatus struct {
+	// The nodes the run's stream server moved off because a step Pod found no room beside it there within the placement
+	// deadline; it may not run on them again.
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=atomic
+	// +optional
+	AvoidedNodes []string `json:"avoidedNodes,omitempty"`
 	// The SHA-256 of the run's frozen catalog, which the coordinator keeps in its journal and reads back by it.
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +optional
@@ -282,7 +289,7 @@ type BackupStep struct {
 	// +required
 	Attempt int `json:"attempt,omitempty"`
 	// The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
-	// reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+	// reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's own (Evicted, the Job's
 	// DeadlineExceeded).
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
@@ -360,7 +367,7 @@ type BackupStepAttempt struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	Pod string `json:"pod,omitempty"`
-	// The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted,
+	// The container's reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's (Evicted,
 	// DeadlineExceeded).
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional

@@ -658,6 +658,8 @@ type StreamJob struct {
 	Deadline              time.Duration
 	// RequiredNodes are the nodes the run's Pods must run on, if any (StepJob.RequiredNodes).
 	RequiredNodes *core.NodeSelector
+	// AvoidNodes are the nodes the server moved off, where it may not run again (server_placement.go).
+	AvoidNodes []string
 }
 
 // Build returns the stream server's Job.
@@ -677,7 +679,7 @@ func (s StreamJob) Build() (*batch.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	job.Spec.Template.Spec.Affinity = requireNodes(s.RequiredNodes)
+	job.Spec.Template.Spec.Affinity = requireNodes(avoidNodes(s.RequiredNodes, s.AvoidNodes))
 	return job, nil
 }
 

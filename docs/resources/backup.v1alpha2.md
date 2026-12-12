@@ -42,6 +42,7 @@ What the coordinator records of the run: its phase, the procedure and runtimes i
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `status.avoidedNodes` | list of string | The nodes the run's stream server moved off because a step Pod found no room beside it there within the placement deadline; it may not run on them again. |
 | `status.catalog` | string | The SHA-256 of the run's frozen catalog, which the coordinator keeps in its journal and reads back by it. |
 | `status.finishedAt` | string (date-time) | When the run ended. |
 | `status.message` | string | The platform's words on how the run ended or what it waits for. |
@@ -72,14 +73,14 @@ What the coordinator records of the run: its phase, the procedure and runtimes i
 | `status.stepImage` | string | The platform image the run's steps ran with. |
 | `status.steps` | list of object | Every attempt of every step, by phase, index and attempt. |
 | `status.steps[].attempt` | integer | The attempt, from 1. Required. |
-| `status.steps[].attempts` | list of object | The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's DeadlineExceeded). |
+| `status.steps[].attempts` | list of object | The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's own (Evicted, the Job's DeadlineExceeded). |
 | `status.steps[].attempts[].container` | string | The container that ended the attempt. |
 | `status.steps[].attempts[].exitCode` | integer (int32) | Its exit code. |
 | `status.steps[].attempts[].finishedAt` | string (date-time) | When it ended. |
 | `status.steps[].attempts[].message` | string | The container's or the Pod's message. |
 | `status.steps[].attempts[].node` | string | The node the Pod ran on. |
 | `status.steps[].attempts[].pod` | string | The Pod. Required. |
-| `status.steps[].attempts[].reason` | string | The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted, DeadlineExceeded). |
+| `status.steps[].attempts[].reason` | string | The container's reason (OOMKilled), the reason it waits (ImagePullBackOff, Unschedulable) or the Pod's (Evicted, DeadlineExceeded). |
 | `status.steps[].attempts[].signal` | integer (int32) | The signal that ended the container. |
 | `status.steps[].attempts[].startedAt` | string (date-time) | When the Pod started. |
 | `status.steps[].digest` | string | The step's digest: the SHA-256 of the request it ran, which the next step's request pins. |

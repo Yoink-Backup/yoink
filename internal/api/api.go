@@ -344,9 +344,9 @@ const MaxAttempts = 16
 
 // Attempt is one Pod that ran a step, as Kubernetes reported it: where and when it ran and how it ended. Container is
 // the container that ended it (a failed init container, else the step's own); ExitCode, Signal and Reason are that
-// container's termination (Reason OOMKilled: out of memory), or the reason it waits (ImagePullBackOff), or the Pod's
-// own (Evicted, DeadlineExceeded). Message is Kubernetes' message for a waiting container or a failed Pod, never the
-// step's report.
+// container's termination (Reason OOMKilled: out of memory), or the reason it waits (ImagePullBackOff, Unschedulable), or the Pod's
+// own (Evicted, DeadlineExceeded). Message is Kubernetes' message for a waiting container, a failed Pod or one the scheduler finds no node for,
+// never the step's report.
 type Attempt struct {
 	Pod        string       `json:"pod"`
 	Node       string       `json:"node,omitempty"`

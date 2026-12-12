@@ -85,7 +85,7 @@ func (r *Runner) ensureSealAccount(ctx context.Context, ns string) error {
 // captureServer starts the capture's stream server before its first step and answers why it failed, if it did: a
 // server that ended before the capture did fails it, since the steps after it could not stream. An error that is not
 // transient fails the run.
-func (r *Runner) captureServer(ctx context.Context, backup *unstructured.Unstructured, c enrollment.CaptureCatalog, proc procedureSpec) error {
+func (r *Runner) captureServer(ctx context.Context, backup *unstructured.Unstructured, c enrollment.CaptureCatalog, proc procedureSpec, avoid []string) error {
 	ns := backup.GetNamespace()
 	if err := r.ensureSealAccount(ctx, ns); err != nil {
 		return err
@@ -115,7 +115,7 @@ func (r *Runner) captureServer(ctx context.Context, backup *unstructured.Unstruc
 		// the server runs while every capture step may
 		Deadline:      r.StepDeadline * time.Duration(1+len(proc.Actions.Capture)),
 		Labels:        map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): streamStep, "app.kubernetes.io/name": SealAccount},
-		RequiredNodes: nodes,
+		RequiredNodes: nodes, AvoidNodes: avoid,
 	}.Build()
 	if err != nil {
 		return err
@@ -125,6 +125,22 @@ func (r *Runner) captureServer(ctx context.Context, backup *unstructured.Unstruc
 		return err
 	}
 	return r.serverFailure(ctx, job, streamStep)
+}
+
+// placeCaptureServer moves the capture's stream server off its node when a step found no room beside it there
+// (server_placement.go): it records the node in the run's status before it removes the server, and reports whether it
+// did. A failure of the class Unschedulable says that the run cannot be placed.
+func (r *Runner) placeCaptureServer(ctx context.Context, backup *unstructured.Unstructured, status *RunStatus) (bool, error) {
+	node, err := r.serverPlacement(ctx, backup, streamJobName(backup), streamStep, status.AvoidedNodes)
+	if err != nil || node == "" {
+		return false, err
+	}
+	status.AvoidedNodes = append(status.AvoidedNodes, node)
+	status.Message = movedMessage(streamStep, node, len(status.AvoidedNodes))
+	if err := r.writeStatus(ctx, backup, *status); err != nil {
+		return true, err
+	}
+	return true, r.moveServer(ctx, backup.GetNamespace(), streamJobName(backup))
 }
 
 // serverFailure is why a run's stream server's Job ended, classed, and nil while it serves: its container's report,

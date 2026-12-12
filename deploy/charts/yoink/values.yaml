@@ -127,6 +127,10 @@ coordinator:
   # the repository and takes no room here, however large it is
   runVolume: 10Gi
   stepDeadline: 3h
+  # how long a run's stream server and the step Pods beside it may wait for a node: a step that finds no room beside
+  # the server moves the server to another node, at most three times, and a run that still cannot be placed fails as
+  # Unschedulable. Allow the cluster autoscaler the time it takes to add a node
+  placementDeadline: 15m
   every: 15s
   # what a restore test's target must not reach besides the cluster's DNS and API server, <name>=<host>:<port> each,
   # such as the object storage and the infrastructure's API: the target's isolation check proves it from inside before
