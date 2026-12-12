@@ -126,10 +126,10 @@ func (s Store) put(ctx context.Context, log *StepLog, dryRun bool) error {
 		return err
 	}
 	body := record.bodyKey(base)
-	if _, err := c.Put(ctx, body, sealed.Bytes(), true); err != nil {
+	if _, err := store.Create(ctx, c, body, sealed.Bytes()); err != nil {
 		return err
 	}
-	if _, err := c.Put(ctx, base+".json", clear, true); err != nil {
+	if _, err := store.Create(ctx, c, base+".json", clear); err != nil {
 		if store.StatusOf(err) == http.StatusPreconditionFailed {
 			// A different create published its metadata. Only our private body is discarded.
 			if r, ok := c.(store.Remover); ok {

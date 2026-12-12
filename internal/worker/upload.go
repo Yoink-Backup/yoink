@@ -26,9 +26,11 @@ func retryableStatus(status int) bool {
 }
 
 // upload sends one object of the run with its create-only grant and answers the version the write made ("" where the
-// grant names no version header). A transient answer or a lost connection is tried again; a 412 to a later attempt,
-// whose earlier one may have taken effect with its answer lost, counts as written only if the broker finds the object
-// with this body's size and SHA-256. A 412 to the first attempt is a name taken by other bytes.
+// grant names no version header). A transient answer or a lost connection is tried again. A 412 counts as written only
+// if the broker finds the object with this body's size and SHA-256: the name is the run's own, so what holds it can be
+// an earlier write of these bytes whose answer was lost, by an earlier attempt or by the HTTP client itself, which sends
+// a request again on its own when an HTTP/2 connection or stream breaks after the store took it (GOAWAY, RST_STREAM),
+// so even a first attempt's answer can be the 412 to its own repeat. Anything else under the name fails the upload.
 func (j *Job) upload(ctx context.Context, g store.Grant, run, name string, body []byte) (string, error) {
 	pause := time.Second
 	var last error
@@ -61,18 +63,19 @@ func (j *Job) upload(ctx context.Context, g store.Grant, run, name string, body 
 				return "", fmt.Errorf("upload %s: object storage answered %d without a version", name, resp.StatusCode)
 			}
 			return version, nil
-		case resp.StatusCode == http.StatusPreconditionFailed && attempt > 0:
+		case resp.StatusCode == http.StatusPreconditionFailed:
 			return j.writtenBefore(ctx, run, name, body)
 		case retryableStatus(resp.StatusCode):
 			last = fmt.Errorf("upload %s: object storage answered %d", name, resp.StatusCode)
 		default:
-			return "", fmt.Errorf("upload %s: object storage answered %d without a version", name, resp.StatusCode)
+			return "", fmt.Errorf("upload %s: object storage answered %d", name, resp.StatusCode)
 		}
 	}
 	return "", last
 }
 
-// writtenBefore asks the broker whether an earlier attempt wrote exactly body under name, and answers its version.
+// writtenBefore asks the broker whether an earlier write of this upload stored exactly body under name, and answers its
+// version.
 func (j *Job) writtenBefore(ctx context.Context, run, name string, body []byte) (string, error) {
 	var answer broker.WrittenAnswer
 	req := broker.Written{DataSet: j.DataSet, Run: run, Name: name, Size: int64(len(body)), SHA256: store.Checksum(body)}
@@ -80,7 +83,7 @@ func (j *Job) writtenBefore(ctx context.Context, run, name string, body []byte) 
 		return "", err
 	}
 	if !answer.Written {
-		return "", fmt.Errorf("upload %s: it exists with other bytes than an earlier attempt sent", name)
+		return "", fmt.Errorf("upload %s: object storage answered 412, and its name holds not the bytes this upload sent", name)
 	}
 	return answer.VersionID, nil
 }
