@@ -3,7 +3,9 @@ package worker_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -161,5 +163,27 @@ func TestASealOfManyChunksAsksTheAPIServerOnlyOnceAWhile(t *testing.T) {
 	p.grantMu.Unlock()
 	if stored, _ := strconv.Atoi(m.Checks["chunksStored"]); stored < 8 || reviews.Load() > 2 || checks.Load() > 2 || batches > 2 || batches == 0 {
 		t.Fatalf("%d chunks took %d token reviews, %d run checks and %d batches of grants", stored, reviews.Load(), checks.Load(), batches)
+	}
+}
+
+// A seal that cannot read its data set's newest point, here one its broker's restore master no longer opens, warns with
+// the reason the read failed, not with a claim about the archive's layout.
+func TestASealNamesWhyTheNewestPointsChunkIndexIsUnreadable(t *testing.T) {
+	p, point := sealPlatform(t)
+	p.server.Now = runClock()
+	sealAgain(t, p, point, repository.DefaultCompression)
+	master := make([]byte, 32)
+	master[0] = 1
+	if err := os.WriteFile(p.server.Config.MasterFile, []byte(base64.RawURLEncoding.EncodeToString(master)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	job := p.job(t, "web-app-seal")
+	job.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if _, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); !strings.Contains(out, "chunk index is unreadable") || !strings.Contains(out, "decrypt") || strings.Contains(out, "does not start with its catalog") {
+		t.Fatalf("the warning does not name the failed decryption: %s", out)
 	}
 }
