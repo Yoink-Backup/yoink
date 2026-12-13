@@ -96,4 +96,5 @@ What the coordinator records of the run: its phase, the procedure and runtimes i
 | `status.steps[].stdout` | object | The file the step wrote its standard output to: its path, length and SHA-256. |
 | `status.steps[].stdout.bytes` | integer | Its length. Required. |
 | `status.steps[].stdout.digest` | string | Its SHA-256. Required. |
+| `status.steps[].stdout.directory` | boolean | Whether it is a directory artifact, whose length is its read-back's and whose SHA-256 its listing's. |
 | `status.steps[].stdout.path` | string | Its path. Required. |

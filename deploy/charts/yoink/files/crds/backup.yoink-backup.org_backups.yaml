@@ -488,6 +488,10 @@ spec:
                           description: Its SHA-256.
                           pattern: ^sha256:[0-9a-f]{64}$
                           type: string
+                        directory:
+                          description: Whether it is a directory artifact, whose length
+                            is its read-back's and whose SHA-256 its listing's.
+                          type: boolean
                         path:
                           description: Its path.
                           maxLength: 512

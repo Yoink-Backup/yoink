@@ -401,6 +401,9 @@ type BackupStepStdout struct {
 	// +kubebuilder:validation:MaxLength=512
 	// +required
 	Path string `json:"path,omitempty"`
+	// Whether it is a directory artifact, whose length is its read-back's and whose SHA-256 its listing's.
+	// +optional
+	Directory bool `json:"directory,omitempty"`
 }
 
 func init() {
