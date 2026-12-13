@@ -154,8 +154,9 @@ func TestADirectoryArtifactCarriesUnchangedFilesIntoTheNextPoint(t *testing.T) {
 	p.server.Fetchable = restorable{"web-app/orders/" + second.Point: true, "web-app/orders/" + sealed.Point: true}
 	restoring := newVolume(t, "point", "fetch", "streams")
 	fetch := p.job(t, "web-app-fetch")
-	if _, err := fetch.Fetch(t.Context(), worker.FetchInput{Point: second.Point, Dir: restoring.path("point"), Out: restoring.path("fetch")}); err != nil {
-		t.Fatal(err)
+	// the fetch counts what the point's evidence lists, as the coordinator does: the directory once, not its files
+	if fetched, err := fetch.Fetch(t.Context(), worker.FetchInput{Point: second.Point, Dir: restoring.path("point"), Out: restoring.path("fetch")}); err != nil || fetched.Files != 1 {
+		t.Fatalf("%+v %v", fetched, err)
 	}
 	stopServe := serving(t, func(ctx context.Context) error {
 		return fetch.ServeRestore(ctx, second.Point, restoring.path("streams"))

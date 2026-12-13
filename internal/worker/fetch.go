@@ -32,7 +32,8 @@ type FetchInput struct {
 type Fetched struct {
 	Point string `json:"point"`
 	Run   string `json:"run"`
-	Files int    `json:"files"`
+	// Files are the entries of the point's evidence: its files, a directory artifact once.
+	Files int `json:"files"`
 }
 
 // Fetch prepares a sealed procedure point for its restore steps: the broker grants the point an open Restore of the
@@ -52,7 +53,8 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 	if err != nil {
 		return Fetched{}, failure.Classed(failure.VerifyMismatch, err)
 	}
-	if err := matchesEvidence(x, contents.Evidence); err != nil {
+	listed, err := matchesEvidence(x, contents.Evidence)
+	if err != nil {
 		return Fetched{}, err
 	}
 	dir, err := os.OpenRoot(in.Dir)
@@ -85,7 +87,7 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 		}
 	}
 	j.Log.Info("point fetched", "dataSet", j.DataSet, "point", in.Point, "run", m.Run, "files", len(x.Files), "streamed", len(streamed))
-	return Fetched{Point: in.Point, Run: m.Run, Files: len(x.Files)}, nil
+	return Fetched{Point: in.Point, Run: m.Run, Files: listed}, nil
 }
 
 // pointContents reads the point a Restore of the namespace asks for: its manifest, which must be that point, and its
@@ -127,11 +129,12 @@ func (j *Job) pointContents(ctx context.Context, point string) (*repository.Mani
 }
 
 // matchesEvidence checks a point's chunk index against its evidence: each file the evidence lists is the index's with
-// its length and SHA-256, and the index holds no other.
-func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) error {
+// its length and SHA-256, each directory artifact its files' read-back length and listing digest, and the index holds
+// no other file. It answers how many entries the evidence lists.
+func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) (int, error) {
 	var evidence []procedure.Input
 	if err := json.Unmarshal(rawEvidence, &evidence); err != nil {
-		return failure.Classed(failure.VerifyMismatch, fmt.Errorf("evidence.json: %w", err))
+		return 0, failure.Classed(failure.VerifyMismatch, fmt.Errorf("evidence.json: %w", err))
 	}
 	files := map[string]repository.ChunkedFile{}
 	for _, f := range x.Files {
@@ -144,7 +147,7 @@ func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) error {
 			// a directory artifact: its read-back's length and listing digest, of every file below it
 			d, err := repository.DirectoryDownload(x, rel)
 			if err != nil || d.Size != e.Bytes || d.Digest != e.Digest {
-				return failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
+				return 0, failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
 			}
 			for p := range files {
 				if strings.HasPrefix(p, rel+"/") {
@@ -155,14 +158,14 @@ func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) error {
 		}
 		f, ok := files[rel]
 		if !ok || f.Size != e.Bytes || f.Digest != e.Digest {
-			return failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
+			return 0, failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
 		}
 		listed++
 	}
 	if listed != len(files) || len(files) != len(x.Files) {
-		return failure.Classed(failure.VerifyMismatch, errors.New("the point holds a file its evidence does not list"))
+		return 0, failure.Classed(failure.VerifyMismatch, errors.New("the point holds a file its evidence does not list"))
 	}
-	return nil
+	return len(evidence), nil
 }
 
 // verifyArtifact reads every chunk of an artifact and checks it against the point's index, and the whole file against
