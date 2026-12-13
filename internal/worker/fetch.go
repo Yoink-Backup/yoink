@@ -72,7 +72,7 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 	}
 	chunks := &chunkReader{job: j, point: in.Point}
 	for _, f := range x.Files {
-		if streamed["/point/"+f.Path] {
+		if procedure.IsStreamed(streamed, "/point/"+f.Path) {
 			if in.VerifyArtifacts {
 				if err := verifyArtifact(ctx, x, f, chunks.read); err != nil {
 					return Fetched{}, fmt.Errorf("%s: %w", f.Path, err)
@@ -137,13 +137,29 @@ func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) error {
 	for _, f := range x.Files {
 		files[f.Path] = f
 	}
+	listed := 0
 	for _, e := range evidence {
-		f, ok := files[strings.TrimPrefix(e.Path, "/point/")]
+		rel := strings.TrimPrefix(e.Path, "/point/")
+		if e.Directory {
+			// a directory artifact: its read-back's length and listing digest, of every file below it
+			d, err := repository.DirectoryDownload(x, rel)
+			if err != nil || d.Size != e.Bytes || d.Digest != e.Digest {
+				return failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
+			}
+			for p := range files {
+				if strings.HasPrefix(p, rel+"/") {
+					listed++
+				}
+			}
+			continue
+		}
+		f, ok := files[rel]
 		if !ok || f.Size != e.Bytes || f.Digest != e.Digest {
 			return failure.Classed(failure.VerifyMismatch, fmt.Errorf("%s is missing or differs from its evidence", e.Path))
 		}
+		listed++
 	}
-	if len(evidence) != len(files) || len(files) != len(x.Files) {
+	if listed != len(files) || len(files) != len(x.Files) {
 		return failure.Classed(failure.VerifyMismatch, errors.New("the point holds a file its evidence does not list"))
 	}
 	return nil

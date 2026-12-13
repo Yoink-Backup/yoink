@@ -3,7 +3,19 @@ package procedure
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 )
+
+// IsStreamed tells whether the point's file at p (/point/...) is a streamed artifact or a file of a streamed directory
+// artifact, by the paths StreamedPaths answered.
+func IsStreamed(streamed map[string]bool, p string) bool {
+	for ; p != "/point" && p != "/" && p != "."; p = path.Dir(p) {
+		if streamed[p] {
+			return true
+		}
+	}
+	return false
+}
 
 // StreamedPaths are the paths of a frozen catalog's artifacts that a capture step's standard output writes: they
 // stream into the seal and out of the fetch and never lie on a run volume. A file a capture step writes into /point

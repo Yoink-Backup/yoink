@@ -42,11 +42,35 @@ always makes the same archive member, so an unchanged object costs the next poin
     The capture writes the archive uncompressed on purpose: the platform compresses each chunk itself, and a
     compressed archive would share no chunk with the next point.
 
+### The directory variant
+
+The procedure `object-set-directory-v1` backs up the same objects as `object-set-v1`, with the same restore, verify
+and `into` steps, but keeps them as a directory of files: its artifact `objects` is declared `directory: true`, and its
+capture runs `object_sets.py capture --directory`.
+
+| | `object-set-v1` | `object-set-directory-v1` |
+| --- | --- | --- |
+| The point holds | One archive, `objects.tar` | One file per object version, `objects/<SHA-256 of key and version>`, and `index.json` |
+| An unchanged object at a later point | Read from the bucket again; the seal uploads none of its chunks the newest point holds | Neither read from the bucket nor uploaded: the capture carries the newest point's file |
+| A large object | Read twice, first for its SHA-256 | Read once, hashed as it streams |
+| `index.json` | First, format 1 | Last, format 2, with each object's SHA-256 |
+
+Before the capture runs, the platform lists the files of the data set's newest point under the directory, with their
+sizes and digests, in the file `YOINK_CARRYABLE` names. The capture writes an object whose file is listed with the
+object's size as a carry member: a member without bytes that references the listed file. The same version always
+makes the same file name, and a version never changes, so a listed file of the same size holds the same bytes. The
+capture reads only the metadata of a carried object (HEAD). A step that reads the artifact gets every file of the
+directory as one stream, `index.json` first, and the script checks every object against the SHA-256 in the index.
+
+Pick `object-set-directory-v1` for a large bucket of which few objects change between points. `object-set-v1` keeps
+a point a single file.
+
 ## Install
 
 The chart installs the recipe by default ([install the chart](../../docs/how-to/install.md)).
 
-The recipe declares no enrollment policy. Register your buckets as DataSets with `procedureRef` `object-set-v1`, or
+The recipe declares no enrollment policy. Register your buckets as DataSets with `procedureRef` `object-set-v1` or
+`object-set-directory-v1`, or
 add a [BackupEnrollmentPolicy](../../docs/resources/backupenrollmentpolicy.v1alpha2.md) as the recipe `postgres`
 does.
 
@@ -92,11 +116,12 @@ The recipe file declares these entries of `procedureCatalog`:
 | `private-s3` | [ClusterRecoveryService](../../docs/resources/clusterrecoveryservice.v1alpha2.md) | versitygw's POSIX gateway on the Restore's request-scoped volume, configured by environment alone, with a key pair generated per Restore, ready once `/health` answers. It sends nothing anywhere, and the target's network policy admits no egress. Its output `bucket` is the binding of a bucket `restore` in it |
 | `private-bucket` | [ClusterRecoveryTargetProfile](../../docs/resources/clusterrecoverytargetprofile.v1alpha2.md) | A private, encrypted target with that one service, whose output becomes the binding `targetBucket` of the restore and verify steps |
 | `object-set-v1` | [ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md) | The procedure above. `restoredCount` names the verify step's output `verified`, so a restore that wrote nothing says so |
+| `object-set-directory-v1` | ClusterBackupProcedure | The [directory variant](#the-directory-variant) of `object-set-v1`: the same steps, the artifact `objects` declared `directory: true` and the capture `capture --directory` |
 
 Both grants take the keys `endpoint`, `region`, `bucket`, `access-key-id` and `secret-access-key`. Each runtime lists
 the recovery bundle as a second source, from which an offline replay takes its copy of the image.
 
-Three keys of `object-set-v1` let a person restore outside the restore test:
+Three keys of `object-set-v1`, and of `object-set-directory-v1` alike, let a person restore outside the restore test:
 
 | Key | What it allows |
 | --- | --- |
@@ -117,6 +142,11 @@ procedureCatalog:
       subjectTypes: [{apiVersion: <group>/<version>, kind: <kind>}]
       into: {targetTypes: [{apiVersion: <group>/<version>, kind: <kind>}]}
       # the fields of your kind that place a bucket, which a Restore beside copies
+      beside: {store: {copy: [spec.<placement field>]}}
+    # the same three keys for the directory variant, if you register buckets with it
+    object-set-directory-v1:
+      subjectTypes: [{apiVersion: <group>/<version>, kind: <kind>}]
+      into: {targetTypes: [{apiVersion: <group>/<version>, kind: <kind>}]}
       beside: {store: {copy: [spec.<placement field>]}}
   sharedGrants:
     read-object-versions:
@@ -148,7 +178,7 @@ Then:
 | --- | --- | --- |
 | `tests/test_object_sets.py` | The script's unit tests | Always |
 | `procedure_test.go` | The recipe file embeds `object_sets.py` unchanged | Always |
-| `procedure_test.go` | The procedure's steps in their runtimes' images against S3 stores in containers | With `YOINK_PROCEDURE_IMAGES=1` |
+| `procedure_test.go` | The steps of `object-set-v1` in their runtimes' images against S3 stores in containers | With `YOINK_PROCEDURE_IMAGES=1` |
 
 ```shell
 pytest tests/test_object_sets.py

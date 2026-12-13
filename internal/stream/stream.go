@@ -18,6 +18,7 @@ import (
 	"hash"
 	"io"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -27,20 +28,31 @@ const (
 	Capture = "capture"
 	// Restore carries an artifact of the fetched point to a step's standard input.
 	Restore = "restore"
+	// Carryable carries the listing of a directory artifact's files that the data set's newest point holds and the
+	// capture may carry (dirtar.Listing) from the seal to a capture step, before its Capture stream.
+	Carryable = "carryable"
 )
 
-// Request is what a step asks of a stream server: the direction and the artifact's path below /point.
+// MaxListing bounds a Carryable stream's listing.
+const MaxListing = 256 << 20
+
+// Request is what a step asks of a stream server: the direction and the artifact's path below /point, and whether the
+// artifact is a directory, which the stream carries as a tar (internal/dirtar).
 type Request struct {
 	Direction string `json:"direction"`
 	Path      string `json:"path"`
+	Directory bool   `json:"directory,omitempty"`
 }
 
 var pointPath = regexp.MustCompile(`^/point/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 
 // Validate refuses an unknown direction or a path that is no file of the point.
 func (r Request) Validate() error {
-	if r.Direction != Capture && r.Direction != Restore {
-		return fmt.Errorf("a stream is %s or %s, not %q", Capture, Restore, r.Direction)
+	if r.Direction != Capture && r.Direction != Restore && r.Direction != Carryable {
+		return fmt.Errorf("a stream is %s, %s or %s, not %q", Capture, Restore, Carryable, r.Direction)
+	}
+	if r.Direction == Carryable && !r.Directory {
+		return errors.New("only a directory artifact has files to carry")
 	}
 	if !pointPath.MatchString(r.Path) {
 		return fmt.Errorf("a stream carries a file of /point, not %q", r.Path)
@@ -128,6 +140,10 @@ func (s *Stdio) Open(_ context.Context, req Request) (Stream, error) {
 	}
 	if s.used {
 		return nil, errors.New("a step program on standard input and output has one stream")
+	}
+	if req.Direction == Carryable {
+		// a replay's capture has no newest point to carry from
+		return &stdioStream{r: strings.NewReader(`{"files":[]}`)}, nil
 	}
 	s.used = true
 	if req.Direction == Capture {

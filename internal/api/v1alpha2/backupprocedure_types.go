@@ -1369,9 +1369,16 @@ type BackupProcedureArtifactsValue struct {
 	// Permit zero bytes for this file artifact.
 	// +optional
 	AllowEmpty bool `json:"allowEmpty,omitempty"`
+	// The artifact is a directory of files below path instead of one file. A capture step's standard output for it is a
+	// tar whose regular members become the directory's files, and a step that reads it on standard input gets a tar of
+	// them in path order. A capture step may carry a file of the data set's newest point that the platform lists for it
+	// (the file YOINK_CARRYABLE names) into the new point without its bytes, so an unchanged file costs a later point
+	// neither a read nor an upload.
+	// +optional
+	Directory bool `json:"directory,omitempty"`
 	// The file of the point, which a capture step writes (its stdout) and a restore, verify or into step reads (its
-	// stdin). It streams into the seal while its step writes it and out of the repository while a step reads it, so no
-	// volume holds it.
+	// stdin), or with directory the directory of its files. It streams into the seal while its step writes it and out
+	// of the repository while a step reads it, so no volume holds it.
 	// +kubebuilder:validation:Pattern=`^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
 	// +kubebuilder:validation:MaxLength=512
 	// +required

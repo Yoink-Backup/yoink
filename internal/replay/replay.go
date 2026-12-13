@@ -28,6 +28,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/dirtar"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
@@ -819,19 +820,52 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 		stdin = in
 	}
 	var stdout io.Writer = io.Discard
-	var wrote *stream.Counter
-	if frozen.Stdout != "" {
+	var wrote interface{ Result() stream.Result }
+	var unpacked chan error
+	var dirOut *io.PipeWriter
+	if frozen.Stdout != "" && frozen.StdoutDirectory {
+		// a directory artifact's tar becomes the capture point's files below the directory; a replay has no point to
+		// carry a file from
+		dir := filepath.Join(point, filepath.FromSlash(strings.TrimPrefix(frozen.Stdout, "/point/")))
+		pr, pw := io.Pipe()
+		unpacked = make(chan error, 1)
+		go func() {
+			_, err := dirtar.Read(pr, func(f dirtar.File, carried bool, body io.Reader) error {
+				if carried {
+					return fmt.Errorf("%s carries a file, which a replay has none of", f.Path)
+				}
+				return writeNew(filepath.Join(dir, filepath.FromSlash(f.Path)), body)
+			})
+			if err == nil {
+				_, err = io.Copy(io.Discard, pr)
+			}
+			_ = pr.CloseWithError(err)
+			unpacked <- err
+		}()
+		defer pw.Close()
+		dirOut = pw
+		counted := &directoryResult{c: dirtar.NewCounter()}
+		wrote = counted
+		stdout = io.MultiWriter(pw, counted.c)
+	} else if frozen.Stdout != "" {
 		out, err := os.OpenFile(filepath.Join(point, filepath.FromSlash(strings.TrimPrefix(frozen.Stdout, "/point/"))), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return result, err
 		}
 		defer out.Close()
-		wrote = stream.NewCounter()
-		stdout = io.MultiWriter(out, wrote)
+		counter := stream.NewCounter()
+		wrote = counter
+		stdout = io.MultiWriter(out, counter)
 	}
 	code, err := r.o.Engine.Run(ctx, c, stdin, stdout, io.MultiWriter(logFile, r.o.Err))
 	if err != nil {
 		return result, fmt.Errorf("the container engine: %w", err)
+	}
+	if unpacked != nil {
+		_ = dirOut.Close()
+		if err := <-unpacked; err != nil {
+			return result, fmt.Errorf("the step's directory: %w", err)
+		}
 	}
 	rec.ExitCode = &code
 	if code != 0 {
@@ -853,6 +887,31 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 		}
 	}
 	return result, nil
+}
+
+// directoryResult is a directory artifact's tally in a replay: its read-back's length and listing digest, as the
+// step's runner reports them.
+type directoryResult struct{ c *dirtar.Counter }
+
+func (d *directoryResult) Result() stream.Result {
+	r, err := d.c.Result()
+	if err != nil {
+		return stream.Result{Error: err.Error()}
+	}
+	return stream.Result{Bytes: r.Bytes, Digest: r.Digest}
+}
+
+// writeNew writes body to a new file at name, making its directories.
+func writeNew(name string, body io.Reader) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, body)
+	return errors.Join(err, f.Close())
 }
 
 // startService starts one recovery service of the target profile from its frozen declaration and runtime (or the

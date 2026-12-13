@@ -46,6 +46,9 @@ type ChunkIndex struct {
 	Chunker string        `json:"chunker"`
 	Chunks  []Chunk       `json:"chunks"`
 	Files   []ChunkedFile `json:"files"`
+	// Directories are the point's directory artifacts, by path below /point: their files are the Files below them,
+	// none for an empty one.
+	Directories []string `json:"directories,omitempty"`
 }
 
 // Chunk is one chunk of a point's files and the stored copy that holds it.
@@ -105,6 +108,11 @@ func (x *ChunkIndex) Validate() error {
 		}
 		if size != f.Size {
 			return fmt.Errorf("the chunks of file %d of the index do not add up to its size", i)
+		}
+	}
+	for i, d := range x.Directories {
+		if d == "" || path.Clean(d) != d || strings.HasPrefix(d, "/") || strings.HasPrefix(d, "../") || d == ".." {
+			return fmt.Errorf("directory %d of the index has no relative path", i)
 		}
 	}
 	return nil

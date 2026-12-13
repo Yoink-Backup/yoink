@@ -150,6 +150,23 @@ needs room for `/work` and the small files steps write into `/point` themselves,
     point's index, and a point found broken in the middle of a stream fails the test after its steps may have written
     part of the point into the test's throwaway target, which the clean-up removes.
 
+### Directory artifacts
+
+An artifact declared `directory: true` is a directory of files below its path instead of one file. Its streams carry
+it as a tar (`internal/dirtar`), and the seal stores each of its files by itself.
+
+| Fact | Detail |
+| --- | --- |
+| Capture | The step writes a tar on its standard output. Each regular member becomes the file `<path>/<member name>`, in any order; a name is a relative path of segments of letters, digits, `.`, `_` and `-` that start with none of `.`. A directory member is ignored. Any other member, another name or a name twice fails the step |
+| Carrying | Before the program starts, its runner asks the stream server which files of the data set's newest point below the directory the new point may reference without their bytes: those whose every stored chunk the run may reuse (the same rule as for any chunk, `repository.StoredObject.Reusable`). It writes that listing, `{"files": [{"path", "size", "digest"}]}`, to a file of `/work` that the environment variable `YOINK_CARRYABLE` names. The program carries a listed file by writing a member of size 0 under its path whose PAX records `YOINK.carry.digest` and `YOINK.carry.size` repeat the listed SHA-256 and size. The new point's index then names the newest point's chunks of that file, so it holds every file of the directory, as if the program had written them all. Carrying a file the listing does not name, or with another size or SHA-256, fails the step |
+| Read-back | A restore, verify or into step that reads the artifact on its standard input reads a tar of every file in path order: a regular member per file, named by its path below the directory, mode `0644`, modification time zero, without PAX records |
+| Evidence | The point records the directory with the length of its read-back and its listing digest: the SHA-256 of every file's path, size and SHA-256 in path order. The step's runner computes both from the tar its program wrote and fails the step unless the stream server stored the same; a reading step's runner checks the read-back's listing against the point's record. The point's index lists the directory under `directories` |
+| Offline | An offline restore writes the directory's files into the point's tar like any file of the point, and a replay serves a step the read-back assembled from them |
+
+A directory artifact suits data of many files of which most stay the same from one point to the next, such as a
+bucket's objects or a snapshot repository: an unchanged file costs a later point neither a read nor an upload, while
+an artifact of one file is read whole by every capture.
+
 ### Buckets
 
 The platform has no special case for object stores: a bucket's objects are files of the point like any other. A
