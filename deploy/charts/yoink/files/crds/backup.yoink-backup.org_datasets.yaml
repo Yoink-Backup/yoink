@@ -623,8 +623,8 @@ spec:
                     minimum: 0
                     type: integer
                   removedEarly:
-                    description: How many points left the listing before the time
-                      their maker said they expire.
+                    description: How many points two listings in a row lacked before
+                      the time their maker said they expire.
                     format: int64
                     minimum: 0
                     type: integer

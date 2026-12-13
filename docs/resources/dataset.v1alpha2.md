@@ -106,7 +106,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.external.openCopies[].uid` | string | The Restore's UID. Required. |
 | `status.external.openCopies[].unreleased` | string | Why the copy may still exist at the points' maker. |
 | `status.external.points` | integer (int64) | How many points the listing holds. |
-| `status.external.removedEarly` | integer (int64) | How many points left the listing before the time their maker said they expire. |
+| `status.external.removedEarly` | integer (int64) | How many points two listings in a row lacked before the time their maker said they expire. |
 | `status.external.resource` | object | What the points belong to at their maker's. |
 | `status.external.resource.id` | string | The maker's name of the resource the points are of. |
 | `status.external.resource.location` | string | Where the points lie, as their maker says: its region, or the site of an observed bucket. |

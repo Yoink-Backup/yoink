@@ -1,0 +1,1 @@
+- An external point that one listing skips and the next one holds again no longer counts as removed early: a point counts once two listings in a row lack it before its expiry, since a maker's paged listing can skip a point while the maker deletes another.

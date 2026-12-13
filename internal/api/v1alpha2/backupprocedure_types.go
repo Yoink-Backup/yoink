@@ -271,7 +271,7 @@ type ProcedureExternalPointsPoints struct {
 	// When the point was made, a time as RFC 3339.
 	// +required
 	CreatedAt ExternalPointsPath `json:"createdAt,omitempty"`
-	// When the point's maker removes it, a time as RFC 3339. A point that leaves the listing earlier was removed early.
+	// When the point's maker removes it, a time as RFC 3339. A point that two listings in a row lack earlier was removed early.
 	// +optional
 	ExpiresAt ExternalPointsPath `json:"expiresAt,omitempty"`
 	// The file that holds the points.

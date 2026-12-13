@@ -63,6 +63,9 @@ const (
 	listingKey = "points.json.gz"
 	// removalTotalsKey holds the absolute counts to record with a changed listing, including on retry.
 	removalTotalsKey = "removed-early.json.gz"
+	// missingKey holds the points the newest listing lacks before their expiry, which the next listing confirms or
+	// clears: missingPoint as JSON, gzip-compressed.
+	missingKey = "missing.json.gz"
 	// maxListReport bounds the report the coordinator reads from a list Job's log.
 	maxListReport = 64 << 20
 	// finishedJobTTL is how long a finished Job that no run owns (a list or bundle Job) stays: for a person to read its
@@ -1026,8 +1029,19 @@ func removalKey(ds *unstructured.Unstructured) string {
 	return ds.GetNamespace() + "/" + ds.GetName() + "/" + string(ds.GetUID()) + "/" + ds.GetAnnotations()[AnnotationExternalResource]
 }
 
+// missingPoint is a point a listing lacked before its expiry, and when that listing ended. A maker's listing comes in
+// pages, so a point it deletes on an earlier page while the listing runs shifts a later one past the page it was on,
+// and that listing lacks a point its maker still holds (2026-12-13: single hourly snapshots of four stores, each still
+// at the provider, counted as removed early). A point counts as removed early only once a later listing lacks it
+// too, while it has not expired yet; one a later listing holds again was never removed.
+type missingPoint struct {
+	externalpoints.Point
+	Missed time.Time `json:"missed"`
+}
+
 // keep publishes the points and their resulting removal totals in one journal write. Replaying a listing
-// returns the same targets, even if only some of its DataSet status writes succeeded on the first attempt.
+// returns the same targets, even if only some of its DataSet status writes succeeded on the first attempt: the same
+// listing recorded again confirms no point it lacks, only a later one does.
 func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints.Listing, sets []unstructured.Unstructured, at time.Time) (map[string]int64, error) {
 	points := slices.Clone(listing.Points)
 	slices.SortFunc(points, func(a, b externalpoints.Point) int { return cmp.Compare(a.ID, b.ID) })
@@ -1045,9 +1059,15 @@ func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints
 	if err != nil && !first {
 		return nil, err
 	}
+	var missing []missingPoint
+	if !first {
+		if err := unpackJSON(cm.BinaryData[missingKey], &missing); err != nil {
+			missing = nil // missing points that cannot be read back are never confirmed
+		}
+	}
 	if first {
 		cm = &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: l.Journal, Name: listingName(policy), Labels: map[string]string{LabelExternalPolicy: policy}}}
-	} else if cm.Annotations[annotationListingDigest] == sum {
+	} else if cm.Annotations[annotationListingDigest] == sum && !slices.ContainsFunc(missing, func(m missingPoint) bool { return m.Missed.Before(at) }) {
 		var totals map[string]int64
 		if err := unpackJSON(cm.BinaryData[removalTotalsKey], &totals); err != nil {
 			return nil, fmt.Errorf("read early removal counts: %w", err)
@@ -1058,9 +1078,26 @@ func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints
 	if err := unpackJSON(cm.BinaryData[listingKey], &previous); err != nil {
 		previous = nil // a listing that cannot be read back tells nothing of what was removed
 	}
+	held := map[string]bool{}
+	for _, p := range points {
+		held[p.ID] = true
+	}
 	removed := map[string]int64{}
+	var pending []missingPoint
+	for _, m := range missing {
+		switch {
+		case held[m.ID]:
+			// a later listing holds it again: it was skipped, not removed
+		case !m.Missed.Before(at):
+			pending = append(pending, m) // the same listing again
+		case m.Expires.After(at):
+			removed[m.Resource]++
+		}
+	}
 	for _, p := range externalpoints.RemovedEarly(previous, points, at) {
-		removed[p.Resource]++
+		if !slices.ContainsFunc(pending, func(m missingPoint) bool { return m.ID == p.ID }) {
+			pending = append(pending, missingPoint{Point: p, Missed: at})
+		}
 	}
 	totals := map[string]int64{}
 	for i := range sets {
@@ -1079,6 +1116,15 @@ func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints
 	}
 	copy.Annotations[annotationListingDigest] = sum
 	copy.BinaryData = map[string][]byte{listingKey: packed}
+	if len(pending) > 0 {
+		raw, err := json.Marshal(pending)
+		if err != nil {
+			return nil, err
+		}
+		if copy.BinaryData[missingKey], err = packJSON(raw); err != nil {
+			return nil, err
+		}
+	}
 	if len(totals) > 0 {
 		raw, err := json.Marshal(totals)
 		if err != nil {

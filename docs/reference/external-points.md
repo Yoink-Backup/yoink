@@ -135,6 +135,7 @@ A Job stays for an hour after it ended, with its steps' logs.
 | A point whose resource path is missing or empty, such as a snapshot its maker keeps of a store it deleted | It belongs to no store: the listing skips it and counts it in the policy's `status.unattributedPoints`, and the coordinator logs the count once per listing |
 | A point that names a resource but lacks its ID or its creation time | The listing fails |
 | A listing that fails | It never counts as an empty listing: the DataSets keep what the last successful listing showed, and `listError` says why |
+| A point an earlier listing held that this one lacks before its expiry | It counts as removed early once the next listing lacks it too, before its expiry; one the next listing holds again counts as none. A maker's listing in pages can skip a point while the maker deletes another one on an earlier page |
 
 ## Status and metrics
 
@@ -154,7 +155,7 @@ every data set's age judges the listed DataSets too. The chart's rules alert on 
 | `yoink_external_list_up{source}` | 0 while the policy's listing fails |
 | `yoink_external_list_timestamp_seconds{source}` | When the last listing succeeded |
 | `yoink_external_points_unattributed{source}` | The listing's points that name no resource |
-| `yoink_external_points_removed_early_total{dataset}` | The points that left a listing before the time their maker said they expire |
+| `yoink_external_points_removed_early_total{dataset}` | The points that two listings in a row lacked before the time their maker said they expire |
 | `yoink_external_schedule_disabled{dataset, location}` | 1 while the points' maker reports its schedule as switched off |
 | `yoink_external_dataset_info{dataset, location, source}` | Joins a data set to the policy that lists it |
 
