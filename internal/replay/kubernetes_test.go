@@ -38,8 +38,10 @@ type kubelet struct {
 	behave func(pod *core.Pod, stdin io.Reader, stdout, stderr io.Writer) int
 	// pending, when set, keeps the Pod waiting with this reason instead of running it
 	pending string
-	mu      sync.Mutex
-	seen    []*core.Pod
+	// unschedulable, when set, keeps the Pod unscheduled with this message, as the scheduler reports it
+	unschedulable string
+	mu            sync.Mutex
+	seen          []*core.Pod
 }
 
 func newEngine(t *testing.T) (*replay.Kubernetes, *kubelet) {
@@ -112,6 +114,11 @@ func (kl *kubelet) setStatus(ctx context.Context, pod *core.Pod, status core.Pod
 
 func (kl *kubelet) start(ctx context.Context, pod *core.Pod) {
 	c := pod.Spec.Containers[0]
+	if kl.unschedulable != "" {
+		kl.setStatus(ctx, pod, core.PodStatus{Phase: core.PodPending, Conditions: []core.PodCondition{{
+			Type: core.PodScheduled, Status: core.ConditionFalse, Reason: core.PodReasonUnschedulable, Message: kl.unschedulable}}})
+		return
+	}
 	if kl.pending != "" {
 		kl.setStatus(ctx, pod, core.PodStatus{Phase: core.PodPending, ContainerStatuses: []core.ContainerStatus{{
 			Name: c.Name, State: core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: kl.pending, Message: "no such image"}}}}})
@@ -466,5 +473,23 @@ current-context: c
 	}
 	if _, err := replay.KubernetesFromEnvironment(getenv); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A Pod the scheduler cannot place (a missing claim, no node with room) has no container status at all; it fails once it
+// waited PendingTimeout, with the scheduler's reason, instead of waiting until the step's own deadline.
+func TestKubernetesFailsAPodThatIsNeverScheduled(t *testing.T) {
+	k, kl := newEngine(t)
+	kl.unschedulable = `0/1 nodes are available: persistentvolumeclaim "runs" not found.`
+	start := time.Now()
+	_, err := k.Run(context.Background(), stepContainer(t, k, kl.root), nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "Unschedulable") || !strings.Contains(err.Error(), `persistentvolumeclaim "runs" not found`) {
+		t.Fatalf("%v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("waited %s", time.Since(start))
+	}
+	if pods, _ := kl.client.CoreV1().Pods(testNamespace).List(context.Background(), metav1.ListOptions{}); len(pods.Items) != 0 {
+		t.Fatal("the pod is left")
 	}
 }
