@@ -1,0 +1,1 @@
+- A capture of a directory artifact seals: the Backup's status keeps its step's directory flag, which the seal matches its stream's record by.
