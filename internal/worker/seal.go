@@ -76,7 +76,7 @@ func (j *Job) Seal(ctx context.Context, in SealInput) (Sealed, error) {
 	return j.seal(ctx, begin, in, records, started)
 }
 
-func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, records []repository.ChunkIndex, started time.Time) (Sealed, error) {
+func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, records []streamRecord, started time.Time) (Sealed, error) {
 	if in.Chain != nil {
 		if err := in.Chain.Validate(); err != nil {
 			return Sealed{}, at("chain", err)
@@ -99,21 +99,30 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		return Sealed{}, at("point", err)
 	}
 	expected := map[string]procedure.Input{}
-	var adopted []repository.ChunkIndex
+	var adopted []streamRecord
+	directories := map[string]procedure.Input{}
 	for _, e := range in.Evidence {
 		rel, ok := strings.CutPrefix(e.Path, "/point/")
 		if !ok {
 			return Sealed{}, at("evidence", fmt.Errorf("reported file %s is not in the point", e.Path))
 		}
-		if slices.Contains(files, rel) {
+		if slices.Contains(files, rel) && !e.Directory {
 			expected[rel] = e
 			continue
 		}
-		// a streamed artifact: the record of the stream that took exactly what its step wrote
-		i := slices.IndexFunc(records, func(r repository.ChunkIndex) bool {
-			f := r.Files[0]
-			return f.Path == rel && f.Size == e.Bytes && f.Digest == e.Digest
+		// a streamed artifact: the record of the stream that took exactly what its step wrote, one file or a directory
+		i := slices.IndexFunc(records, func(r streamRecord) bool {
+			if e.Directory {
+				return r.Directory != nil && *r.Directory == e
+			}
+			f := r.Index.Files[0]
+			return r.Directory == nil && f.Path == rel && f.Size == e.Bytes && f.Digest == e.Digest
 		})
+		if i < 0 && e.Directory && slices.ContainsFunc(files, func(f string) bool { return strings.HasPrefix(f, rel+"/") }) {
+			// a directory artifact whose files a local capture wrote into the point
+			directories[rel] = e
+			continue
+		}
 		if i < 0 {
 			return Sealed{}, at("evidence", fmt.Errorf("reported file %s is neither in the point nor stored by its stream", e.Path))
 		}
@@ -135,7 +144,7 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if err != nil {
 		j.Log.Warn("the newest point's chunk index is unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
 	}
-	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, adopted, previousChunks, compression)
+	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, directories, adopted, previousChunks, compression)
 	if err != nil {
 		return Sealed{}, err
 	}
@@ -213,8 +222,8 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	j.Log.Info("point sealed", "dataSet", j.DataSet, "backup", in.Backup, "run", begin.Run, "point", point, "files", len(stored.index.Files),
 		"chunks", len(stored.index.Chunks), "chunksStored", stored.stored, "storedBytes", stored.storedBytes, "compression", compression.String())
 	var size int64
-	for _, e := range evidence {
-		size += e.Bytes
+	for _, f := range stored.index.Files {
+		size += f.Size
 	}
 	return Sealed{Point: point, Run: begin.Run, Bytes: size}, nil
 }

@@ -2,6 +2,7 @@ package replay
 
 import (
 	"archive/tar"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/Yoink-Backup/yoink/internal/dirtar"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/stream"
@@ -82,7 +84,7 @@ func loadPoint(name string, dir, meta *os.Root, checks map[string]string) (*load
 			sum := stream.NewCounter()
 			out := io.Writer(sum)
 			var file *os.File
-			if !streamed["/point/"+rel] {
+			if !procedure.IsStreamed(streamed, "/point/"+rel) {
 				if d := path.Dir(rel); d != "." {
 					if err := dir.MkdirAll(d, 0o750); err != nil {
 						return nil, err
@@ -115,13 +117,24 @@ func loadPoint(name string, dir, meta *os.Root, checks map[string]string) (*load
 	if err := json.Unmarshal(p.evidence, &evidence); err != nil {
 		return nil, fmt.Errorf("evidence.json: %w", err)
 	}
+	listed := 0
 	for _, e := range evidence {
-		got, ok := sums[strings.TrimPrefix(e.Path, "/point/")]
+		rel := strings.TrimPrefix(e.Path, "/point/")
+		if e.Directory {
+			files := p.directory(rel, sums)
+			if dirtar.Size(files) != e.Bytes || dirtar.ListingDigest(files) != e.Digest {
+				return nil, fmt.Errorf("%s is missing or differs from its evidence", e.Path)
+			}
+			listed += len(files)
+			continue
+		}
+		got, ok := sums[rel]
 		if !ok || got.Bytes != e.Bytes || got.Digest != e.Digest {
 			return nil, fmt.Errorf("%s is missing or differs from its evidence", e.Path)
 		}
+		listed++
 	}
-	if len(evidence) != len(p.entries) {
+	if listed != len(p.entries) {
 		return nil, errors.New("the point holds a file its evidence does not list")
 	}
 	for _, kept := range []struct {
@@ -136,18 +149,44 @@ func loadPoint(name string, dir, meta *os.Root, checks map[string]string) (*load
 	return p, nil
 }
 
-// artifact is a reader of one file of the point's tar at name, as a step reads it on its standard input.
-func (p *loadedPoint) artifact(name, file string) (io.ReadCloser, error) {
-	e, ok := p.entries[strings.TrimPrefix(file, "/point/")]
-	if !ok {
-		return nil, fmt.Errorf("the point holds no %s", file)
+// directory is the listing of the files below dir, by the sums of the point's files.
+func (p *loadedPoint) directory(dir string, sums map[string]stream.Result) []dirtar.File {
+	var files []dirtar.File
+	for rel := range p.entries {
+		if inner, ok := strings.CutPrefix(rel, dir+"/"); ok {
+			files = append(files, dirtar.File{Path: inner, Size: sums[rel].Bytes, Digest: sums[rel].Digest})
+		}
 	}
+	return dirtar.Sorted(files)
+}
+
+// artifact is a reader of one file of the point's tar at name, as a step reads it on its standard input, or of a
+// directory artifact's read-back (internal/dirtar), assembled from the tar's entries below it.
+func (p *loadedPoint) artifact(name, file string) (io.ReadCloser, error) {
+	rel := strings.TrimPrefix(file, "/point/")
 	f, err := os.Open(name)
 	if err != nil {
 		return nil, err
 	}
+	if e, ok := p.entries[rel]; ok {
+		return struct {
+			io.Reader
+			io.Closer
+		}{io.NewSectionReader(f, e.offset, e.size), f}, nil
+	}
+	var parts []io.Reader
+	for _, d := range p.directory(rel, nil) {
+		e := p.entries[rel+"/"+d.Path]
+		d.Size = e.size
+		parts = append(parts, bytes.NewReader(dirtar.HeaderBytes(d)), io.NewSectionReader(f, e.offset, e.size), bytes.NewReader(make([]byte, dirtar.Padding(e.size))))
+	}
+	if len(parts) == 0 {
+		_ = f.Close()
+		return nil, fmt.Errorf("the point holds no %s", file)
+	}
+	parts = append(parts, bytes.NewReader(make([]byte, dirtar.End)))
 	return struct {
 		io.Reader
 		io.Closer
-	}{io.NewSectionReader(f, e.offset, e.size), f}, nil
+	}{io.MultiReader(parts...), f}, nil
 }

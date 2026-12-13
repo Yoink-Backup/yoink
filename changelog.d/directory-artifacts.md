@@ -1,0 +1,1 @@
+- A procedure's artifact may be a directory of files (`directory: true`), whose capture step carries the files of the data set's newest point that stay the same without reading or uploading them again.

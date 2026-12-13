@@ -7,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"filippo.io/age"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
+	"github.com/Yoink-Backup/yoink/internal/dirtar"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -35,9 +39,13 @@ type chunked struct {
 }
 
 // storeChunks stores a seal's files: first the streamed artifacts the stream server stored already (adopted), then
-// every file of root, in the order given, each checked against its step's report where a step made one.
+// every file of root, in the order given, each checked against its step's report where a step made one, and the files
+// below each of directories (directory artifacts a local capture wrote into root, by path below /point) together
+// against the directory's report.
 func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, root *os.Root, files []string,
-	expected map[string]procedure.Input, adopted []repository.ChunkIndex, previous *repository.ChunkIndex, compression repository.Compression) (chunked, error) {
+	expected map[string]procedure.Input, directories map[string]procedure.Input, adopted []streamRecord, previous *repository.ChunkIndex,
+	compression repository.Compression) (chunked, error) {
+	inDirectories := map[string][]dirtar.File{}
 	s, err := j.newChunkStore(ctx, begin, recipients, previous, compression)
 	if err != nil {
 		return chunked{}, err
@@ -45,8 +53,6 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 	defer s.close()
 	for _, r := range adopted {
 		s.adopt(r)
-		f := r.Files[0]
-		s.out.evidence = append(s.out.evidence, procedure.Input{Path: "/point/" + f.Path, Bytes: f.Size, Digest: f.Digest})
 	}
 	for _, rel := range files {
 		f, err := root.Open(rel)
@@ -62,7 +68,20 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 			return chunked{}, step{"evidence", fmt.Errorf("%s differs from what its step reported", want.Path)}
 		}
 		s.out.index.Files = append(s.out.index.Files, stored)
+		if dir, ok := directoryOf(rel, directories); ok {
+			// a file of a directory artifact a local capture wrote into the point: the directory's evidence names it
+			inDirectories[dir] = append(inDirectories[dir], dirtar.File{Path: strings.TrimPrefix(rel, dir+"/"), Size: stored.Size, Digest: stored.Digest})
+			continue
+		}
 		s.out.evidence = append(s.out.evidence, procedure.Input{Path: "/point/" + rel, Bytes: stored.Size, Digest: stored.Digest})
+	}
+	for _, dir := range slices.Sorted(maps.Keys(directories)) {
+		want, files := directories[dir], inDirectories[dir]
+		if dirtar.Size(files) != want.Bytes || dirtar.ListingDigest(files) != want.Digest {
+			return chunked{}, step{"evidence", fmt.Errorf("%s differs from what its step reported", want.Path)}
+		}
+		s.out.index.Directories = append(s.out.index.Directories, dir)
+		s.out.evidence = append(s.out.evidence, want)
 	}
 	if err := s.drain(); err != nil {
 		return chunked{}, err
@@ -82,6 +101,16 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 		}
 	}
 	return *s.out, nil
+}
+
+// directoryOf is the directory of directories that holds the point's file rel.
+func directoryOf(rel string, directories map[string]procedure.Input) (string, bool) {
+	for dir := range directories {
+		if strings.HasPrefix(rel, dir+"/") {
+			return dir, true
+		}
+	}
+	return "", false
 }
 
 // newChunkStore starts the chunk store of a seal's run: it may reuse the chunks of previous, the data set's newest
@@ -104,7 +133,7 @@ func (j *Job) newChunkStore(ctx context.Context, begin broker.BeginAnswer, recip
 		}
 	}
 	out := &chunked{index: repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}}
-	s := &chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, held: held, place: map[string]int{}, out: out}
+	s := &chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, held: held, previous: previous, place: map[string]int{}, out: out}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.slots = make(chan struct{}, j.objectWorkers())
 	return s, nil
@@ -139,6 +168,8 @@ type chunkStore struct {
 	recipients  []age.Recipient
 	compression repository.Compression
 	held        map[string]repository.Chunk
+	// previous is the data set's newest point's index, whose files a directory's capture may carry; nil without one
+	previous *repository.ChunkIndex
 	// place is each chunk's index in out.index.Chunks, by its SHA-256
 	place  map[string]int
 	out    *chunked

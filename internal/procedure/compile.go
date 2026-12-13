@@ -58,6 +58,7 @@ type recipe struct {
 	Artifacts       map[string]struct {
 		Path       string `json:"path"`
 		AllowEmpty bool   `json:"allowEmpty"`
+		Directory  bool   `json:"directory"`
 	} `json:"artifacts"`
 	Actions api.Actions[json.RawMessage] `json:"actions"`
 }
@@ -410,7 +411,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 		if !pointPath.MatchString(artifact.Path) || e.Bytes == nil {
 			return errors.New("stdin lacks declared file or pinned evidence")
 		}
-		s.Stdin = &Input{Path: artifact.Path, Bytes: *e.Bytes, Digest: e.Digest}
+		s.Stdin = &Input{Path: artifact.Path, Bytes: *e.Bytes, Digest: e.Digest, Directory: artifact.Directory}
 		s.StdinPartial = a.Stdin.Partial
 	}
 	if a.Stdout != nil {
@@ -435,6 +436,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 			}
 			s.Stdout = art.Path
 			s.AllowEmpty = art.AllowEmpty
+			s.StdoutDirectory = art.Directory
 		}
 	}
 	// a capture step's outputs are scalars of the point; an into step's what it checked, which the Restore records; a

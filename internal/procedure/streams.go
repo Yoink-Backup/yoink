@@ -23,7 +23,7 @@ import (
 type inputStream struct {
 	s    stream.Stream
 	want Input
-	seen *stream.Counter
+	seen tally
 	kill func()
 	// err is the stream's failure, which killed the program
 	err   error
@@ -132,7 +132,7 @@ func (in *inputStream) end() {
 // program writes it.
 type outputStream struct {
 	s    stream.Stream
-	seen *stream.Counter
+	seen tally
 	kill func()
 	// err is the stream's failure, which killed the program
 	err   error
@@ -185,6 +185,8 @@ func (o *outputStream) finish(ctx context.Context) (stream.Result, error) {
 	}
 	wrote := o.seen.Result()
 	switch {
+	case wrote.Err() != nil:
+		return stream.Result{}, failure.Classed(failure.ToolFailed, fmt.Errorf("the native command wrote no directory's tar: %w", wrote.Err()))
 	case !ok:
 		// a replay's own stream, which its runner checks
 	case r.Err() != nil:

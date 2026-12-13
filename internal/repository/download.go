@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/dirtar"
 )
 
 // A download reads a chunked point's files without restoring the point: one file, or the tar of all of them exactly as
@@ -48,6 +52,38 @@ func FileDownload(x *ChunkIndex, path string) (*Download, error) {
 		}
 	}
 	return nil, fmt.Errorf("the point holds no file %s", path)
+}
+
+// DirectoryDownload is the download of the point's directory artifact at dir as its read-back (internal/dirtar): every
+// file below dir in path order, as a tar. Its Digest is the directory's listing digest.
+func DirectoryDownload(x *ChunkIndex, dir string) (*Download, error) {
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	at := map[string]int{}
+	var files []dirtar.File
+	for i, f := range x.Files {
+		if rel, ok := strings.CutPrefix(f.Path, prefix); ok {
+			at[rel] = i
+			files = append(files, dirtar.File{Path: rel, Size: f.Size, Digest: f.Digest})
+		}
+	}
+	if len(files) == 0 && !slices.ContainsFunc(x.Directories, func(d string) bool { return d == strings.TrimSuffix(dir, "/") }) {
+		return nil, fmt.Errorf("the point holds no directory %s", dir)
+	}
+	d := &Download{Digest: dirtar.ListingDigest(files)}
+	add := func(s segment) {
+		d.parts = append(d.parts, s)
+		d.Size += s.size
+	}
+	for _, f := range dirtar.Sorted(files) {
+		header := dirtar.HeaderBytes(f)
+		add(segment{literal: header, size: int64(len(header))})
+		add(segment{file: at[f.Path], size: f.Size})
+		if pad := dirtar.Padding(f.Size); pad > 0 {
+			add(segment{literal: make([]byte, pad), size: pad})
+		}
+	}
+	add(segment{literal: make([]byte, dirtar.End), size: dirtar.End})
+	return d, nil
 }
 
 // TarDownload is the download of all the point's files as one tar, each entry as Expand writes it and the tar's end.

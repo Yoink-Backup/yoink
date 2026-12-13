@@ -1,5 +1,6 @@
-"""The steps of the object-set recipe (values.yaml): the exact object versions of an S3 bucket, kept as one archive in the
-point, written into a private S3 store by a restore test and back into an empty bucket by an into.
+"""The steps of the object-set recipe (values.yaml): the exact object versions of an S3 bucket, kept as one archive or as
+one directory of files in the point, written into a private S3 store by a restore test and back into an empty bucket by
+an into.
 
 Every command talks to one bucket, named and reached through the binding's variables: S3_BUCKET, AWS_ENDPOINT_URL_S3
 (https://s3.<region>.amazonaws.com when unset), AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optionally
@@ -14,12 +15,25 @@ AWS_SESSION_TOKEN. Requests are signed with AWS Signature Version 4 and address 
       (64 MiB) into the scratch directory, a larger one twice, its SHA-256 first and then into the archive as it
       streams, so the scratch directory holds no more than twice the workers' small objects however large the bucket.
       The same version always makes the same member, so the platform's chunks find what the previous point holds.
+  capture --directory [--prefix <prefix>] [--workers <n>] [--scratch <directory>] [--stage-below <bytes>]
+                    [--stage-budget <bytes>]
+      writes the same objects as the stream of an artifact declared `directory: true` instead: every object as the
+      member objects/<SHA-256 of key and version> in key order, then index.json (format 2), which also holds each
+      object's SHA-256. An object whose member the platform's listing (the file YOINK_CARRYABLE names) holds with the
+      object's size is written as a carry member of no bytes whose PAX records YOINK.carry.digest and YOINK.carry.size
+      repeat the listing: the new point references the newest point's file, and only the object's metadata is read
+      (HEAD). Every other object is read once: by the workers into the scratch directory when it is smaller than
+      --stage-below, by the writer as it streams into its member otherwise, hashed on the way. With --stage-budget the
+      staged objects not yet in the stream hold at most that many bytes (or one object), so a raised --stage-below
+      reads large objects once and at once within a bounded scratch directory.
   restore [--existing] [--sample-objects <n>] [--sample-bytes <n>] [--written <file>] [--replace true|false]
-      reads that archive from standard input, checks every object against its index and its SHA-256, and writes the
-      objects with their metadata under their keys into S3_BUCKET: every object, or with a sample limit the objects
-      in the order of their keys' SHA-256 within that many objects and bytes. It creates the bucket first, or with
-      --existing requires an existing one. It never writes over an object: the bucket must be empty, unless --replace
-      true deletes every object it holds first. The written keys go to the file, {"keys": [...]}.
+      reads that archive from standard input (format 1 as the capture wrote it; format 2 as the platform reads a
+      directory artifact back: index.json first, then every file in any order), checks every object against its
+      index and its SHA-256, and writes the objects with their metadata under their keys into S3_BUCKET: every
+      object, or with a sample limit the objects in the order of their keys' SHA-256 within that many objects and
+      bytes. It creates the bucket first, or with --existing requires an existing one. It never writes over an object:
+      the bucket must be empty, unless --replace true deletes every object it holds first. The written keys go to the
+      file, {"keys": [...]}.
   verify --written <file>
       reads that archive from standard input again and fails unless the bucket holds exactly the written keys, each
       with the archive's size, SHA-256 and metadata, then prints how many objects it checked.
@@ -40,6 +54,7 @@ import hashlib
 import hmac
 import http.client
 import io
+import itertools
 import json
 import os
 import sys
@@ -50,16 +65,23 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import deque
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 S3_NAMESPACE = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 INDEX = "index.json"
 SHA256_RECORD = "YOINK.sha256"
 FORMAT = 1
+# the format of the index of capture --directory, which comes last and holds each object's SHA-256
+DIRECTORY_FORMAT = 2
+# the variable naming the platform's listing of the files a directory artifact's capture may carry, and the PAX
+# records of a carry member
+CARRYABLE_VARIABLE = "YOINK_CARRYABLE"
+CARRY_DIGEST_RECORD = "YOINK.carry.digest"
+CARRY_SIZE_RECORD = "YOINK.carry.size"
 # the headers an object keeps besides its user metadata (x-amz-meta-*)
 CONTENT_HEADERS = ("cache-control", "content-disposition", "content-encoding", "content-language", "content-type", "expires")
 # S3 takes up to 5 GiB in one PUT; larger objects go in parts of this size
@@ -319,7 +341,7 @@ def member_of(key: str, version: str) -> str:
     return "objects/" + hashlib.sha256(f"{key}\0{version}".encode()).hexdigest()
 
 
-def download(bucket: Bucket, entry: dict[str, Any], scratch: str, stage_below: int) -> tuple[str | None, str, dict[str, str]]:
+def download(bucket: Bucket, entry: dict[str, Any], scratch: str, stage_below: int) -> Fetched:
     """Reads one version: its path in the scratch directory (None for an object of stage_below bytes or more, which only
     its SHA-256 is read of now), its SHA-256 and its metadata. A body of another size than the listing's fails."""
     staged = entry["size"] < stage_below
@@ -343,7 +365,7 @@ def download(bucket: Bucket, entry: dict[str, Any], scratch: str, stage_below: i
                         digest.update(chunk)
                         size += len(chunk)
             require_size(entry, size)
-            return name, digest.hexdigest(), metadata
+            return Fetched(name, digest.hexdigest(), metadata)
         except (OSError, http.client.HTTPException, StatusError) as e:
             if name is not None:
                 Path(name).unlink()
@@ -388,23 +410,157 @@ def capture(  # noqa: PLR0913 the bucket, what of it and how it is read
     index = json.dumps({"format": FORMAT, "bucket": bucket.name, "objects": entries}, sort_keys=True, indent=1).encode()
     with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
         add_member(archive, INDEX, len(index), 0, {}, io.BytesIO(index))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            pending: deque[tuple[dict[str, Any], concurrent.futures.Future[tuple[str, str, dict[str, str]]]]] = deque()
-            queue = iter(entries)
-            try:
-                for entry in queue:
-                    pending.append((entry, pool.submit(download, bucket, entry, scratch, stage_below)))
-                    if len(pending) >= 2 * workers:
-                        write_object(archive, bucket, *pending.popleft())
-                while pending:
-                    write_object(archive, bucket, *pending.popleft())
-            finally:
-                for _, future in pending:
-                    future.cancel()
-                for _, future in pending:
-                    if not future.cancelled() and future.exception() is None and (name := future.result()[0]) is not None:
-                        Path(name).unlink()
+        in_order(
+            entries,
+            workers,
+            lambda entry: download(bucket, entry, scratch, stage_below),
+            lambda entry, fetched: write_object(archive, bucket, entry, fetched),
+        )
     return len(entries)
+
+
+class Carryable(NamedTuple):
+    """A file of the data set's newest point that a directory artifact's capture may reference without its bytes."""
+
+    size: int
+    # "sha256:<hex>", as the platform lists it
+    digest: str
+
+
+def read_carryable(env: Mapping[str, str]) -> dict[str, Carryable]:
+    """The files the platform lists in the file that YOINK_CARRYABLE names, by their path relative to the artifact's
+    directory: {"files": [{"path", "size", "digest"}]}. Empty when the variable is unset or empty."""
+    name = env.get(CARRYABLE_VARIABLE, "")
+    if not name:
+        return {}
+    with Path(name).open(encoding="utf-8") as f:
+        listing = json.load(f)
+    out = {}
+    for item in listing.get("files") or []:
+        path, size, digest = item.get("path"), item.get("size"), item.get("digest")
+        if (
+            not isinstance(path, str)
+            or not isinstance(size, int)
+            or size < 0
+            or not isinstance(digest, str)
+            or not is_sha256(digest.removeprefix("sha256:"))
+            or not digest.startswith("sha256:")
+        ):
+            raise StepError(f"{CARRYABLE_VARIABLE} lists a carryable file without a path, size or SHA-256 digest")
+        out[path] = Carryable(size, digest)
+    return out
+
+
+def is_sha256(value: object) -> bool:
+    """Whether value is a SHA-256 in lower-case hex."""
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)  # noqa: PLR2004 hex SHA-256
+
+
+def capture_directory(  # noqa: PLR0913 the bucket, what of it and how it is read
+    bucket: Bucket,
+    entries: list[dict[str, Any]],
+    workers: int,
+    scratch: str,
+    out: IO[bytes],
+    *,
+    carryable: Mapping[str, Carryable],
+    stage_below: int = STAGE_BELOW,
+    stage_budget: int | None = None,
+) -> int:
+    """Writes the stream of a directory artifact with the given versions to out; returns the number of objects.
+
+    entries are the versions to capture, each a dict of key, versionId, size and lastModified (as
+    Bucket.current_versions returns them), one per key. Every object becomes the member objects/<SHA-256 of key and
+    version> in key order, and index.json (format 2) comes last. An object whose member carryable lists with its size
+    is written as a carry member and only its metadata is read (HEAD); every other one is read once, by a worker into
+    scratch when it is smaller than stage_below, by the writer as it streams into its member otherwise, so scratch
+    holds no more than twice the workers' small objects. With stage_budget the staged objects the archive has not taken
+    hold at most that many bytes (or one object), so that a step may stage large objects too: each is then read once
+    and at once instead of by the writer one after the other."""
+    if not entries:
+        raise StepError("the bucket holds no object")
+    entries = sorted(({k: e[k] for k in ("key", "versionId", "size", "lastModified")} for e in entries), key=lambda e: e["key"])
+    for entry, following in itertools.pairwise(entries):
+        if entry["key"] == following["key"]:
+            raise StepError("the versions to capture name a key twice")
+    for entry in entries:
+        entry["member"] = member_of(entry["key"], entry["versionId"])
+
+    def carried(entry: dict[str, Any]) -> bool:
+        listed = carryable.get(entry["member"])
+        return listed is not None and listed.size == entry["size"]
+
+    def staged(entry: dict[str, Any]) -> int:
+        return 0 if carried(entry) or entry["size"] >= stage_below else int(entry["size"])
+
+    def fetch(entry: dict[str, Any]) -> Fetched:
+        listed = carryable.get(entry["member"])
+        if listed is not None and carried(entry):
+            return Fetched(None, listed.digest.removeprefix("sha256:"), head_metadata(bucket, entry), carried=True)
+        if entry["size"] < stage_below:
+            return download(bucket, entry, scratch, stage_below)
+        return Fetched(None, "", {})
+
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+        in_order(
+            entries,
+            workers,
+            fetch,
+            lambda entry, fetched: write_directory_object(archive, bucket, entry, fetched),
+            staged=staged if stage_budget is not None else None,
+            budget=stage_budget,
+        )
+        index = json.dumps(
+            {"format": DIRECTORY_FORMAT, "bucket": bucket.name, "objects": entries}, sort_keys=True, indent=1
+        ).encode()
+        add_member(archive, INDEX, len(index), 0, {}, io.BytesIO(index))
+    return len(entries)
+
+
+class Fetched(NamedTuple):
+    """What a worker read of one version: its scratch file (None when the writer reads it, or it is carried), its
+    SHA-256 (empty when the writer reads it) and its metadata."""
+
+    name: str | None
+    digest: str
+    metadata: dict[str, str]
+    carried: bool = False
+
+
+def in_order(  # noqa: PLR0913 what to fetch, how and in which bounds
+    entries: list[dict[str, Any]],
+    workers: int,
+    fetch: Callable[[dict[str, Any]], Fetched],
+    write: Callable[[dict[str, Any], Fetched], None],
+    *,
+    staged: Callable[[dict[str, Any]], int] | None = None,
+    budget: int | None = None,
+) -> None:
+    """Fetches the entries with that many workers and writes them in their order, at most twice the workers ahead of
+    the writer, and with staged and budget no further ahead than the bytes staged (what staged says of each entry)
+    stay within budget, or one entry; a scratch file of a fetch the writer never takes is removed."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        pending: deque[tuple[dict[str, Any], concurrent.futures.Future[Fetched]]] = deque()
+        try:
+            for entry in entries:
+                if staged is not None and budget is not None:
+                    while pending and sum(staged(e) for e, _ in pending) + staged(entry) > budget:
+                        write(*taken(pending.popleft()))
+                pending.append((entry, pool.submit(fetch, entry)))
+                if len(pending) >= 2 * workers:
+                    write(*taken(pending.popleft()))
+            while pending:
+                write(*taken(pending.popleft()))
+        finally:
+            for _, future in pending:
+                future.cancel()
+            for _, future in pending:
+                if not future.cancelled() and future.exception() is None and (name := future.result().name) is not None:
+                    Path(name).unlink()
+
+
+def taken(item: tuple[dict[str, Any], concurrent.futures.Future[Fetched]]) -> tuple[dict[str, Any], Fetched]:
+    return item[0], item[1].result()
 
 
 def add_member(  # noqa: PLR0913, PLR0917 a tar member's header and body
@@ -415,31 +571,54 @@ def add_member(  # noqa: PLR0913, PLR0917 a tar member's header and body
     archive.addfile(info, body)
 
 
-def write_object(
-    archive: tarfile.TarFile,
-    bucket: Bucket,
-    entry: dict[str, Any],
-    future: concurrent.futures.Future[tuple[str | None, str, dict[str, str]]],
-) -> None:
-    name, digest, metadata = future.result()
+def write_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
+    name, digest, metadata, _ = fetched
     try:
         if metadata != entry["metadata"]:
             raise StepError(f"object {entry['member']}'s metadata differs between its HEAD and its GET")
         mtime = int(parse_time(entry["lastModified"]))
         if name is not None:
-            with Path(name).open("rb") as body:
-                add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)
+            with Path(name).open("rb") as staged:
+                add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, staged)
             return
         # a large object streams from a second read of its version, which must bring the bytes the first one hashed: a
         # body that differs fails the capture, whose stream then never becomes a point
         conn, response = bucket.open("GET", entry["key"], {"versionId": entry["versionId"]})
         with contextlib.closing(conn):
-            body = Hashing(response, entry["size"])  # type: ignore[arg-type]
+            body = Hashing(response, entry["size"])
             add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)  # type: ignore[arg-type]
         require_digest(entry, body, digest)
     finally:
         if name is not None:
             Path(name).unlink()
+
+
+def write_directory_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
+    """Writes one object of a directory artifact's stream: a carry member, a staged object, or an object read now as it
+    streams into its member; sets its index entry's sha256 and metadata."""
+    mtime = int(parse_time(entry["lastModified"]))
+    try:
+        if fetched.carried:
+            records = {CARRY_DIGEST_RECORD: "sha256:" + fetched.digest, CARRY_SIZE_RECORD: str(entry["size"])}
+            add_member(archive, entry["member"], 0, mtime, records, io.BytesIO())
+            entry["sha256"], entry["metadata"] = fetched.digest, fetched.metadata
+        elif fetched.name is not None:
+            with Path(fetched.name).open("rb") as staged:
+                add_member(archive, entry["member"], entry["size"], mtime, {}, staged)
+            entry["sha256"], entry["metadata"] = fetched.digest, fetched.metadata
+        else:
+            # the index comes last, so a large object needs no SHA-256 before its bytes: one read, hashed as it streams;
+            # a body of another size than the listing's fails the capture
+            conn, response = bucket.open("GET", entry["key"], {"versionId": entry["versionId"]})
+            with contextlib.closing(conn):
+                body = Hashing(response, entry["size"])
+                add_member(archive, entry["member"], entry["size"], mtime, {}, body)  # type: ignore[arg-type]
+                if response.read(1):
+                    raise StepError(f"object {entry['member']} changed while it was read: longer than listed")
+                entry["sha256"], entry["metadata"] = body.digest.hexdigest(), metadata_of(response.headers)
+    finally:
+        if fetched.name is not None:
+            Path(fetched.name).unlink()
 
 
 def parse_time(value: str) -> float:
@@ -449,7 +628,8 @@ def parse_time(value: str) -> float:
 
 
 def read_index(archive: tarfile.TarFile) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The archive's index, its first member, checked: every key and member once, sizes and metadata present."""
+    """The archive's index, its first member, checked: every key and member once, sizes and metadata present, and in
+    format 2 each object's SHA-256."""
     first = archive.next()
     if first is None or first.name != INDEX or not first.isfile():
         raise StepError("the archive does not start with its index")
@@ -457,7 +637,7 @@ def read_index(archive: tarfile.TarFile) -> tuple[dict[str, Any], list[dict[str,
     if f is None:
         raise StepError("the archive's index is no file")
     index = json.loads(f.read())
-    if index.get("format") != FORMAT or not isinstance(index.get("objects"), list):
+    if index.get("format") not in (FORMAT, DIRECTORY_FORMAT) or not isinstance(index.get("objects"), list):
         raise StepError("the archive's index is of another format")
     objects: list[dict[str, Any]] = index["objects"]
     keys, members = set(), set()
@@ -468,14 +648,24 @@ def read_index(archive: tarfile.TarFile) -> tuple[dict[str, Any], list[dict[str,
             raise StepError("the archive's index names a member that is not its object's")
         if not isinstance(o.get("size"), int) or o["size"] < 0 or not isinstance(o.get("metadata"), dict):
             raise StepError("the archive's index lacks an object's size or metadata")
+        if index["format"] == DIRECTORY_FORMAT and not is_sha256(o.get("sha256")):
+            raise StepError("the archive's index lacks an object's SHA-256")
         keys.add(o["key"])
         members.add(o["member"])
     return index, objects
 
 
-def objects_of(archive: tarfile.TarFile, objects: list[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
-    """Each object of the index with its member's reader and its recorded SHA-256, in the index's order; a member
-    missing, out of order, of another size or beyond the index fails."""
+def objects_of(archive: tarfile.TarFile, index: dict[str, Any]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
+    """Each object of the index with its member's reader and its SHA-256. In format 1 the members follow the index's
+    order, each with its SHA-256 in its PAX record YOINK.sha256; in format 2 they come in any order and the SHA-256 is
+    the index's, which a YOINK.sha256 record must repeat. A member missing, repeated, of another size or beyond the
+    index fails."""
+    if index["format"] == FORMAT:
+        return objects_in_order(archive, index["objects"])
+    return objects_in_any_order(archive, index["objects"])
+
+
+def objects_in_order(archive: tarfile.TarFile, objects: list[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
     for entry in objects:
         info = archive.next()
         if info is None or info.name != entry["member"] or not info.isfile() or info.size != entry["size"]:
@@ -483,12 +673,37 @@ def objects_of(archive: tarfile.TarFile, objects: list[dict[str, Any]]) -> Itera
         digest = info.pax_headers.get(SHA256_RECORD, "")
         if len(digest) != 64:  # noqa: PLR2004 hex SHA-256
             raise StepError(f"object {entry['member']} has no SHA-256")
-        body = archive.extractfile(info)
-        if body is None:
-            raise StepError(f"object {entry['member']} is no file")
-        yield entry, body, digest
+        yield entry, member_body(archive, info, entry), digest
     if archive.next() is not None:
         raise StepError("the archive holds a member its index does not list")
+
+
+def objects_in_any_order(
+    archive: tarfile.TarFile, objects: list[dict[str, Any]]
+) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
+    listed = {o["member"]: o for o in objects}
+    seen: set[str] = set()
+    while (info := archive.next()) is not None:
+        if info.name in seen:
+            raise StepError(f"the archive holds object {info.name} twice")
+        entry = listed.get(info.name)
+        if entry is None:
+            raise StepError("the archive holds a member its index does not list")
+        if not info.isfile() or info.size != entry["size"]:
+            raise StepError(f"the archive holds object {entry['member']} of another size or kind")
+        if info.pax_headers.get(SHA256_RECORD, entry["sha256"]) != entry["sha256"]:
+            raise StepError(f"object {entry['member']} differs from its SHA-256 in the index")
+        seen.add(info.name)
+        yield entry, member_body(archive, info, entry), entry["sha256"]
+    if len(seen) != len(listed):
+        raise StepError(f"the archive lacks {len(listed) - len(seen)} objects its index lists")
+
+
+def member_body(archive: tarfile.TarFile, info: tarfile.TarInfo, entry: dict[str, Any]) -> IO[bytes]:
+    body = archive.extractfile(info)
+    if body is None:
+        raise StepError(f"object {entry['member']} is no file")
+    return body
 
 
 class Hashing:
@@ -573,7 +788,7 @@ def restore(  # noqa: PLR0913 the archive, the bucket and how much to write
     """Writes the archive's objects (all, or a sample) into the bucket; returns the written keys. A replacing restore
     deletes every object the bucket holds first, instead of requiring it empty."""
     with tarfile.open(fileobj=source, mode="r|") as archive:
-        _, objects = read_index(archive)
+        index, objects = read_index(archive)
         chosen = sample(objects, max_objects, max_bytes)
         if not existing:
             bucket.create()
@@ -583,7 +798,7 @@ def restore(  # noqa: PLR0913 the archive, the bucket and how much to write
         if next(bucket.keys(), None) is not None:
             raise StepError(f"bucket {bucket.name} holds objects: a restore writes only into an empty bucket")
         written = []
-        for entry, body, digest in objects_of(archive, objects):
+        for entry, body, digest in objects_of(archive, index):
             if entry["key"] in chosen:
                 put(bucket, entry, body, digest, part_size=part_size, single_limit=single_limit)
                 written.append(entry["key"])
@@ -600,7 +815,7 @@ def read_back(bucket: Bucket, key: str) -> tuple[int, str, dict[str, str]]:
             conn, response = bucket.open("GET", key)
             with contextlib.closing(conn):
                 metadata = metadata_of(response.headers)
-                copy = Hashing(response, 1 << 62)  # type: ignore[arg-type]
+                copy = Hashing(response, 1 << 62)
                 size = 0
                 while chunk := copy.read(COPY_BUFFER):
                     size += len(chunk)
@@ -620,8 +835,8 @@ def verify(bucket: Bucket, source: IO[bytes], written: set[str]) -> int:
         raise StepError(f"bucket {bucket.name} holds {beyond} keys beyond the written ones and lacks {lacking}")
     checked = 0
     with tarfile.open(fileobj=source, mode="r|") as archive:
-        _, objects = read_index(archive)
-        for entry, body, digest in objects_of(archive, objects):
+        index, _ = read_index(archive)
+        for entry, body, digest in objects_of(archive, index):
             check_digest(entry, Hashing(body, entry["size"]), digest)
             if entry["key"] not in written:
                 continue
@@ -643,6 +858,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--workers", type=int, default=4)
     c.add_argument("--scratch", default=tempfile.gettempdir())
     c.add_argument("--stage-below", type=int, default=STAGE_BELOW)
+    c.add_argument("--stage-budget", type=int, help="with --directory: at most this many bytes of staged objects")
+    c.add_argument("--directory", action="store_true")
     r = sub.add_parser("restore")
     r.add_argument("--existing", action="store_true")
     r.add_argument("--sample-objects", type=int)
@@ -664,7 +881,19 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         bucket = Bucket(os.environ)
         if args.command == "capture":
-            count = capture(bucket, args.prefix, args.workers, args.scratch, sys.stdout.buffer, stage_below=args.stage_below)
+            if args.directory:
+                count = capture_directory(
+                    bucket,
+                    bucket.current_versions(args.prefix),
+                    args.workers,
+                    args.scratch,
+                    sys.stdout.buffer,
+                    carryable=read_carryable(os.environ),
+                    stage_below=args.stage_below,
+                    stage_budget=args.stage_budget,
+                )
+            else:
+                count = capture(bucket, args.prefix, args.workers, args.scratch, sys.stdout.buffer, stage_below=args.stage_below)
             print(f"captured {count} objects of bucket {bucket.name}", file=sys.stderr)
         elif args.command == "restore":
             keys = restore(

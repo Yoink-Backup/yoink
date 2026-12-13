@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/commandlog"
+	"github.com/Yoink-Backup/yoink/internal/dirtar"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/stream"
 
@@ -34,6 +36,8 @@ type Input struct {
 	Path   string `json:"path"`
 	Bytes  int64  `json:"bytes"`
 	Digest string `json:"digest"`
+	// Directory tells a directory artifact (internal/dirtar): Bytes is its read-back's length and Digest its listing's.
+	Directory bool `json:"directory,omitempty"`
 }
 
 // Grant identifies the credential contract of a frozen capture, prepare or into action: the binding source, its
@@ -76,6 +80,9 @@ type Step struct {
 	// contents does.
 	StdinPartial bool
 	Stdout       string
+	// StdoutDirectory tells that Stdout is a directory artifact, which the program writes as a tar (internal/dirtar)
+	// and which may carry the files the seal lists for it.
+	StdoutDirectory bool
 	// StdoutFile is a file of /work the program's standard output becomes, for the steps after it in its run; it appears
 	// whole only after the program succeeded.
 	StdoutFile string
@@ -169,6 +176,9 @@ func (s Step) validate() (time.Duration, error) {
 	}
 	if (s.Stdout != "" && (!pointPath.MatchString(s.Stdout) || s.Phase != "capture")) || (s.AllowEmpty && s.Stdout == "") {
 		return 0, errors.New("only capture can publish stdout to a declared point file")
+	}
+	if s.StdoutDirectory && s.Stdout == "" {
+		return 0, errors.New("only a capture of an artifact writes a directory")
 	}
 	if s.StdoutFile != "" && (!workPath.MatchString(s.StdoutFile) || s.Stdout != "") {
 		return 0, errors.New("stdout goes to one point file or one file of /work")
@@ -343,22 +353,30 @@ func execute(ctx context.Context, s Step, pin string, streams stream.Endpoint, w
 	kill := func() { _ = cmd.Process.Kill() }
 	var input *inputStream
 	if s.Stdin != nil {
-		in, err := streams.Open(ctx, stream.Request{Direction: stream.Restore, Path: s.Stdin.Path})
+		in, err := streams.Open(ctx, stream.Request{Direction: stream.Restore, Path: s.Stdin.Path, Directory: s.Stdin.Directory})
 		if err != nil {
 			return fmt.Errorf("the stream of %s: %w", s.Stdin.Path, err)
 		}
-		input = &inputStream{s: in, want: *s.Stdin, seen: stream.NewCounter(), kill: kill}
+		input = &inputStream{s: in, want: *s.Stdin, seen: newTally(s.Stdin.Directory), kill: kill}
 		defer input.end()
 	}
 	record := result{StepDigest: pin}
 	tmp := ".yoink-" + rand.Text()
 	var output *outputStream
 	if s.Stdout != "" {
-		out, err := streams.Open(ctx, stream.Request{Direction: stream.Capture, Path: s.Stdout})
+		if s.StdoutDirectory {
+			name, err := writeCarryable(ctx, streams, s.Stdout, workFiles)
+			if err != nil {
+				return err
+			}
+			defer workFiles.Remove(name)
+			cmd.Env = append(cmd.Env, CarryableEnv+"="+filepath.Join(work, name))
+		}
+		out, err := streams.Open(ctx, stream.Request{Direction: stream.Capture, Path: s.Stdout, Directory: s.StdoutDirectory})
 		if err != nil {
 			return fmt.Errorf("the stream of %s: %w", s.Stdout, err)
 		}
-		output = &outputStream{s: out, seen: stream.NewCounter(), kill: kill}
+		output = &outputStream{s: out, seen: newTally(s.StdoutDirectory), kill: kill}
 		defer output.end()
 	}
 	pipes := &programStreams{in: input, out: output}
@@ -450,10 +468,10 @@ func execute(ctx context.Context, s Step, pin string, streams stream.Endpoint, w
 		if err != nil {
 			return err
 		}
-		if written.Bytes == 0 && !s.AllowEmpty {
+		if (written.Bytes == 0 || (s.StdoutDirectory && written.Bytes == dirtar.End)) && !s.AllowEmpty {
 			return failure.Classed(failure.ToolFailed, errors.New("capture produced an empty artifact"))
 		}
-		record.Stdout = &Input{Path: s.Stdout, Bytes: written.Bytes, Digest: written.Digest}
+		record.Stdout = &Input{Path: s.Stdout, Bytes: written.Bytes, Digest: written.Digest, Directory: s.StdoutDirectory}
 	}
 	if workOutput != nil {
 		name := strings.TrimPrefix(s.StdoutFile, "/work/")

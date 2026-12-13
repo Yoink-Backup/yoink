@@ -116,6 +116,23 @@ func TestARestoreStepReadsAnArtifactAndACaptureStepNone(t *testing.T) {
 	}
 }
 
+// A directory artifact's capture step writes a directory and a later step reads one: both steps know it.
+func TestAStepOfADirectoryArtifactKnowsItIsOne(t *testing.T) {
+	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)
+	proc := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"BackupProcedure","metadata":{"name":"native","namespace":"app","uid":"proc-1","generation":1},"spec":{"subjectTypes":[{"apiVersion":"apps/v1","kind":"StatefulSet"}],"runtimeRef":{"kind":"BackupRuntime","name":"tools"},"artifacts":{"repo":{"path":"/point/repo","directory":true}},"actions":{"capture":[{"exec":["tool"],"stdout":{"artifact":"repo"}}],"restore":[{"exec":["tool"],"stdin":{"artifact":"repo"}}]}}}`)
+	bytes := int64(1024)
+	l := launch{Version: 1, RunID: "r", Phase: "capture", Index: 1, Timeout: "5s", DataSet: ds, Procedure: proc, Runtime: runtimeSelection{Kind: "BackupRuntime", Name: "tools", Digest: digest([]byte("image"))},
+		Inputs: map[string]fileEvidence{"repo": {Bytes: &bytes, Digest: digest([]byte("listing"))}}}
+	step, err := l.compile()
+	if err != nil || step.Stdout != "/point/repo" || !step.StdoutDirectory {
+		t.Fatalf("%+v %v", step, err)
+	}
+	l.Phase = "restore"
+	if step, err = l.compile(); err != nil || step.Stdin == nil || !step.Stdin.Directory {
+		t.Fatalf("%+v %v", step, err)
+	}
+}
+
 // An into step reads the Restore that runs it as $(restore.namespace) and $(restore.name), which stay the same when a
 // person or a switchover makes a failed Restore anew, so a step can recognise what an earlier attempt of the same
 // request wrote; no step of another phase reads them.

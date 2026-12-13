@@ -9,13 +9,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/broker"
+	"github.com/Yoink-Backup/yoink/internal/dirtar"
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/stream"
 )
@@ -50,6 +53,8 @@ const streamRunFile = "run.json"
 // streamRecord is what a capture's stream server stored of one stream: an index of the one file and its chunks.
 type streamRecord struct {
 	Index repository.ChunkIndex `json:"index"`
+	// Directory is a directory artifact's evidence, whose files Index holds; nil for one streamed file.
+	Directory *procedure.Input `json:"directory,omitempty"`
 }
 
 // ServeCapture serves the capture steps' streams of a Backup until ctx ends, which ends it without failure. A failure
@@ -94,19 +99,40 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 	var mu sync.Mutex
 	var broken error
 	handle := func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		rel := strings.TrimPrefix(req.Path, "/point/")
+		if req.Direction == stream.Carryable {
+			raw, err := json.Marshal(dirtar.Listing{Files: store.carryable(rel)})
+			if err == nil {
+				_, err = pipe.Write(raw)
+			}
+			if err != nil {
+				return stream.Result{Error: err.Error()}
+			}
+			return stream.Result{Bytes: int64(len(raw))}
+		}
 		if req.Direction != stream.Capture {
 			return stream.Result{Error: "the seal takes a capture step's standard output only"}
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		rel := strings.TrimPrefix(req.Path, "/point/")
 		chunks := len(store.out.index.Chunks)
-		f, err := store.file(pipe, rel)
+		var files []repository.ChunkedFile
+		var dir *procedure.Input
+		var err error
+		if req.Directory {
+			var listing []dirtar.File
+			files, listing, err = store.directory(pipe, rel)
+			dir = &procedure.Input{Path: req.Path, Bytes: dirtar.Size(listing), Digest: dirtar.ListingDigest(listing), Directory: true}
+		} else {
+			var f repository.ChunkedFile
+			f, err = store.file(pipe, rel)
+			files = []repository.ChunkedFile{f}
+		}
 		if drained := store.drain(); err == nil {
 			err = drained
 		}
 		if err == nil {
-			err = writeRecord(in.Records, rand.Text()+".json", recordOf(store.out.index, f))
+			err = writeRecord(in.Records, rand.Text()+".json", recordOf(store.out.index, files, dir))
 		}
 		if err != nil {
 			if store.failure() != nil {
@@ -116,9 +142,12 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 			j.Log.Warn("a capture stream failed", "dataSet", j.DataSet, "backup", in.Backup, "path", req.Path, "error", err)
 			return stream.Result{Error: err.Error(), Class: string(failure.ClassOf(err))}
 		}
-		j.Log.Info("a capture stream stored", "dataSet", j.DataSet, "backup", in.Backup, "path", req.Path, "bytes", f.Size,
-			"chunks", len(f.Chunks), "newChunks", len(store.out.index.Chunks)-chunks)
-		return stream.Result{Bytes: f.Size, Digest: f.Digest}
+		j.Log.Info("a capture stream stored", "dataSet", j.DataSet, "backup", in.Backup, "path", req.Path, "files", len(files),
+			"newChunks", len(store.out.index.Chunks)-chunks)
+		if dir != nil {
+			return stream.Result{Bytes: dir.Bytes, Digest: dir.Digest}
+		}
+		return stream.Result{Bytes: files[0].Size, Digest: files[0].Digest}
 	}
 	// the steps of a capture run one after the other: one stream at a time
 	err = stream.Serve(serving, in.Streams, 1, handle)
@@ -127,18 +156,23 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 	return errors.Join(err, broken)
 }
 
-// recordOf is the record of one file of the store's index: the file and the chunks it names, numbered anew.
-func recordOf(x repository.ChunkIndex, f repository.ChunkedFile) []byte {
-	r := streamRecord{Index: repository.ChunkIndex{Chunker: x.Chunker, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{{Path: f.Path, Size: f.Size, Digest: f.Digest, Chunks: []int{}}}}}
+// recordOf is the record of files of the store's index, one streamed file or a directory's: the files and the chunks
+// they name, numbered anew, and dir, the directory's evidence, for a directory.
+func recordOf(x repository.ChunkIndex, files []repository.ChunkedFile, dir *procedure.Input) []byte {
+	r := streamRecord{Index: repository.ChunkIndex{Chunker: x.Chunker, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}, Directory: dir}
 	place := map[int]int{}
-	for _, n := range f.Chunks {
-		k, ok := place[n]
-		if !ok {
-			k = len(r.Index.Chunks)
-			place[n] = k
-			r.Index.Chunks = append(r.Index.Chunks, x.Chunks[n])
+	for _, f := range files {
+		out := repository.ChunkedFile{Path: f.Path, Size: f.Size, Digest: f.Digest, Chunks: []int{}}
+		for _, n := range f.Chunks {
+			k, ok := place[n]
+			if !ok {
+				k = len(r.Index.Chunks)
+				place[n] = k
+				r.Index.Chunks = append(r.Index.Chunks, x.Chunks[n])
+			}
+			out.Chunks = append(out.Chunks, k)
 		}
-		r.Index.Files[0].Chunks = append(r.Index.Files[0].Chunks, k)
+		r.Index.Files = append(r.Index.Files, out)
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -162,7 +196,7 @@ func writeRecord(dir, name string, body []byte) error {
 
 // streamRecords are the records of a capture's stream server in dir: the run it began, or none when no capture step
 // streamed, and each stream's file.
-func streamRecords(dir string) (*streamRun, []repository.ChunkIndex, error) {
+func streamRecords(dir string) (*streamRun, []streamRecord, error) {
 	if dir == "" {
 		return nil, nil, nil
 	}
@@ -181,7 +215,7 @@ func streamRecords(dir string) (*streamRun, []repository.ChunkIndex, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var records []repository.ChunkIndex
+	var records []streamRecord
 	for _, e := range entries {
 		if e.Name() == streamRunFile || strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -194,20 +228,41 @@ func streamRecords(dir string) (*streamRun, []repository.ChunkIndex, error) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, nil, fmt.Errorf("the stream record %s: %w", e.Name(), err)
 		}
-		if err := r.Index.Validate(); err != nil || len(r.Index.Files) != 1 || r.Index.Chunker != repository.ChunkerName {
+		if err := r.Index.Validate(); err != nil || r.Index.Chunker != repository.ChunkerName || (r.Directory == nil && len(r.Index.Files) != 1) {
 			return nil, nil, fmt.Errorf("the stream record %s is no file's index: %v", e.Name(), err)
 		}
-		records = append(records, r.Index)
+		if r.Directory != nil {
+			dir, ok := strings.CutPrefix(r.Directory.Path, "/point/")
+			if !ok || !r.Directory.Directory || slices.ContainsFunc(r.Index.Files, func(f repository.ChunkedFile) bool { return !strings.HasPrefix(f.Path, dir+"/") }) {
+				return nil, nil, fmt.Errorf("the stream record %s is no directory's index", e.Name())
+			}
+		}
+		records = append(records, r)
 	}
 	return &run, records, nil
 }
 
-// adopt adds a stream record's file and chunks to the store's index, each chunk once.
-func (s *chunkStore) adopt(r repository.ChunkIndex) {
-	src := r.Files[0]
+// adopt adds a stream record's files and chunks to the store's index, each chunk once, and its evidence: the one
+// file's, or the directory's.
+func (s *chunkStore) adopt(r streamRecord) {
+	for _, src := range r.Index.Files {
+		s.out.index.Files = append(s.out.index.Files, s.reference(r.Index, src))
+	}
+	if r.Directory != nil {
+		s.out.index.Directories = append(s.out.index.Directories, strings.TrimPrefix(r.Directory.Path, "/point/"))
+		s.out.evidence = append(s.out.evidence, *r.Directory)
+		return
+	}
+	f := r.Index.Files[0]
+	s.out.evidence = append(s.out.evidence, procedure.Input{Path: "/point/" + f.Path, Bytes: f.Size, Digest: f.Digest})
+}
+
+// reference adds the chunks of src, a file of the index x, to the store's index, each chunk once, and answers the
+// file as the store's index numbers them.
+func (s *chunkStore) reference(x repository.ChunkIndex, src repository.ChunkedFile) repository.ChunkedFile {
 	f := repository.ChunkedFile{Path: src.Path, Size: src.Size, Digest: src.Digest, Chunks: make([]int, 0, len(src.Chunks))}
 	for _, n := range src.Chunks {
-		c := r.Chunks[n]
+		c := x.Chunks[n]
 		k, ok := s.place[c.SHA256]
 		if !ok {
 			k = s.add(c)
@@ -215,7 +270,7 @@ func (s *chunkStore) adopt(r repository.ChunkIndex) {
 		}
 		f.Chunks = append(f.Chunks, k)
 	}
-	s.out.index.Files = append(s.out.index.Files, f)
+	return f
 }
 
 // RestoreServerParallel is how many of a Restore's streams its fetch serves at once: each holds a few chunks.
@@ -238,7 +293,13 @@ func (j *Job) ServeRestore(ctx context.Context, point, streams string) error {
 		if req.Direction != stream.Restore {
 			return stream.Result{Error: "the fetch gives the point's artifacts only"}
 		}
-		d, err := repository.FileDownload(x, strings.TrimPrefix(req.Path, "/point/"))
+		var d *repository.Download
+		var err error
+		if req.Directory {
+			d, err = repository.DirectoryDownload(x, strings.TrimPrefix(req.Path, "/point/"))
+		} else {
+			d, err = repository.FileDownload(x, strings.TrimPrefix(req.Path, "/point/"))
+		}
 		if err != nil {
 			return stream.Result{Error: err.Error(), Class: string(failure.VerifyMismatch)}
 		}

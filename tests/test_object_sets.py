@@ -625,3 +625,319 @@ def test_a_failed_put_closes_its_connection(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(ConnectionResetError):
         object_sets.put(store, entry, io.BytesIO(b"x"), hashlib.sha256(b"x").hexdigest(), part_size=1, single_limit=1)
     assert closed == [True]
+
+
+# The directory variant (capture --directory): the platform's artifact of `directory: true` takes a tar stream whose
+# regular members become the point's files, a carry member references a file of the newest point by its listed digest,
+# and a step reading the artifact gets the canonical tar of every file in path order. The helpers below play that part.
+
+CARRY_DIGEST = "YOINK.carry.digest"
+CARRY_SIZE = "YOINK.carry.size"
+SEGMENT = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+
+
+def point_files(stream: bytes, previous: dict[str, bytes] | None = None) -> dict[str, bytes]:
+    """The files the platform makes of a capture stream: each regular member's bytes, a carry member's from the
+    previous point after checking its listed size and digest."""
+    previous = previous or {}
+    files: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(stream), mode="r|") as archive:
+        for info in archive:
+            assert info.isfile(), f"{info.name} is no regular member"
+            assert all(SEGMENT.fullmatch(s) for s in info.name.split("/")), info.name
+            assert info.name not in files, f"{info.name} twice"
+            if CARRY_DIGEST in info.pax_headers:
+                assert info.size == 0
+                held = previous[info.name]
+                assert info.pax_headers[CARRY_DIGEST] == "sha256:" + hashlib.sha256(held).hexdigest()
+                assert info.pax_headers[CARRY_SIZE] == str(len(held))
+                files[info.name] = held
+            else:
+                files[info.name] = archive.extractfile(info).read()  # type: ignore[union-attr]
+    return files
+
+
+def read_back(files: dict[str, bytes], order: list[str] | None = None) -> bytes:
+    """The tar a step reading the directory artifact gets: every file in byte-wise path order (or the given order),
+    plain members of mode 0644 and mtime 0 without PAX records."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.USTAR_FORMAT) as archive:
+        for name in order or sorted(files, key=str.encode):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(files[name]), 0o644, 0
+            archive.addfile(info, io.BytesIO(files[name]))
+    return out.getvalue()
+
+
+def carryable_file(tmp_path: Path, files: dict[str, bytes]) -> Path:
+    """The listing YOINK_CARRYABLE names: every file of the previous point with its size and digest."""
+    listing = tmp_path / "carryable.json"
+    entries = [{"path": p, "size": len(b), "digest": "sha256:" + hashlib.sha256(b).hexdigest()} for p, b in sorted(files.items())]
+    listing.write_text(json.dumps({"files": entries}), encoding="utf-8")
+    return listing
+
+
+def capture_directory(
+    endpoint: str,
+    scratch: Path,
+    *,
+    carryable: Path | None = None,
+    workers: int = 2,
+    stage_below: int = object_sets.STAGE_BELOW,
+    stage_budget: int | None = None,
+) -> bytes:
+    env = {"YOINK_CARRYABLE": str(carryable)} if carryable else {}
+    store = bucket(endpoint, "source")
+    out = io.BytesIO()
+    object_sets.capture_directory(
+        store,
+        store.current_versions(""),
+        workers,
+        str(scratch),
+        out,
+        carryable=object_sets.read_carryable(env),
+        stage_below=stage_below,
+        stage_budget=stage_budget,
+    )
+    return out.getvalue()
+
+
+def gets(fake: FakeS3, key: str) -> int:
+    return sum(1 for r in fake.requests if r.startswith(f"GET {key} ") and "versionId" in r)
+
+
+def test_directory_capture_writes_every_object_then_its_index(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    current = source(fake)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    stream = capture_directory(endpoint, scratch)
+    with tarfile.open(fileobj=io.BytesIO(stream)) as archive:
+        members = archive.getmembers()
+        assert members[-1].name == "index.json"
+        index = json.loads(archive.extractfile(members[-1]).read())  # type: ignore[union-attr]
+        bodies = {m.name: archive.extractfile(m).read() for m in members[:-1]}  # type: ignore[union-attr]
+    assert index["format"] == 2
+    assert [o["key"] for o in index["objects"]] == sorted(current)
+    for o in index["objects"]:
+        assert o["member"] == object_sets.member_of(o["key"], o["versionId"])
+        assert bodies[o["member"]] == current[o["key"]]
+        assert o["sha256"] == hashlib.sha256(current[o["key"]]).hexdigest()
+    assert next(o for o in index["objects"] if o["key"] == "a/old")["metadata"]["x-amz-meta-owner"] == "ops"
+    assert set(bodies) == {o["member"] for o in index["objects"]}
+    assert all(not m.pax_headers.get(CARRY_DIGEST) for m in members)
+    point_files(stream)
+    assert list(scratch.iterdir()) == [], "the scratch files are removed"
+
+
+def test_directory_capture_carries_the_listed_files_of_the_same_size(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    source(fake)
+    first = point_files(capture_directory(endpoint, tmp_path))
+    fake.put("source", "a/old", b"third write")
+    fake.put("source", "new", b"added")
+    # a listed file of another size than the version's is read, not carried
+    old_empty = object_sets.member_of("empty", fake.current("source")["empty"][0])
+    listed = dict(first) | {old_empty: b"other size"}
+    fake.requests.clear()
+    stream = capture_directory(endpoint, tmp_path, carryable=carryable_file(tmp_path, listed))
+    with tarfile.open(fileobj=io.BytesIO(stream)) as archive:
+        carried = {m.name for m in archive.getmembers() if CARRY_DIGEST in m.pax_headers}
+        index = json.loads(archive.extractfile("index.json").read())  # type: ignore[union-attr]
+    by_member = {o["member"]: o for o in index["objects"]}
+    unchanged = {"@scope/pkg/-/pkg-1.0.0.tgz", "v2/library%2Fredis/sha256%3Aabc", "with space+plus/ü", "../escape"}
+    assert {by_member[m]["key"] for m in carried} == unchanged
+    for key in unchanged:
+        assert gets(fake, quote(key, safe="/-_.~")) == 0, f"{key} is carried without a read"
+    for key in ("a/old", "new", "empty"):
+        assert gets(fake, key) == 1
+    files = point_files(stream, listed)
+    current = {k: v[1] for k, v in fake.current("source").items()}
+    for o in index["objects"]:
+        assert files[o["member"]] == current[o["key"]]
+        assert o["sha256"] == hashlib.sha256(current[o["key"]]).hexdigest()
+    # the metadata of a carried object comes from its HEAD
+    assert by_member[
+        object_sets.member_of("@scope/pkg/-/pkg-1.0.0.tgz", fake.current("source")["@scope/pkg/-/pkg-1.0.0.tgz"][0])
+    ]["metadata"] == {"content-type": "application/gzip"}
+
+
+def test_directory_capture_reads_a_large_object_once_as_it_streams(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, endpoint = s3
+    source(fake)
+    fake.put("source", "large", bytes(range(256)) * 4096)
+    staged = point_files(capture_directory(endpoint, tmp_path))
+    sizes: list[int] = []
+    unlink = Path.unlink
+
+    def counting_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        sizes.append(path.stat().st_size)
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", counting_unlink)
+    fake.requests.clear()
+    streamed = point_files(capture_directory(endpoint, tmp_path, stage_below=8))
+    assert streamed == staged
+    assert gets(fake, "large") == 1
+    assert max(sizes) < 8
+    assert not list(tmp_path.iterdir())
+
+
+def test_directory_capture_stages_large_objects_within_a_byte_budget(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Objects larger than the recipe's 64 MiB are read once and at once when a step raises --stage-below, while the
+    staged objects the archive has not taken hold no more than --stage-budget bytes (or one object)."""
+    fake, endpoint = s3
+    for n in range(6):
+        fake.put("source", f"big-{n}", bytes([n]) * 3000)
+    whole = point_files(capture_directory(endpoint, tmp_path))
+    most = 0
+    download = object_sets.download
+
+    def watching(*args: Any, **kwargs: Any) -> Any:
+        nonlocal most
+        most = max(most, sum(f.stat().st_size for f in tmp_path.iterdir() if f.is_file()))
+        return download(*args, **kwargs)
+
+    monkeypatch.setattr(object_sets, "download", watching)
+    fake.requests.clear()
+    budgeted = point_files(capture_directory(endpoint, tmp_path, workers=4, stage_below=10_000, stage_budget=7000))
+    assert budgeted == whole
+    assert all(gets(fake, f"big-{n}") == 1 for n in range(6))
+    assert most <= 7000
+
+
+def test_the_same_versions_make_the_same_directory_stream(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    source(fake)
+    assert capture_directory(endpoint, tmp_path, workers=1) == capture_directory(endpoint, tmp_path, workers=4)
+
+
+def test_a_directory_read_back_restores_verifies_and_lists(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, endpoint = s3
+    current = source(fake)
+    first = point_files(capture_directory(endpoint, tmp_path))
+    archive = read_back(point_files(capture_directory(endpoint, tmp_path, carryable=carryable_file(tmp_path, first)), first))
+    written = object_sets.restore(
+        bucket(endpoint, "restore"), io.BytesIO(archive), existing=False, max_objects=None, max_bytes=None
+    )
+    assert sorted(written) == sorted(current)
+    assert {k: v[1] for k, v in fake.current("restore").items()} == current
+    assert fake.current("restore")["a/old"][2]["x-amz-meta-owner"] == "ops"
+    assert object_sets.verify(bucket(endpoint, "restore"), io.BytesIO(archive), set(written)) == len(current)
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(archive)))
+    assert object_sets.main(["list"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["format"] == 2
+    assert [o["key"] for o in listed["objects"]] == sorted(current)
+
+
+def test_a_directory_read_back_takes_the_objects_in_any_order(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    current = source(fake)
+    files = point_files(capture_directory(endpoint, tmp_path))
+    order = ["index.json", *sorted((n for n in files if n != "index.json"), reverse=True)]
+    archive = read_back(files, order)
+    written = object_sets.restore(
+        bucket(endpoint, "restore"), io.BytesIO(archive), existing=False, max_objects=None, max_bytes=None
+    )
+    assert sorted(written) == sorted(current)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ("missing", "lacks"),
+        ("extra", "does not list"),
+        ("duplicate", "twice"),
+        ("corrupt", "differs from its SHA-256"),
+        ("sha256-record", "differs from its SHA-256"),
+    ],
+)
+def test_a_directory_read_back_with_a_wrong_member_fails(s3: tuple[FakeS3, str], tmp_path: Path, change: str, match: str) -> None:
+    fake, endpoint = s3
+    source(fake)
+    files = point_files(capture_directory(endpoint, tmp_path))
+    tarball = next(n for n, b in files.items() if b == b"tarball")
+    order = sorted(files, key=str.encode)
+    if change == "missing":
+        del files[tarball]
+        order.remove(tarball)
+    elif change == "extra":
+        files["objects/extra"] = b"x"
+        order.append("objects/extra")
+    elif change == "duplicate":
+        order.append(tarball)
+    elif change == "corrupt":
+        files[tarball] = b"tarbalL"
+    archive = read_back(files, order)
+    if change == "sha256-record":
+        # a YOINK.sha256 record that disagrees with the index
+        out = io.BytesIO()
+        with (
+            tarfile.open(fileobj=io.BytesIO(archive), mode="r|") as source_archive,
+            tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive_out,
+        ):
+            for info in source_archive:
+                body = source_archive.extractfile(info).read()  # type: ignore[union-attr]
+                if info.name == tarball:
+                    info.pax_headers = {"YOINK.sha256": "0" * 64}
+                archive_out.addfile(info, io.BytesIO(body))
+        archive = out.getvalue()
+    # a sample of none checks every object without writing one
+    with pytest.raises(object_sets.StepError, match=match):
+        object_sets.restore(bucket(endpoint, "restore"), io.BytesIO(archive), existing=False, max_objects=0, max_bytes=None)
+
+
+def test_the_carryable_listing_comes_from_the_environment(tmp_path: Path) -> None:
+    assert object_sets.read_carryable({}) == {}
+    listing = carryable_file(tmp_path, {"objects/a": b"abc"})
+    assert object_sets.read_carryable({"YOINK_CARRYABLE": str(listing)}) == {
+        "objects/a": object_sets.Carryable(3, "sha256:" + hashlib.sha256(b"abc").hexdigest())
+    }
+    listing.write_text(json.dumps({"files": [{"path": "objects/a", "size": 3, "digest": "md5:00"}]}), encoding="utf-8")
+    with pytest.raises(object_sets.StepError, match="carryable"):
+        object_sets.read_carryable({"YOINK_CARRYABLE": str(listing)})
+
+
+def test_capture_directory_runs_from_the_command_line(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, endpoint = s3
+    current = source(fake)
+    for k, v in {
+        "AWS_ACCESS_KEY_ID": "key",
+        "AWS_SECRET_ACCESS_KEY": "secret",
+        "AWS_REGION": "us-east-1",
+        "AWS_ENDPOINT_URL_S3": endpoint,
+        "S3_BUCKET": "source",
+    }.items():
+        monkeypatch.setenv(k, v)
+    first = point_files(capture_directory(endpoint, tmp_path))
+    monkeypatch.setenv("YOINK_CARRYABLE", str(carryable_file(tmp_path, first)))
+    out = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(out))
+    assert object_sets.main(["capture", "--directory", "--scratch", str(tmp_path)]) == 0
+    sys.stdout.flush()
+    with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as archive:
+        assert all(CARRY_DIGEST in m.pax_headers for m in archive.getmembers() if m.name != "index.json")
+    assert len(point_files(out.getvalue(), first)) == len(current) + 1
+
+
+@pytest.mark.parametrize("listed", [-1, 1])
+def test_a_streamed_object_of_another_size_than_listed_fails_the_directory_capture(
+    s3: tuple[FakeS3, str], tmp_path: Path, listed: int
+) -> None:
+    fake, endpoint = s3
+    fake.buckets["source"] = {}
+    fake.put("source", "large", b"x" * 64)
+    store = bucket(endpoint, "source")
+    entries = store.current_versions("")
+    entries[0]["size"] += listed
+    with pytest.raises((object_sets.StepError, OSError)):
+        object_sets.capture_directory(store, entries, 1, str(tmp_path), io.BytesIO(), carryable={}, stage_below=8)
