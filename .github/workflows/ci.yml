@@ -213,6 +213,13 @@ jobs:
       - name: the switchover's scenarios
         if: steps.paths.outputs.run == 'true'
         run: go test -count=1 -v -timeout 20m ./procedures/switchover/e2e/
+      # the kubernetes engine (internal/replay kubernetes.go) against k3s: Pods under Pod Security restricted, the
+      # standard streams through the claim's named pipes, the network none, a service's exec
+      - name: the kubernetes engine
+        if: steps.paths.outputs.run == 'true'
+        env:
+          YOINK_KUBERNETES_E2E: "1"
+        run: go test -count=1 -v -timeout 15m -run TestKubernetesEngineInK3s ./internal/replay/
       - name: the failed scenarios' journals and step logs
         if: failure() && steps.paths.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

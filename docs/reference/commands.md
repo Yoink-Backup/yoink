@@ -150,5 +150,7 @@ The platform's own components, which the chart runs:
   check-deployment --image <ref> [<file>]   check a deployment's rendered manifests (a file, or standard input)
                against this build: every container of the image runs one of its commands with flags it takes, and
                every file a command reads at start is in the render and fits
+  engine-exec  in a container of the kubernetes engine: connect the standard streams to its named pipes and run the
+               container's entrypoint (--stdin, --stdout, --stderr <pipe> -- <program> [<argument>...])
   help         print this text
 ```

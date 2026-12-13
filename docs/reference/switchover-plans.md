@@ -36,7 +36,7 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `--confirm <phase>.<step>=<phrase>` | A confirmation given ahead, for a run another tool drives (repeatable); `rerun=<phrase>` gives a rerun's |
 | `--resolve <phase>.<step>=done\|redo` | Tells the run whether an interrupted step took effect, when the run cannot find out itself |
 | `--bundle <OCI layout>` | A recovery bundle's OCI layout, tried for the steps' images before any registry (repeatable, in order) |
-| `--engine podman\|docker` | The container engine; by default podman when it is on the `PATH`, else docker |
+| `--engine podman\|docker\|kubernetes` | The container engine; by default podman when it is on the `PATH`, else docker. `kubernetes` runs each container as a Pod ([The Kubernetes engine](#the-kubernetes-engine)) |
 | `--worker <file>` | The Linux `yoink` binary that the procedure steps run; on Linux, this program by default |
 | `--catalog <file>` | The current declarations (JSON or YAML): the procedures' extra actions and replacements |
 | `--identity <file>` | The escrowed key the points are fetched with; without it and `--master` the program asks for the key |
@@ -53,6 +53,36 @@ takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--maste
 | --- | --- |
 | `--json` | Prints the review document as JSON |
 | `--point <point>.tar` | The point of the objects' data set that the review classifies, instead of the newest one; `--point none` classifies no point |
+
+### The Kubernetes engine
+
+`--engine kubernetes` runs each container as a Pod of a namespace, for a program that runs in a Pod itself and has no
+container engine, such as a scheduled run. The program and its Pods share one PersistentVolumeClaim: the run's
+directory (`--in`) and `TMPDIR` lie on it, and every directory a container mounts becomes a `subPath` of the claim.
+
+| Environment variable | What it names |
+| --- | --- |
+| `YOINK_ENGINE_CLAIM` | The PersistentVolumeClaim |
+| `YOINK_ENGINE_ROOT` | Where the program mounts the claim |
+| `YOINK_ENGINE_NODE` | The node of the program's Pod, from the downward API (`spec.nodeName`); the Pods run there, beside the claim's volume |
+| `YOINK_ENGINE_NAMESPACE` | The Pods' namespace; by default the program's own |
+
+| Of a container | As a Pod |
+| --- | --- |
+| Security | Pod Security `restricted`: a non-root user (the program's own user and group, the owner of the claim's files), RuntimeDefault seccomp, no privilege escalation, every capability dropped but those the runtime adds |
+| Image | Pulled by the kubelet from the runtime's registry by digest; a recovery bundle (`--bundle`) is refused |
+| Standard streams | Through named pipes in the claim, which `yoink engine-exec` connects in front of the entrypoint; the program's own build is copied into the claim for that |
+| A file outside the claim | Copied into the claim when it is mounted read-only, such as `--worker`; any other mount outside the claim is refused |
+| Network `none` | A NetworkPolicy that lets nothing in or out |
+| Network `default`, `host` | The namespace's Pod network |
+| An engine network | A NetworkPolicy over the Pods that joined it, which reach each other and DNS, and anything else unless the network is internal; an alias is a headless Service of its name |
+| A container that joins another | A further container of that container's Pod |
+| Secrets in the environment | From a Secret of the Pod, never in the Pod's spec |
+
+The program's service account needs, in that namespace: `create`, `get` and `delete` on `pods`, `secrets` and `services`,
+`update` on `secrets`, `create` and `get` on `pods/exec`, `get` on `pods/log`, and `create` and `delete` on
+`networkpolicies` of `networking.k8s.io`. A container that does not start within five minutes, such as one whose image
+cannot be pulled, fails with the kubelet's reason.
 
 ### Exit codes
 

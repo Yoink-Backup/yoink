@@ -1,0 +1,1 @@
+- `--offline switchover` and `--offline replay` take `--engine kubernetes`, which runs each step and service as a Pod under Pod Security restricted, for a program that runs in a Pod itself.
