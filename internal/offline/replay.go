@@ -36,8 +36,14 @@ func (p pairs) Set(v string) error {
 	return nil
 }
 
-// NewEngine finds the container engine a replay runs its steps with; tests replace it.
-var NewEngine = func(name string) (replay.Engine, error) { return replay.NewCLI(name) }
+// NewEngine finds the container engine a replay runs its steps with: podman or docker, or with "kubernetes" the
+// Pods of a namespace, for a program that runs in a Pod itself (replay.KubernetesFromEnvironment); tests replace it.
+var NewEngine = func(name string) (replay.Engine, error) {
+	if name == "kubernetes" {
+		return replay.KubernetesFromEnvironment(os.Getenv)
+	}
+	return replay.NewCLI(name)
+}
 
 // replayPoint runs a point's restore and verify steps on this machine (replay.Replay).
 func (e *Env) replayPoint(ctx context.Context, args []string) error {
@@ -48,7 +54,7 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML, kubectl get -o json or a rendered chart): replacements, binding formats")
 	var bundles stringList
 	fs.Var(&bundles, "bundle", "an OCI layout of the retained recovery bundle, tried before any registry (repeatable, in order)")
-	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
+	engine := fs.String("engine", "", "podman, docker or kubernetes (the Pods of a namespace, for a program in a Pod: YOINK_ENGINE_CLAIM, YOINK_ENGINE_ROOT, YOINK_ENGINE_NODE); by default podman, else docker, on PATH")
 	worker := fs.String("worker", "", "the Linux yoink program the steps run; by default this one, on Linux")
 	bindFiles, values, configMaps, secrets := pairs{}, pairs{}, pairs{}, pairs{}
 	fs.Var(bindFiles, "bind", "<binding>=<directory of key files, or file of KEY=value lines>: a binding's keys, for an existing target or a prepare step, a Kubernetes API's also as a kubeconfig (repeatable)")

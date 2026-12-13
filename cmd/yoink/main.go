@@ -33,6 +33,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/permissions"
 	"github.com/Yoink-Backup/yoink/internal/release"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/serve"
 )
 
@@ -59,6 +60,8 @@ const programUsage = `  version      print the version, the system and the newes
   check-deployment --image <ref> [<file>]   check a deployment's rendered manifests (a file, or standard input)
                against this build: every container of the image runs one of its commands with flags it takes, and
                every file a command reads at start is in the render and fits
+  engine-exec  in a container of the kubernetes engine: connect the standard streams to its named pipes and run the
+               container's entrypoint (--stdin, --stdout, --stderr <pipe> -- <program> [<argument>...])
   help         print this text`
 
 const (
@@ -68,6 +71,11 @@ const (
 )
 
 func main() {
+	// the Kubernetes engine's wrapper in front of a container's entrypoint replaces itself with the entrypoint, before
+	// anything of its own reaches the container's standard error (internal/replay EngineExec)
+	if len(os.Args) > 1 && os.Args[1] == "engine-exec" {
+		os.Exit(replay.EngineExec(os.Args[2:]))
+	}
 	// in a container, the garbage collector keeps the heap below the container's memory limit (internal/memlimit)
 	if limit, err := memlimit.Apply(); err != nil {
 		fmt.Fprintln(os.Stderr, "yoink: warning: no soft memory limit:", err)

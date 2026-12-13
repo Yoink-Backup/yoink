@@ -48,7 +48,7 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	master := fs.String("master", "", "a file with the source's restore master the newest point is fetched with, instead of --identity")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the classify step runs; by default this one, on Linux")
-	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
+	engine := fs.String("engine", "", "podman, docker or kubernetes (the Pods of a namespace, for a program in a Pod: YOINK_ENGINE_CLAIM, YOINK_ENGINE_ROOT, YOINK_ENGINE_NODE); by default podman, else docker, on PATH")
 	binds := pairs{}
 	fs.Var(binds, "bind", "<binding>=<directory of key files>: the source's or target's API binding, whose cluster's Yoink! is checked against this program's (repeatable)")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 {
@@ -106,7 +106,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	fs.Var(confirms, "confirm", "<phase>.<step>=<phrase> (rerun=<phrase> for a rerun's): a confirmation given ahead, for a run another tool drives (repeatable)")
 	fs.Var(resolves, "resolve", "<phase>.<step>=done|redo: whether an interrupted step that cannot tell took effect (repeatable)")
 	fs.Var(&bundles, "bundle", "an OCI layout of the recovery bundle, tried before any registry (repeatable, in order)")
-	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
+	engine := fs.String("engine", "", "podman, docker or kubernetes (the Pods of a namespace, for a program in a Pod: YOINK_ENGINE_CLAIM, YOINK_ENGINE_ROOT, YOINK_ENGINE_NODE); by default podman, else docker, on PATH")
 	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in steps the run has not done; for rollback and discard also in steps that completed and in failed actions with an undo")
 	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease that holds each cluster for the run; empty takes none")
 	points := pairs{}
