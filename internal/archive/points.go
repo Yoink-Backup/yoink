@@ -215,7 +215,7 @@ type listing struct {
 	client  store.Store
 	objects map[string]store.Object
 	// stored is the listing of the region's objects repository, nil when it has none
-	stored  map[string]store.Object
+	stored  repository.Sizes
 	backups map[repository.DataSet][]repository.Backup
 
 	mu        sync.Mutex
@@ -340,10 +340,7 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 			if err != nil {
 				return nil, fmt.Errorf("list the objects repository %s in %s: %w", repo.Objects, repo.Site, err)
 			}
-			l.stored = make(map[string]store.Object, len(stored))
-			for _, o := range stored {
-				l.stored[o.Key] = o
-			}
+			l.stored = repository.SizesOf(stored)
 		}
 		l.sizes, l.partCounts = repository.NewSizeIndex(l.objects, l.stored), map[repository.DataSet]referenceCounts{}
 		listings[i] = l

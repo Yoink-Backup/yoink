@@ -47,6 +47,19 @@ func checkBytes(check string) int64 {
 	return int64(n)
 }
 
+// Sizes are a listing's objects' sizes by key: what a point's references are looked up in. An objects repository holds
+// the most objects of any, so its listing is kept as no more than this.
+type Sizes map[string]int64
+
+// SizesOf indexes a listing by key.
+func SizesOf(objects []store.Object) Sizes {
+	out := make(Sizes, len(objects))
+	for _, o := range objects {
+		out[o.Key] = o.Size
+	}
+	return out
+}
+
 // SizeIndex measures the copies of one site's points from its two listings: the points repository's and the objects
 // repository's. Count every manifest of a data set before asking for a copy's size, or its unique bytes count objects
 // that an uncounted point shares.
@@ -60,16 +73,16 @@ type SizeIndex struct {
 
 // NewSizeIndex indexes a points repository's listing and its site's objects repository's (stored; nil when it was not
 // listed, which leaves a copy that references objects without a size).
-func NewSizeIndex(objects, stored map[string]store.Object) *SizeIndex {
+func NewSizeIndex(objects map[string]store.Object, stored Sizes) *SizeIndex {
 	x := &SizeIndex{runs: map[string]int64{}, objects: map[string]int64{}, listed: stored != nil, refs: map[string]int{}, partial: map[string]bool{}}
 	for key, o := range objects {
 		if dir, ok := runDir(key); ok {
 			x.runs[dir] = store.AddBytes(x.runs[dir], o.Size)
 		}
 	}
-	for key, o := range stored {
+	for key, size := range stored {
 		if dir, ok := objectDir(key); ok {
-			x.objects[dir] = store.AddBytes(x.objects[dir], o.Size)
+			x.objects[dir] = store.AddBytes(x.objects[dir], size)
 		}
 	}
 	return x
@@ -129,13 +142,14 @@ func (x *SizeIndex) Copy(m *Manifest, dir string) (size CopySize, ok bool) {
 	if len(m.References) > 0 && !x.listed {
 		return CopySize{}, false
 	}
-	seen := map[string]bool{}
+	// by ID, which the manifest holds: a point references as many objects as the objects repository holds of it
+	seen := make(map[string]bool, len(m.References))
 	for _, id := range m.References {
-		o := m.DataSet.Prefix() + "objects/" + id + "/"
-		if seen[o] {
+		if seen[id] {
 			continue
 		}
-		seen[o] = true
+		seen[id] = true
+		o := m.DataSet.Prefix() + "objects/" + id + "/"
 		size.Referenced = store.AddBytes(size.Referenced, x.objects[o])
 		if x.refs[o] <= 1 {
 			size.Unique = store.AddBytes(size.Unique, x.objects[o])

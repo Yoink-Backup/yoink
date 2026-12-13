@@ -12,6 +12,7 @@ import (
 )
 
 type cachedManifest struct {
+	where string // location/bucket
 	tag   string
 	value *repository.Manifest
 }
@@ -34,8 +35,8 @@ type pointListing struct {
 	client     store.Store
 	bucket     string
 	objects    map[string]store.Object
-	stored     map[string]store.Object // the objects repository's listing in this location; nil when it was not listed
-	sizes      *repository.SizeIndex   // of the objects repository's listing, for what a point references
+	stored     repository.Sizes      // the objects repository's listing in this location; nil when it was not listed
+	sizes      *repository.SizeIndex // of the objects repository's listing, for what a point references
 	runs       []repository.Backup
 	counts     map[string]int
 	witnessErr error
@@ -48,15 +49,22 @@ func serviceReadFailure(err error) bool {
 	return errors.Is(err, errManifestRead) && (code == 0 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500)
 }
 
-func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheOnly bool) (*repository.Manifest, error) {
+// manifest reads a point's manifest, from the cache when it holds the listed one. keep caches what it reads and keeps
+// it for the next poll: the manifests of the points the poll looks at, not the witnesses legacyCounts reads, which
+// are many and each as large as its point's references.
+func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheOnly, keep bool) (*repository.Manifest, error) {
 	key := b.Dir + repository.ManifestName
 	if s.objects[key].Size > repository.MaxManifest {
 		return nil, errors.New("manifest exceeds the supported size")
 	}
 	tag := s.objects[key].ETag
-	id := s.location.Name + "/" + s.bucket + "/" + key
+	where := s.location.Name + "/" + s.bucket
+	id := where + "/" + key
 	s.reader.cache.Lock()
 	entry, ok := s.reader.manifests[id]
+	if ok && keep {
+		s.reader.read[id] = true
+	}
 	s.reader.cache.Unlock()
 	if ok && tag != "" && entry.tag == tag {
 		return entry.value, nil
@@ -75,9 +83,10 @@ func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheO
 	if m.DataSet != b.DataSet || m.Run != b.Run {
 		return nil, errors.New("manifest differs from its storage path")
 	}
-	if tag != "" {
+	if tag != "" && keep {
 		s.reader.cache.Lock()
-		s.reader.manifests[id] = cachedManifest{tag, m}
+		s.reader.manifests[id] = cachedManifest{where, tag, m}
+		s.reader.read[id] = true
 		s.reader.cache.Unlock()
 	}
 	return m, nil
@@ -90,7 +99,7 @@ func (s *pointListing) legacyCounts(ctx context.Context, cacheOnly bool) (map[st
 	}
 	s.counts = map[string]int{}
 	for i := len(s.runs) - 1; i >= 0; i-- {
-		m, err := s.manifest(ctx, s.runs[i], cacheOnly)
+		m, err := s.manifest(ctx, s.runs[i], cacheOnly, false)
 		if err != nil {
 			// A broken or inaccessible sibling provides no witness for any ID. A transport or
 			// service failure stops new GETs, but other matching cached manifests still count.
@@ -108,7 +117,7 @@ func (s *pointListing) legacyCounts(ctx context.Context, cacheOnly bool) (map[st
 }
 
 func (s *pointListing) visibility(ctx context.Context, b repository.Backup, cacheOnly bool) (string, *repository.Manifest, error) {
-	m, err := s.manifest(ctx, b, cacheOnly)
+	m, err := s.manifest(ctx, b, cacheOnly, true)
 	if err != nil {
 		return repository.CopyUnverified, nil, err
 	}
