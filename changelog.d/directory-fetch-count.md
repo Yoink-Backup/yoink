@@ -1,0 +1,1 @@
+- A restore of a point with a directory artifact passes its fetch: the fetch counts the entries of the point's evidence, a directory once, as the coordinator does.
