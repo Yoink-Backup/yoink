@@ -573,7 +573,10 @@ CREATE FUNCTION one() RETURNS integer LANGUAGE plsample AS 'begin return 1; end'
 			t.Fatalf("extras into step %d: %v", i+1, err)
 		}
 	}
-	for name, replace := range map[string]string{"extras": "false", "extras-replaced": "true"} {
+	// in this order: the into without replace needs the database the interrupted attempt left, which the replacing one
+	// fills
+	for _, into := range []struct{ name, replace string }{{"extras", "false"}, {"extras-replaced", "true"}} {
+		name, replace := into.name, into.replace
 		again := intoRun(extras, "shop", name)
 		again.scalars["restore.replace"] = replace
 		again.work = l.scratch(name + "-into")

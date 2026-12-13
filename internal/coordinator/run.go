@@ -624,11 +624,36 @@ func (r *Runner) catalog(ctx context.Context, backup *unstructured.Unstructured,
 }
 
 // transient reports an answer that a later attempt with the same objects can overcome: a conflicting concurrent update,
-// a timeout, throttling, an unavailable server, a broker that could not be reached, or no answer at all.
+// a timeout, throttling, an unavailable server or storage behind it, a broker that could not be reached, or no answer
+// at all.
 func transient(err error) bool {
 	var retryable Retryable
 	return errors.As(err, &retryable) || apierrors.IsConflict(err) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) ||
-		apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) || unanswered(err)
+		apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) ||
+		storageUnavailable(err) || unanswered(err)
+}
+
+// storageUnavailable reports an answer of the API server whose cause is its storage not answering in time, whatever
+// status it came with: the API server answers some writes with a status of its own, such as 422 Invalid for a Service
+// whose cluster IP it could not allocate, and names etcd's own error in its message. These are etcd's errors for a
+// request it did not decide (go.etcd.io/etcd/api/v3/v3rpc/rpctypes); none of them says anything of the object.
+func storageUnavailable(err error) bool {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false
+	}
+	message := status.Status().Message
+	return slices.ContainsFunc(etcdUnavailable, func(cause string) bool { return strings.Contains(message, cause) })
+}
+
+// etcdUnavailable are the messages of etcd's errors for a request it did not decide.
+var etcdUnavailable = []string{
+	"etcdserver: request timed out",
+	"etcdserver: leader changed",
+	"etcdserver: no leader",
+	"etcdserver: too many requests",
+	"etcdserver: server stopped",
+	"etcdserver: timed out waiting for read index response",
 }
 
 func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }

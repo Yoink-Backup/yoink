@@ -130,7 +130,9 @@ func coordinatorOnly[Out any](s *Server, w http.ResponseWriter, r *http.Request,
 	}
 	namespace, account, err := s.Reviewer.Review(r.Context(), token)
 	if err != nil {
-		http.Error(w, "the token is not valid for the broker", http.StatusUnauthorized)
+		ref := tokenRefusal(err)
+		s.count(s.refused, ref.reason)
+		http.Error(w, ref.err.Error(), ref.status)
 		return
 	}
 	if s.Config.Coordinator == "" || namespace+"/"+account != s.Config.Coordinator {

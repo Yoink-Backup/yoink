@@ -304,3 +304,28 @@ func TestChecksOfPointsTheDeclarationNoLongerTakesOverAreDropped(t *testing.T) {
 		t.Fatalf("the own runtime's checks changed: %+v", o.ReplacementChecks)
 	}
 }
+
+// A declaration that no longer declares any replacement drops the checks and the condition ReplacementsVerified that
+// its earlier generation recorded: a failed check of a replacement it withdrew says nothing about it any more (a
+// procedure kept "RestoreTestsFailed" from a withdrawn replacement after its metric stopped counting it).
+func TestAWithdrawnReplacementLeavesNoChecksBehind(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.pass()
+	first := e.status(ClusterProcedures, "", "postgres")
+	e.end(first.ReplacementChecks[0].Restore, api.Failed, "its artifact is not one the point holds")
+	e.pass()
+	if c := condition(e.status(ClusterProcedures, "", "postgres")); c.Reason != "RestoreTestsFailed" {
+		t.Fatalf("condition %+v", c)
+	}
+	proc, _ := e.platform.Resource(ClusterProcedures).Get(t.Context(), "postgres", metav1.GetOptions{})
+	unstructured.RemoveNestedField(proc.Object, "spec", "replaces")
+	proc.SetGeneration(5)
+	if _, err := e.platform.Resource(ClusterProcedures).Update(t.Context(), proc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	s := e.status(ClusterProcedures, "", "postgres")
+	if len(s.ReplacementChecks) != 0 || condition(s).Type != "" {
+		t.Fatalf("a withdrawn replacement keeps %+v", s)
+	}
+}

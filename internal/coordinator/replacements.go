@@ -81,8 +81,11 @@ func (r *Replacements) Pass(ctx context.Context) error {
 			return err
 		}
 		for i := range list.Items {
-			if replaces, _, _ := unstructured.NestedSlice(list.Items[i].Object, "spec", "replaces"); len(replaces) > 0 {
-				decls = append(decls, replacer{&list.Items[i], gvr})
+			d := replacer{&list.Items[i], gvr}
+			if replaces, _, _ := unstructured.NestedSlice(d.obj.Object, "spec", "replaces"); len(replaces) > 0 {
+				decls = append(decls, d)
+			} else if err := r.withdraw(ctx, d); err != nil {
+				r.Log.Error("the withdrawn replacement checks' status", "declaration", d.key(), "error", err)
 			}
 		}
 	}
@@ -365,6 +368,31 @@ func (r *Replacements) start(ctx context.Context, d replacer, c *api.Replacement
 		return err
 	}
 	return nil
+}
+
+// withdraw drops the checks and the condition ReplacementsVerified of a declaration that no longer declares a
+// replacement: they tested replacements it withdrew and say nothing about it any more. A check's Restore that still
+// runs ends on its own.
+func (r *Replacements) withdraw(ctx context.Context, d replacer) error {
+	s := r.read(d)
+	verified := slices.ContainsFunc(s.Conditions, func(c api.ConditionView) bool { return c.Type == "ReplacementsVerified" })
+	if len(s.ReplacementChecks) == 0 && !verified {
+		return nil
+	}
+	obj := d.obj.DeepCopy()
+	unstructured.RemoveNestedField(obj.Object, "status", "replacementChecks")
+	conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	conditions = slices.DeleteFunc(conditions, func(c any) bool {
+		m, _ := c.(map[string]any)
+		return m["type"] == "ReplacementsVerified"
+	})
+	if len(conditions) == 0 {
+		unstructured.RemoveNestedField(obj.Object, "status", "conditions")
+	} else if err := unstructured.SetNestedSlice(obj.Object, conditions, "status", "conditions"); err != nil {
+		return err
+	}
+	_, err := r.Platform.Resource(d.resource).Namespace(d.obj.GetNamespace()).UpdateStatus(ctx, obj, metav1.UpdateOptions{})
+	return err
 }
 
 // read is the declaration's recorded checks.

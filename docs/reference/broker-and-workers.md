@@ -17,7 +17,9 @@ whoever operates or reviews the platform.
 ## How the broker knows its caller
 
 1. Each Job sends a projected token of the audience `backup-broker`.
-2. The broker checks the token with the API server (TokenReview). The namespace comes from the token.
+2. The broker checks the token with the API server (TokenReview). The namespace comes from the token. A token the API
+   server refuses gets 401; a review the broker could not make, as while the API server times out, gets 503, which its
+   callers try again.
 3. The broker accepts only `yoink-seal` and `yoink-fetch`, besides the coordinator's and the archive API's
    ServiceAccounts for the three requests that name them.
 

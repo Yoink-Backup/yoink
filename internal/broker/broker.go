@@ -61,9 +61,25 @@ type Config struct {
 	Archive      string // the archive API's ServiceAccount, <namespace>/<name>: the one that asks for downloads (download.go)
 }
 
-// Reviewer authenticates a worker's token: its namespace and ServiceAccount.
+// Reviewer authenticates a worker's token: its namespace and ServiceAccount. An error that says nothing of the token,
+// as when the review itself could not be made, is a ReviewUnavailable.
 type Reviewer interface {
 	Review(ctx context.Context, token string) (namespace, serviceAccount string, err error)
+}
+
+// ReviewUnavailable is a token review that could not be made, as while the API server times out: it says nothing of
+// the token, so the broker answers 503, which its callers try again, and not 401.
+type ReviewUnavailable struct{ Err error }
+
+func (r ReviewUnavailable) Error() string { return r.Err.Error() }
+func (r ReviewUnavailable) Unwrap() error { return r.Err }
+
+// tokenRefusal is the refusal of a token the reviewer did not accept: 503 when the review could not be made, else 401.
+func tokenRefusal(err error) *refusal {
+	if errors.As(err, &ReviewUnavailable{}) {
+		return &refusal{http.StatusServiceUnavailable, "token-review", fmt.Errorf("the broker could not check the token: %w", err)}
+	}
+	return &refusal{http.StatusUnauthorized, "token", fmt.Errorf("the token is not valid for the broker: %w", err)}
 }
 
 // Server serves the broker's API.
@@ -217,7 +233,7 @@ func handle[In, Out any](s *Server, f func(context.Context, string, In) (Out, er
 			if !known {
 				var err error
 				if namespace, account, err = s.Reviewer.Review(r.Context(), token); err != nil {
-					return zero, refuse(http.StatusUnauthorized, "token", "the token is not valid for the broker: %v", err)
+					return zero, tokenRefusal(err)
 				}
 				s.verdicts.keepReview(token, namespace, account, s.Now())
 			}

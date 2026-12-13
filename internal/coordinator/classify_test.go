@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	kt "k8s.io/client-go/testing"
 )
 
@@ -453,5 +454,55 @@ func TestAStepPastItsDeadlineIsATimeout(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The API server answers some writes with a status of its own, such as 422 Invalid for a Service whose cluster IP it
+// could not allocate, when the cause is its storage timing out (etcd's "request timed out", "leader changed"): that
+// says nothing of the object, so the coordinator tries it again on the next pass instead of failing the run (a restore
+// test failed with `spec.clusterIPs: Invalid value: [""]: failed to allocate IP: etcdserver: request timed out`).
+func TestAnAPIAnswerCausedByItsStorageTimingOutIsTransient(t *testing.T) {
+	service := schema.GroupKind{Kind: "Service"}
+	for _, cause := range []string{
+		"failed to allocate IP: etcdserver: request timed out",
+		"etcdserver: request timed out, possibly due to previous leader failure",
+		"etcdserver: leader changed",
+		"etcdserver: no leader",
+		"etcdserver: too many requests",
+	} {
+		err := apierrors.NewInvalid(service, "yk-1-target-postgres", field.ErrorList{field.Invalid(field.NewPath("spec", "clusterIPs"), []string{""}, cause)})
+		if !transient(fmt.Errorf("target: %w", err)) {
+			t.Errorf("%v is not transient", err)
+		}
+	}
+	err := apierrors.NewInvalid(service, "yk-1-target-postgres", field.ErrorList{field.Invalid(field.NewPath("spec", "clusterIPs"), []string{""}, "failed to allocate IP: range is full")})
+	if transient(err) {
+		t.Fatalf("%v is transient", err)
+	}
+}
+
+// A target whose Service the API server refuses because its storage timed out is started again on the next pass; the
+// restore does not fail.
+func TestATargetWhoseServiceMeetsAStorageTimeoutIsStartedAgain(t *testing.T) {
+	e, restore, cat := restoreEnv(t)
+	ns, uid := "shop", string(restore.GetUID())
+	reconcile := func() error {
+		b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
+		r := e.runner()
+		r.Catalogs = cat
+		return r.ReconcileRestore(t.Context(), b)
+	}
+	e.kube.PrependReactor("create", "services", func(a kt.Action) (bool, kruntime.Object, error) {
+		return true, nil, apierrors.NewInvalid(schema.GroupKind{Kind: "Service"}, shortName(uid, "target-postgres"),
+			field.ErrorList{field.Invalid(field.NewPath("spec", "clusterIPs"), []string{""}, "failed to allocate IP: etcdserver: request timed out")})
+	})
+	for range 3 {
+		_ = reconcile()
+	}
+	b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
+	var s restoreStatus
+	_ = api.Decode(b.Object, &s, "status")
+	if c := meta.FindStatusCondition(s.Conditions, Succeeded); s.Phase == api.Failed || stepState(s, "target") == api.Failed || (c != nil && c.Status == metav1.ConditionFalse) {
+		t.Fatalf("a storage timeout failed the restore: %+v", s)
 	}
 }
