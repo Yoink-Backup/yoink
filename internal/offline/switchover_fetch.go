@@ -53,6 +53,9 @@ func (r *SwitchoverSteps) fetchOf(ctx context.Context, cluster, dataSet, run, di
 	if r.Identity != "" {
 		args = append(args, "--identity", r.Identity)
 	}
+	if r.Master != "" {
+		args = append(args, "--master", r.Master)
+	}
 	env := *r.Env
 	// restore reports extraction instructions for its temporary destination.
 	// Report the published path to the switchover operator instead.

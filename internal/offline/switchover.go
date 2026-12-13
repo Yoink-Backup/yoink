@@ -44,7 +44,8 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	fs.Var(&plans, "plan", "a file of the plan, its actions, runtimes and binding formats (YAML or JSON; repeatable)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	point := fs.String("point", "", "a point of the plan's objects' data set (an offline restore's .tar) to classify with the objects' check under the plan's policy; by default the newest point, fetched as a new run's early check does; none: classify no point")
-	identity := fs.String("identity", "", "a file with the escrowed key the newest point is fetched with; without it the key is asked for")
+	identity := fs.String("identity", "", "a file with the escrowed key the newest point is fetched with; without it and --master the key is asked for")
+	master := fs.String("master", "", "a file with the source's restore master the newest point is fetched with, instead of --identity")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the classify step runs; by default this one, on Linux")
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
@@ -52,6 +53,9 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	fs.Var(binds, "bind", "<binding>=<directory of key files>: the source's or target's API binding, whose cluster's Yoink! is checked against this program's (repeatable)")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 {
 		return usageError{errors.New("switchover plan needs --plan <file> (repeatable)")}
+	}
+	if *identity != "" && *master != "" {
+		return usageError{errors.New("choose either --identity or --master")}
 	}
 	b, err := switchover.Load(plans)
 	if err != nil {
@@ -62,7 +66,7 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	classified := *point
 	if classified == "" {
 		var done func()
-		classified, done, err = e.newestObjectsPoint(ctx, b, *identity)
+		classified, done, err = e.newestObjectsPoint(ctx, b, decryptKeys{identity: *identity, master: *master})
 		if err != nil {
 			r.Problems = append(r.Problems, "classify: "+err.Error())
 		}
@@ -107,7 +111,8 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease that holds each cluster for the run; empty takes none")
 	points := pairs{}
 	fs.Var(points, "point", "<namespace>/<data set>=<point>.tar: a point restored before (--offline restore), taken instead of fetching it (repeatable)")
-	identity := fs.String("identity", "", "a file with the escrowed key the points are fetched with; without it the key is asked for")
+	identity := fs.String("identity", "", "a file with the escrowed key the points are fetched with; without it and --master the key is asked for")
+	master := fs.String("master", "", "a file with the source's restore master the points are fetched with, instead of --identity")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the procedure steps run; by default this one, on Linux")
 	var leaveEffects, keepGoing *bool
@@ -119,6 +124,9 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 || *in == "" {
 		return usageError{fmt.Errorf("switchover %s needs --plan <file> and --in <private directory>", command)}
+	}
+	if *identity != "" && *master != "" {
+		return usageError{errors.New("choose either --identity or --master")}
 	}
 	b, err := switchover.Load(plans)
 	if err != nil {
@@ -148,7 +156,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		Resolve: resolves, AcceptPlanChange: *accept, KeepGoing: keepGoing != nil && *keepGoing, Command: command, Records: switchover.KubernetesRecords{},
 		Compat: switchover.KubernetesCompat{Version: e.Version}, DrillTarget: switchover.KubernetesDrillTarget{},
 	}
-	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
+	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Master: *master, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
 	if *catalog != "" {
 		raw, err := os.ReadFile(*catalog)
 		if err != nil {
@@ -330,9 +338,9 @@ func (t *terminal) Confirm(ctx context.Context, ref, message string, show []stri
 
 // newestObjectsPoint fetches the newest point of the plan's objects' data set into a temporary directory, as a
 // new run's early check does (CheckObjects), with the plan's repositories, the workstation's credential from the
-// environment and identity: the point switchover plan classifies when --point gives none. Empty for a plan whose
+// environment and keys: the point switchover plan classifies when --point gives none. Empty for a plan whose
 // object restore takes no newest point. done removes what it fetched.
-func (e *Env) newestObjectsPoint(ctx context.Context, b *switchover.Bundle, identity string) (point string, done func(), err error) {
+func (e *Env) newestObjectsPoint(ctx context.Context, b *switchover.Bundle, keys decryptKeys) (point string, done func(), err error) {
 	done = func() {}
 	plan := b.Plan
 	dataSet, ok := newestObjectsChecked(plan)
@@ -347,7 +355,7 @@ func (e *Env) newestObjectsPoint(ctx context.Context, b *switchover.Bundle, iden
 	// the fetch's own lines go to the error output, so that the report alone is the output (--json)
 	quiet := *e
 	quiet.Out = e.Err
-	steps := &SwitchoverSteps{Env: &quiet, Identity: identity, Stores: StoreArgs(plan.Spec.Repositories)}
+	steps := &SwitchoverSteps{Env: &quiet, Identity: keys.identity, Master: keys.master, Stores: StoreArgs(plan.Spec.Repositories)}
 	if point, err = steps.fetchOf(ctx, plan.Spec.Source.Cluster, dataSet, "", filepath.Join(dir, "point")); err != nil {
 		return "", done, fmt.Errorf("the newest point of %s (give --point <point>.tar, or --point none to classify none): %w", dataSet, err)
 	}

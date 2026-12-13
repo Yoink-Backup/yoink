@@ -12,3 +12,10 @@ func (e *Env) StepProgram(goos, named string, bundles []string, in string) (stri
 func (r *SwitchoverSteps) DataPointID(ctx context.Context, cluster, dataSet, run string, reader map[string]string) (string, error) {
 	return r.pointID(ctx, cluster, dataSet, run, reader)
 }
+
+// FetchPoint is the switchover's fetch of a point of cluster's data set for the tests, with the escrowed key's file or
+// the restore master's.
+func (e *Env) FetchPoint(ctx context.Context, stores []string, identity, master, cluster, dataSet, dir string) (string, error) {
+	r := &SwitchoverSteps{Env: e, Identity: identity, Master: master, Stores: stores}
+	return r.fetchOf(ctx, cluster, dataSet, "", dir)
+}

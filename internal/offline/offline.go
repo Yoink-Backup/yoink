@@ -367,7 +367,8 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	run := fs.String("run", "", "restore exactly this run ID")
 	sinceAt := fs.String("since", "", "an RFC 3339 time: restore every point from it on, oldest first, up to --at, each checked to continue the one before it when its data set's points are deltas")
 	cluster := fs.String("cluster", "", "the cluster whose backup is restored, when the bucket holds the data set of several")
-	identity := fs.String("identity", "", "a file with the escrowed key (AGE-SECRET-KEY-1…); without it the key is asked for")
+	identity := fs.String("identity", "", "a file with the escrowed key (AGE-SECRET-KEY-1…); without it and --master the key is asked for")
+	master := fs.String("master", "", "a file with the cluster's restore master, which derives the key of the data set's namespace; instead of --identity")
 	selected := pointPinFlags(fs)
 	pointFile := fs.String("point", "", "signed repository point to restore by exact manifest checksum")
 	var pointKeys stringList
@@ -376,6 +377,10 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 || (*to != "") == *verifyOnly || !locationsSpec.present() {
 		return usageError{errors.New("restore needs <namespace>/<data set>, recovery stores and either --to or --verify-only")}
 	}
+	if *identity != "" && *master != "" {
+		return usageError{errors.New("choose either --identity or --master")}
+	}
+	keys := decryptKeys{identity: *identity, master: *master}
 	source, err := selected.resolveRequest()
 	if err != nil {
 		return err
@@ -440,7 +445,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 		return err
 	}
 	if !from.IsZero() {
-		return e.restoreSince(ctx, locations, namespace, name, *cluster, from, when, *to, *identity)
+		return e.restoreSince(ctx, locations, namespace, name, *cluster, from, when, *to, keys)
 	}
 	var point selectedPoint
 	if attestation != nil {
@@ -455,7 +460,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	id, err := e.escrow(*identity)
+	id, err := e.pointIdentity(keys, point.manifest.DataSet)
 	if err != nil {
 		return err
 	}
@@ -489,7 +494,7 @@ func (e *Env) restorePoint(ctx context.Context, point selectedPoint, to string, 
 // restoreSince writes every point of a data set from a time on (up to until, when set), oldest first. When its points
 // are deltas (repository.Chain), each must start where the one before it ends, the first where the newest point before
 // the range ends: a gap or an overlap fails before anything is written.
-func (e *Env) restoreSince(ctx context.Context, locations []site, namespace, name, cluster string, from, until time.Time, to, identity string) error {
+func (e *Env) restoreSince(ctx context.Context, locations []site, namespace, name, cluster string, from, until time.Time, to string, keys decryptKeys) error {
 	runs, err := e.catalogRuns(ctx, locations, namespace, name, cluster)
 	if err != nil {
 		return err
@@ -523,7 +528,7 @@ func (e *Env) restoreSince(ctx context.Context, locations []site, namespace, nam
 		}
 		previous = &points[i]
 	}
-	id, err := e.escrow(identity)
+	id, err := e.pointIdentity(keys, points[0].manifest.DataSet)
 	if err != nil {
 		return err
 	}
@@ -679,6 +684,25 @@ func (e *Env) verifyArchive(m *repository.Manifest, fill func(io.Writer) error) 
 	}
 	fmt.Fprintf(e.Out, "%d versions of the archive bucket (%s), as the manifest says\n", n, bytesText(size))
 	return nil
+}
+
+// decryptKeys names the key a restore decrypts with: the escrowed key's file, or the restore master's file of the
+// point's cluster, which derives the key of the point's namespace as the cluster's broker does. With neither, the
+// escrowed key is asked for.
+type decryptKeys struct {
+	identity, master string
+}
+
+// pointIdentity is the key that decrypts the data set's points.
+func (e *Env) pointIdentity(k decryptKeys, ds repository.DataSet) (*age.X25519Identity, error) {
+	if k.master == "" {
+		return e.escrow(k.identity)
+	}
+	data, err := os.ReadFile(k.master)
+	if err != nil {
+		return nil, err
+	}
+	return repository.NamespaceIdentity([]byte(strings.TrimSpace(string(data))), ds.Cluster, ds.Namespace)
 }
 
 func (e *Env) escrow(path string) (*age.X25519Identity, error) {

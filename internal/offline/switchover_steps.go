@@ -31,6 +31,8 @@ type SwitchoverSteps struct {
 	Points map[string]string
 	// Identity is the file with the escrowed key the offline restore decrypts with; asked for when empty.
 	Identity string
+	// Master is the file with the source's restore master the offline restore decrypts with instead of Identity.
+	Master string
 	// Stores are the recovery store options of the offline restore (--bucket, --object-bucket, --region-endpoint), from
 	// the plan's repositories.
 	Stores []string
