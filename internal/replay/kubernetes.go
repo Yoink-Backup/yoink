@@ -269,6 +269,15 @@ func (k *Kubernetes) wait(ctx context.Context, name, container string) (int, err
 				since = time.Time{}
 			}
 		}
+		// a Pod the scheduler cannot place has no container status: its PodScheduled condition says why
+		if reason, message, ok := unscheduled(pod); ok {
+			if since.IsZero() {
+				since = time.Now()
+			}
+			if time.Since(since) > k.o.PendingTimeout {
+				return 0, fmt.Errorf("pod %s was not scheduled within %s: %s: %s", name, k.o.PendingTimeout, reason, message)
+			}
+		}
 		if pod.Status.Phase == core.PodFailed && len(pod.Status.ContainerStatuses) == 0 {
 			return 0, fmt.Errorf("pod %s failed: %s %s", name, pod.Status.Reason, pod.Status.Message)
 		}
@@ -278,6 +287,16 @@ func (k *Kubernetes) wait(ctx context.Context, name, container string) (int, err
 		case <-time.After(k.o.Poll):
 		}
 	}
+}
+
+// unscheduled tells whether the scheduler reported the Pod unschedulable, with its reason and message.
+func unscheduled(pod *core.Pod) (string, string, bool) {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == core.PodScheduled && c.Status == core.ConditionFalse && c.Reason != "" {
+			return c.Reason, c.Message, true
+		}
+	}
+	return "", "", false
 }
 
 // Start implements Engine: a container without Join becomes a Pod, one with Join a further container of that one's
