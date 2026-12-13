@@ -794,20 +794,39 @@ def test_directory_capture_stages_large_objects_within_a_byte_budget(
     for n in range(6):
         fake.put("source", f"big-{n}", bytes([n]) * 3000)
     whole = point_files(capture_directory(endpoint, tmp_path))
-    most = 0
-    download = object_sets.download
+    # the bytes staged and not yet taken, counted as each staged file appears (its download returns) and disappears
+    # (the capture removes it once the archive took it), under one lock: no listing of the scratch directory, whose
+    # files the workers write and remove meanwhile
+    lock = threading.Lock()
+    staged: dict[str, int] = {}
+    most = count = 0
+    download, unlink = object_sets.download, Path.unlink
 
-    def watching(*args: Any, **kwargs: Any) -> Any:
-        nonlocal most
-        most = max(most, sum(f.stat().st_size for f in tmp_path.iterdir() if f.is_file()))
-        return download(*args, **kwargs)
+    def staging(*args: Any, **kwargs: Any) -> Any:
+        nonlocal most, count
+        fetched = download(*args, **kwargs)
+        if fetched.name is not None:
+            with lock:
+                count += 1
+                staged[fetched.name] = Path(fetched.name).stat().st_size
+                most = max(most, sum(staged.values()))
+        return fetched
 
-    monkeypatch.setattr(object_sets, "download", watching)
+    def taken(path: Path, *args: Any, **kwargs: Any) -> None:
+        with lock:
+            staged.pop(str(path), None)
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(object_sets, "download", staging)
+    monkeypatch.setattr(Path, "unlink", taken)
     fake.requests.clear()
     budgeted = point_files(capture_directory(endpoint, tmp_path, workers=4, stage_below=10_000, stage_budget=7000))
     assert budgeted == whole
     assert all(gets(fake, f"big-{n}") == 1 for n in range(6))
-    assert most <= 7000
+    # every object was staged (none was read by the writer), and never more than the budget at once
+    assert count == 6
+    assert 3000 <= most <= 7000
+    assert not staged
 
 
 def test_the_same_versions_make_the_same_directory_stream(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
