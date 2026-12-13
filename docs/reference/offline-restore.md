@@ -13,7 +13,8 @@ restore without the platform; [restore without the cluster](../how-to/restore-wi
 ```text
 yoink --offline status  <stores>
 yoink --offline restore <namespace>/<data set> <stores> (--to <dir> | --verify-only)
-                        [--at <time> | --run <run ID>] [--since <time>] [--cluster <cluster>] [--identity <file>]
+                        [--at <time> | --run <run ID>] [--since <time>] [--cluster <cluster>]
+                        [--identity <file> | --master <file>]
 ```
 
 `<namespace>/<data set>` is the first argument of `restore`. [Commands](commands.md) lists every offline command.
@@ -81,6 +82,12 @@ its backend with `"driver"` (`s3` when left out; `addressing` only for `s3`, `"a
 escrowed key from its input: a line piped in, or at a terminal a line pasted when asked. When the provider key is not
 in the environment, the program asks for the provider key before the escrowed key.
 
+**The restore master** replaces the escrowed key where the cluster's restore master is at hand: `--master <file>`
+names a file with the master of the point's cluster, from which the program derives the key of the data set's
+namespace, as the cluster's broker does when it encrypts. Every point is encrypted to that key besides the escrowed
+key, so the master reads the backups of its own cluster and of no other. `--master` and `--identity` exclude each
+other.
+
 ## What status does
 
 `status` lists every data set's newest backup per bucket: the data set, its cluster, the region and bucket, the time
@@ -93,8 +100,8 @@ also names each site's endpoint. When a bucket cannot be listed, `status` prints
 
 1. It takes the newest complete backup at or before `--at` (default `latest`).
 2. It checks every part against the manifest before it decrypts the part.
-3. It asks for the escrowed key (or reads it from `--identity <file>`) and refuses a backup that is not encrypted to
-   that key.
+3. It asks for the escrowed key (or reads it from `--identity <file>`, or derives the namespace's key from
+   `--master <file>`) and refuses a backup that is not encrypted to that key.
 4. It writes the plaintext (a procedure point's tar, `.tar`) and a copy of the manifest into the directory, readable
    only by the user who runs it. It never overwrites a file.
 
@@ -117,6 +124,7 @@ program knows, `restore` prints a warning and goes on.
 | `--since <time>` | Writes every point from that RFC 3339 time on (up to `--at`), oldest first, each as `restore` writes one. A range needs a complete listing of every requested repository. Not with `--run`, `--point` or a point ID |
 | `--cluster <cluster>` | The cluster whose backup is restored, when the buckets hold the data set of several |
 | `--identity <file>` | A file with the escrowed key |
+| `--master <file>` | A file with the restore master of the point's cluster, instead of `--identity` |
 | `--point <signed point> --point-key <PEM>` | One exact, attested point, even from versions the current listing no longer shows ([point attestations](s3-recovery-stores.md#point-attestations)) |
 | `--point-id`, `--selection-digest`, `--restore-request`, `--history`, `--receipt`, `--history-key`, `--data-site` | Further selectors of an attested point ([point attestations](s3-recovery-stores.md#point-attestations)) |
 

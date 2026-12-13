@@ -39,13 +39,14 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `--engine podman\|docker` | The container engine; by default podman when it is on the `PATH`, else docker |
 | `--worker <file>` | The Linux `yoink` binary that the procedure steps run; on Linux, this program by default |
 | `--catalog <file>` | The current declarations (JSON or YAML): the procedures' extra actions and replacements |
-| `--identity <file>` | The escrowed key the points are fetched with; without the option the program asks for the key |
+| `--identity <file>` | The escrowed key the points are fetched with; without it and `--master` the program asks for the key |
+| `--master <file>` | The source's restore master the points are fetched with, instead of `--identity` ([The restore master](offline-restore.md)) |
 | `--point <namespace>/<data set>=<point>.tar` | A point restored before (`--offline restore`), taken instead of fetching it (repeatable) |
 | `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); with `""` the run takes no Lease |
 | `--accept-plan-change` | Takes a plan that changed in steps the run has not done; for `rollback` and `discard` also in steps that ran, for `rerun` also in the phases it repeats ([A changed plan](#a-changed-plan)) |
 
 `run` and `rerun` also take `--keep-going` ([Keep going past failed checks](#keep-going-past-failed-checks)), and `abandon`
-takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--catalog`, `--worker` and
+takes `--leave-effects`. `plan` takes `--plan`, `--bind`, `--identity`, `--master`, `--catalog`, `--worker` and
 `--engine` as above, and two options of its own:
 
 | Option of `plan` | What it does |
@@ -122,7 +123,7 @@ A `procedure` step runs an action of a point's frozen procedure (or the current 
 | Part of the step | How it works |
 | --- | --- |
 | `point` | `latest`, `final` (the point the run's final backup took) or a run's ID |
-| Fetching the point | Once per run, with the offline restore from the plan's repositories, as for `--offline restore`: the escrowed key from `--identity` or asked for, the object storage key from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| Fetching the point | Once per run, with the offline restore from the plan's repositories, as for `--offline restore`: the escrowed key from `--identity` or asked for, or the key `--master` derives, the object storage key from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
 | `--point <namespace>/<data set>=<point>.tar` | Takes a point restored before instead |
 | `bind` | Maps the procedure's bindings (such as `targetWriter`) to the plan's, so the procedure's steps act on the bound cluster |
 | Network | A step that binds a cluster joins the engine's default network unless the step names another; a step that binds nothing reaches no network |

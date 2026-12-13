@@ -34,7 +34,11 @@ type fixture struct {
 func setup(t *testing.T) *fixture { return setupFormat(t, repository.PointArchive) }
 
 // setupFormat writes the two runs with a payload of the given format.
-func setupFormat(t *testing.T, format string) *fixture {
+func setupFormat(t *testing.T, format string) *fixture { return setupRecipients(t, format) }
+
+// setupRecipients writes the two runs with a payload of the given format, encrypted to the escrowed key and to the
+// further recipients.
+func setupRecipients(t *testing.T, format string, extra ...string) *fixture {
 	t.Helper()
 	escrow, _ := age.GenerateX25519Identity()
 	srv := s3test.New(map[string]string{"restore": "one-day", "writer": "w"})
@@ -49,7 +53,8 @@ func setupFormat(t *testing.T, format string) *fixture {
 		})
 	}
 	plain := bytes.Repeat([]byte("PGDMP custom format "), 300)
-	recipients, _ := repository.ParseRecipients([]string{escrow.Recipient().String()})
+	all := append([]string{escrow.Recipient().String()}, extra...)
+	recipients, _ := repository.ParseRecipients(all)
 	ctx := context.Background()
 	for _, region := range []string{"region-a", "region-b"} {
 		c := srv.Client(region, "writer")
@@ -62,7 +67,7 @@ func setupFormat(t *testing.T, format string) *fixture {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m := &repository.Manifest{Kind: "postgres", DataSet: ds, Run: run, Tier: "T2", Recipients: []string{escrow.Recipient().String()},
+			m := &repository.Manifest{Kind: "postgres", DataSet: ds, Run: run, Tier: "T2", Recipients: all,
 				Payload: payload}
 			if err := repository.Commit(ctx, m, upload); err != nil {
 				t.Fatal(err)
