@@ -2,6 +2,7 @@ package broker_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
@@ -46,5 +47,22 @@ func TestTheReviewerRefusesWhatIsNoServiceAccountOfTheBrokersAudience(t *testing
 		if _, _, err := (broker.KubeReviewer{Core: brokerAPI.Kube(reviewing(status)), Audience: "backup-broker"}).Review(context.Background(), "t"); err == nil {
 			t.Errorf("%s is accepted", name)
 		}
+	}
+}
+
+// A TokenReview that fails (the API server timed out or is unavailable) says nothing of the token: the reviewer reports
+// it as ReviewUnavailable, which the broker answers with 503, not as a refused token.
+func TestAReviewThatFailsIsUnavailableNotARefusal(t *testing.T) {
+	core := kubefake.NewClientset()
+	core.PrependReactor("create", "tokenreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("etcdserver: request timed out")
+	})
+	_, _, err := broker.KubeReviewer{Core: brokerAPI.Kube(core), Audience: "backup-broker"}.Review(context.Background(), "t")
+	if !errors.As(err, &broker.ReviewUnavailable{}) {
+		t.Fatalf("a failed review is %v", err)
+	}
+	_, _, err = broker.KubeReviewer{Core: brokerAPI.Kube(reviewing(authenticationv1.TokenReviewStatus{})), Audience: "backup-broker"}.Review(context.Background(), "t")
+	if err == nil || errors.As(err, &broker.ReviewUnavailable{}) {
+		t.Fatalf("a refused token is %v", err)
 	}
 }

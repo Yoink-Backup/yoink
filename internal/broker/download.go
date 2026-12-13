@@ -156,7 +156,7 @@ func (s *Server) admitDownload(r *http.Request, w http.ResponseWriter) (Download
 	if !known {
 		var err error
 		if namespace, account, err = s.Reviewer.Review(r.Context(), token); err != nil {
-			return in, refuse(http.StatusUnauthorized, "token", "the token is not valid for the broker: %v", err)
+			return in, tokenRefusal(err)
 		}
 		s.verdicts.keepReview(token, namespace, account, s.Now())
 	}

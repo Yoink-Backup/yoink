@@ -31,7 +31,7 @@ func (k KubeReviewer) Review(ctx context.Context, token string) (string, string,
 		Spec: authenticationv1.TokenReviewSpec{Token: token, Audiences: []string{k.Audience}},
 	}, metav1.CreateOptions{})
 	if err != nil {
-		return "", "", fmt.Errorf("token review: %w", err)
+		return "", "", ReviewUnavailable{fmt.Errorf("token review: %w", err)}
 	}
 	if !review.Status.Authenticated || !slices.Contains(review.Status.Audiences, k.Audience) {
 		return "", "", errors.New("not authenticated for the broker's audience")

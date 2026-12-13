@@ -453,8 +453,8 @@ A point the check restored stays as it was: the check restores into an isolated 
 
 | Where | What it shows |
 | --- | --- |
-| The declaration's `status.replacementChecks` | Each check: `replaced`, `dataSet`, `point`, `which`, `restore`, `result` (`Pending`, `Running`, `Succeeded`, `Failed` or `Skipped`), `message`. A check of a point the declaration no longer takes over is dropped at the next pass |
-| The declaration's condition `ReplacementsVerified` | True once every check passed (or none was needed), False naming the failed ones, Unknown while some still run |
+| The declaration's `status.replacementChecks` | Each check: `replaced`, `dataSet`, `point`, `which`, `restore`, `result` (`Pending`, `Running`, `Succeeded`, `Failed` or `Skipped`), `message`. A check of a point the declaration no longer takes over is dropped at the next pass, and every check of a declaration that no longer declares a replacement |
+| The declaration's condition `ReplacementsVerified` | True once every check passed (or none was needed), False naming the failed ones, Unknown while some still run; removed with the checks of a declaration that no longer declares a replacement |
 | `yoink_replacement_checks_failed{kind, namespace, name}` | Served by the leader. The chart's alert `YoinkReplacementCheckFailed` (`metrics.prometheusRules`) fires while one is above zero |
 
 ## Change tests
