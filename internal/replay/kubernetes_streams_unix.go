@@ -140,7 +140,17 @@ func EngineExec(args []string) int {
 		if !ok {
 			continue
 		}
-		f, err := os.OpenFile(path, s.mode, 0)
+		// the input's pipe opens without waiting: the engine holds its writer open from before the container started
+		// until it wrote the whole input, and a reader of its own besides, so a pipe without a writer holds only the end
+		// of an input that is already there; a blocking open would wait for a writer that never comes
+		mode := s.mode
+		if mode == os.O_RDONLY {
+			mode |= unix.O_NONBLOCK
+		}
+		f, err := os.OpenFile(path, mode, 0)
+		if err == nil && mode != s.mode {
+			err = unix.SetNonblock(int(f.Fd()), false)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "engine-exec: %v\n", err)
 			return 126

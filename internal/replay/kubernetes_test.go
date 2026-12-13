@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -133,7 +134,8 @@ func (kl *kubelet) start(ctx context.Context, pod *core.Pod) {
 	kl.setStatus(ctx, pod, core.PodStatus{Phase: core.PodRunning, ContainerStatuses: []core.ContainerStatus{{Name: c.Name, State: core.ContainerState{Running: &core.ContainerStateRunning{}}}}})
 	var stdin io.Reader
 	if p, ok := paths["--stdin"]; ok {
-		f, err := os.Open(p)
+		// as engine-exec opens it: without waiting for a writer (the engine's may have closed after a short input)
+		f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			kl.t.Error(err)
 			return
