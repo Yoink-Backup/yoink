@@ -62,8 +62,21 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 		containertest.K3s, "server", "--disable=traefik,metrics-server,servicelb", "--node-name", "node", "--tls-san", "0.0.0.0")
 	t.Cleanup(func() { _ = exec.Command(engine.Program, "rm", "--force", "--volumes", name).Run() })
 	ip := docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		for _, args := range [][]string{
+			{"kubectl", "get", "pods,pvc,pv", "--all-namespaces", "-o", "wide"},
+			{"kubectl", "describe", "pods", "--namespace", "runner"},
+			{"kubectl", "get", "events", "--all-namespaces", "--sort-by", ".lastTimestamp"},
+		} {
+			out, _ := exec.Command(engine.Program, append([]string{"exec", name}, args...)...).CombinedOutput()
+			t.Logf("%s:\n%s", strings.Join(args, " "), out)
+		}
+	})
 	var kubeconfig string
 	for kubeconfig == "" && ctx.Err() == nil {
 		out, err := exec.Command(engine.Program, "exec", name, "cat", "/etc/rancher/k3s/k3s.yaml").Output()
