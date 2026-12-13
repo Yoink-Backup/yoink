@@ -412,7 +412,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.externalPoints.copy.state.restricted.items` | string | The list of rules within the file's document; the document itself, a list, when unset. |
 | `spec.externalPoints.points` | object | Where the points stand in a file a list step writes. Required. |
 | `spec.externalPoints.points.createdAt` | string | When the point was made, a time as RFC 3339. Required. |
-| `spec.externalPoints.points.expiresAt` | string | When the point's maker removes it, a time as RFC 3339. A point that leaves the listing earlier was removed early. |
+| `spec.externalPoints.points.expiresAt` | string | When the point's maker removes it, a time as RFC 3339. A point that two listings in a row lack earlier was removed early. |
 | `spec.externalPoints.points.from` | string | The file that holds the points. Required. |
 | `spec.externalPoints.points.id` | string | The point's name at its maker's. Required. |
 | `spec.externalPoints.points.items` | string | Where the list of points stands in the file's document; the document itself is the list when unset. |

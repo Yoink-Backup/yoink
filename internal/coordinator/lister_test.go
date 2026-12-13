@@ -337,8 +337,9 @@ func TestAFailedListingKeepsWhatTheLastOneShowed(t *testing.T) {
 	}
 }
 
-// A point that leaves the listing before the time the provider said it expires was removed early; one that expired
-// left as expected. The listing is kept in the journal and rewritten only when its points changed.
+// A point that leaves the listing before the time the provider said it expires, and stays out of the next listing
+// too, was removed early; one that expired left as expected. The listing is kept in the journal and rewritten only
+// when its points changed or a point missing from it waits for the next listing.
 func TestAPointRemovedBeforeItsExpiryIsCounted(t *testing.T) {
 	e := newListEnv(t, snapshotSet("orders-snapshots", "db-1"))
 	old := e.now.Add(-14*24*time.Hour + 10*time.Minute).Truncate(time.Second) // expires within the next poll
@@ -346,6 +347,14 @@ func TestAPointRemovedBeforeItsExpiryIsCounted(t *testing.T) {
 	e.pass()
 	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s1", "db-1", old, 1), listedPoint("s2", "db-1", fresh, 1), listedPoint("s3", "db-1", fresh.Add(time.Minute), 1)}}, nil)
 	e.pass()
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s3", "db-1", fresh.Add(time.Minute), 1)}}, nil)
+	e.pass()
+	// one listing that lacks s2 shows nothing yet: a maker's paged listing can skip a point while another is deleted
+	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 0 || got.LastRemovedEarly != "" || got.Points != 1 {
+		t.Fatalf("after the first listing without s2: %+v", got)
+	}
 	e.now = e.now.Add(15 * time.Minute)
 	e.pass()
 	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s3", "db-1", fresh.Add(time.Minute), 1)}}, nil)
@@ -376,8 +385,41 @@ func TestAPointRemovedBeforeItsExpiryIsCounted(t *testing.T) {
 			updates++
 		}
 	}
-	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 1 || got.LastRemovedEarly != noticed || updates != 1 {
+	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 1 || got.LastRemovedEarly != noticed || updates != 2 {
 		t.Fatalf("%+v, %d rewrites of the listing (version %s)", got, updates, version)
+	}
+}
+
+// A point one listing skips and the next one holds again was never removed: the provider's listing comes in pages,
+// and a point it deletes on an earlier page while the listing runs shifts a later one past the page it was on
+// (2026-12-13: single hourly snapshots of four stores counted removed early, each still at the provider).
+func TestAPointOneListingSkipsIsNotRemovedEarly(t *testing.T) {
+	e := newListEnv(t, snapshotSet("orders-snapshots", "db-1"))
+	fresh := e.now.Add(-2 * time.Hour).Truncate(time.Second)
+	all := []externalpoints.Point{listedPoint("s1", "db-1", fresh, 1), listedPoint("s2", "db-1", fresh.Add(time.Hour), 1), listedPoint("s3", "db-1", fresh.Add(2*time.Hour), 1)}
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: all}, nil)
+	e.pass()
+	// s2 is skipped by one listing
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{all[0], all[2]}}, nil)
+	e.pass()
+	// the next listing holds it again
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: all}, nil)
+	e.pass()
+	// and one after that lacks nothing either
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: all}, nil)
+	e.pass()
+	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 0 || got.LastRemovedEarly != "" || got.Points != 3 {
+		t.Fatalf("%+v", got)
+	}
+	if out := e.series(); !strings.Contains(out, `yoink_external_points_removed_early_total{dataset="shop/orders-snapshots"} 0`) {
+		t.Fatalf("the series:\n%s", out)
 	}
 }
 
@@ -391,10 +433,7 @@ func TestEarlyRemovalSurvivesAPartiallyRecordedListing(t *testing.T) {
 	e.pass()
 	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s1", "db-1", e.now, 1)}}, nil)
 	e.pass()
-	e.now = e.now.Add(15 * time.Minute)
-	e.pass()
-	e.finish(&externalpoints.Listing{}, nil)
-	refuse := true
+	refuse := false
 	e.platform.PrependReactor("patch", "datasets", func(a k8stesting.Action) (bool, kruntime.Object, error) {
 		if refuse && a.(k8stesting.PatchAction).GetName() == "second" && a.GetSubresource() == "status" {
 			refuse = false
@@ -402,8 +441,28 @@ func TestEarlyRemovalSurvivesAPartiallyRecordedListing(t *testing.T) {
 		}
 		return false, nil, nil
 	})
+	// the listing that first lacks s1, recorded twice after a failed write: the same listing again confirms nothing
+	// it lacks, only a later listing does
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{}, nil)
+	refuse = true
 	if err := e.lister.Pass(t.Context()); err == nil || !strings.Contains(err.Error(), "temporary status failure") {
-		t.Fatalf("first pass: %v", err)
+		t.Fatalf("the pass of the first listing without s1: %v", err)
+	}
+	e.pass()
+	for name, want := range map[string]int64{"first": 0, "second": 4} {
+		if got := e.externalOf(name); got.Points != 0 || got.RemovedEarly != want {
+			t.Errorf("%s after the same listing again: %+v", name, got)
+		}
+	}
+	// the next listing confirms the removal; its write fails for one data set
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{}, nil)
+	refuse = true
+	if err := e.lister.Pass(t.Context()); err == nil || !strings.Contains(err.Error(), "temporary status failure") {
+		t.Fatalf("the pass of the confirming listing: %v", err)
 	}
 	// A new process has no in-memory record of the first write.
 	e.reg = &metrics.Registry{}

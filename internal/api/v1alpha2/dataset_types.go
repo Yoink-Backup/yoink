@@ -520,7 +520,7 @@ type DataSetExternal struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Points int64 `json:"points,omitempty"`
-	// How many points left the listing before the time their maker said they expire.
+	// How many points two listings in a row lacked before the time their maker said they expire.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	RemovedEarly int64 `json:"removedEarly,omitempty"`

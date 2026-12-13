@@ -101,7 +101,7 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "External points of {{`{{ $labels.dataset }}`}} were removed before they expire"
-            description: "Points left the listing before the time their maker said it removes them: someone deleted them by hand, or with a key that may. The DataSet's status.external.removedEarly counts them, and the policy's listing in the journal holds the points that remain."
+            description: "Points that two listings in a row lacked before the time their maker said it removes them: someone deleted them by hand, or with a key that may. The DataSet's status.external.removedEarly counts them, and the policy's listing in the journal holds the points that remain."
         - alert: YoinkExternalCopyUnreleased
           expr: max by (dataset) (yoink_external_copies_unreleased) > 0
           for: 30m
