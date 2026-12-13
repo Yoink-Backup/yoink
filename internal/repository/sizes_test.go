@@ -35,12 +35,12 @@ func TestACopysStoredSizeCountsSharedObjectsAndItsUniqueSizeDoesNot(t *testing.T
 			secondDir + "data/00000.age": 200, secondDir + "manifest.json": 20,
 			"steel/shop/orders/records/drill/2026/11/28/20261128t050000z.json": 7, // no run's object
 		}),
-		listing(map[string]int64{
+		repository.Sizes{
 			"steel/shop/orders/objects/base/00000.age": 1000, "steel/shop/orders/objects/base/00001.age": 500, "steel/shop/orders/objects/base/record.age": 3,
 			"steel/shop/orders/objects/delta-1/00000.age": 40,
 			"steel/shop/orders/objects/delta-2/00000.age": 60,
 			"steel/shop/other/objects/base/00000.age":     9999, // another data set's object of the same ID
-		}))
+		})
 	x.Count(first)
 	x.Count(second)
 	got, ok := x.Copy(first, firstDir)
@@ -75,7 +75,7 @@ func TestACopyWithReferencesHasNoSizeWithoutTheObjectsListing(t *testing.T) {
 // A point whose manifest could not be read may share any object, so no copy of its data set claims unique bytes.
 func TestAnUnreadManifestLeavesTheDataSetsUniqueSizesUnknown(t *testing.T) {
 	m, dir := point("20261127t040000z", "base")
-	x := repository.NewSizeIndex(listing(map[string]int64{dir + "manifest.json": 10}), listing(map[string]int64{"steel/shop/orders/objects/base/00000.age": 1000}))
+	x := repository.NewSizeIndex(listing(map[string]int64{dir + "manifest.json": 10}), repository.Sizes{"steel/shop/orders/objects/base/00000.age": 1000})
 	x.Count(m)
 	x.Uncounted(orders)
 	got, ok := x.Copy(m, dir)
@@ -120,7 +120,7 @@ func TestCopyByteTotalsSaturateAcrossPartsAndReferences(t *testing.T) {
 	m, dir := point("20261127t040000z", "base", "delta")
 	objects := orders.Prefix() + "objects/"
 	x := repository.NewSizeIndex(listing(map[string]int64{dir + "a": math.MaxInt64, dir + "b": 1}),
-		listing(map[string]int64{objects + "base/a": math.MaxInt64, objects + "base/b": 1, objects + "delta/a": 1}))
+		repository.Sizes{objects + "base/a": math.MaxInt64, objects + "base/b": 1, objects + "delta/a": 1})
 	x.Count(m)
 	got, ok := x.Copy(m, dir)
 	if !ok || got.Own != math.MaxInt64 || got.Referenced != math.MaxInt64 || got.Unique != math.MaxInt64 || got.Stored() != math.MaxInt64 {

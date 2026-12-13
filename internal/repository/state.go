@@ -24,7 +24,7 @@ const (
 // objects it references lie; a nil stored leaves a backup with references Unverified. known gives the part counts the data set's other manifests record for its references; it is called
 // only for an older manifest that records none of its own. The error says why a copy is Unverified, nil when the
 // counts are simply unknown.
-func CopyState(m *Manifest, dir string, objects, stored map[string]store.Object, known func() (map[string]int, error)) (string, error) {
+func CopyState(m *Manifest, dir string, objects map[string]store.Object, stored Sizes, known func() (map[string]int, error)) (string, error) {
 	for _, p := range m.Payload.Parts {
 		o, ok := objects[dir+p.Name]
 		if !ok || o.Size != p.Size {
