@@ -506,8 +506,9 @@ var (
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("256Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("2Gi")},
 	}
-	// TransferResources bound the platform's seal and fetch workers, which stream a point between the run volume and
-	// the broker.
+	// TransferResources bound the platform's seal, stream and fetch workers, which stream a point between the run
+	// volume and the broker, unless the coordinator names others (Runner.TransferResources): each holds its point's chunk
+	// index, so a data set of many chunks needs more memory.
 	TransferResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
@@ -564,6 +565,8 @@ type SealJob struct {
 	SealConfigMap         string
 	RunVolumeClaim        string
 	Deadline              time.Duration
+	// Resources bound the seal's container; TransferResources when nil
+	Resources *core.ResourceRequirements
 }
 
 // Build returns the seal Job.
@@ -578,6 +581,7 @@ func (s SealJob) Build() (*batch.Job, error) {
 		Args: args,
 		Mounts: []core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true},
 			{Name: "run", MountPath: api.StreamRecordDir, SubPath: streamRecordSubPath, ReadOnly: true}},
+		Resources: s.Resources,
 		Volumes: []core.Volume{
 			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
 			runVolume(s.RunVolumeClaim, true),
@@ -600,6 +604,8 @@ type FetchJob struct {
 	// VerifyArtifacts has the fetch read and check every chunk of the point's artifacts before its steps start, for a
 	// Restore that writes a store people use.
 	VerifyArtifacts bool
+	// Resources bound the fetch's and its server's containers; TransferResources when nil
+	Resources *core.ResourceRequirements
 }
 
 // Build returns the fetch Job.
@@ -620,7 +626,7 @@ func (f FetchJob) Build() (*batch.Job, error) {
 		// the point's artifacts stream to the steps from the repository, never from the run volume
 		Server:     []string{"worker", "serve", "--data-set", f.DataSet, "--broker", f.Broker, "--recovery-point", f.Point, "--streams", api.StreamDir},
 		ServerName: "serve", ServerMounts: []core.VolumeMount{{Name: "run", MountPath: api.StreamDir, SubPath: streamSubPath}},
-		Deadline: f.Deadline,
+		Deadline: f.Deadline, Resources: f.Resources,
 	}.build()
 }
 
@@ -660,6 +666,8 @@ type StreamJob struct {
 	RequiredNodes *core.NodeSelector
 	// AvoidNodes are the nodes the server moved off, where it may not run again (server_placement.go).
 	AvoidNodes []string
+	// Resources bound the server's container; TransferResources when nil
+	Resources *core.ResourceRequirements
 }
 
 // Build returns the stream server's Job.
@@ -674,7 +682,7 @@ func (s StreamJob) Build() (*batch.Job, error) {
 		Mounts: []core.VolumeMount{{Name: "run", MountPath: api.StreamDir, SubPath: streamSubPath},
 			{Name: "run", MountPath: api.StreamRecordDir, SubPath: streamRecordSubPath}},
 		Volumes:  []core.Volume{runVolume(s.RunVolumeClaim, false)},
-		Deadline: s.Deadline,
+		Deadline: s.Deadline, Resources: s.Resources,
 	}.build()
 	if err != nil {
 		return nil, err

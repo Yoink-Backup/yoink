@@ -28,6 +28,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/validate"
 
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,6 +56,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
 	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
+	transferMemory := fs.String("transfer-memory", "", "memory limit of the seal, stream and fetch workers' containers, a quantity such as 2Gi, at least their request; "+
+		"each holds its point's chunk index, and its Go soft limit is nine tenths of this. Empty: "+coordinator.TransferResources.Limits.Memory().String())
 	placement := fs.Duration("placement-deadline", coordinator.DefaultPlacementDeadline, "how long a run's stream server and the step Pods beside it may stay unschedulable before the server moves or the run fails")
 	holdNamespace := fs.String("restore-hold-namespace", "", "the namespace of the restore hold's ConfigMap yoink-restore-hold, the chart's release namespace; the journal's when empty")
 	drillTarget := fs.Bool("drill-target", false, "the cluster is a drill target (the chart's switchover.drillTarget): an into from an import may replace what a store the restore hold keeps holds")
@@ -74,6 +77,10 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	size, err := resource.ParseQuantity(*volume)
 	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || *placement <= 0 || fs.NArg() != 0 {
 		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
+	}
+	transfer, err := TransferResources(*transferMemory)
+	if err != nil {
+		return err
 	}
 	if *changeImage == "" {
 		*changeImage = *image
@@ -128,7 +135,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	runner := &coordinator.Runner{
 		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
 		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, PlacementDeadline: *placement, Now: time.Now, Log: log,
-		StepResources: coordinator.DefaultStepResources, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
+		StepResources: coordinator.DefaultStepResources, TransferResources: transfer, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
 		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass, DrillTarget: *drillTarget, HoldNamespace: cmp.Or(*holdNamespace, *journal),
 	}
 	catalogs := coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
@@ -521,4 +528,22 @@ func tokenClaims(file string) (jwtClaims, error) {
 		return claims, err
 	}
 	return claims, json.Unmarshal(payload, &claims)
+}
+
+// TransferResources are the seal, stream and fetch workers' bounds with the memory limit memory (--transfer-memory):
+// coordinator.TransferResources when it is empty. A limit below the workers' memory request is refused.
+func TransferResources(memory string) (core.ResourceRequirements, error) {
+	out := *coordinator.TransferResources.DeepCopy()
+	if memory == "" {
+		return out, nil
+	}
+	limit, err := resource.ParseQuantity(memory)
+	if err != nil {
+		return core.ResourceRequirements{}, fmt.Errorf("--transfer-memory: %w", err)
+	}
+	if limit.Cmp(*out.Requests.Memory()) < 0 {
+		return core.ResourceRequirements{}, fmt.Errorf("--transfer-memory %s is below the workers' memory request %s", memory, out.Requests.Memory())
+	}
+	out.Limits[core.ResourceMemory] = limit
+	return out, nil
 }

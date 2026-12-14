@@ -285,3 +285,27 @@ spec:
             summary: "No recovery bundle run succeeded for two days"
             description: "The bundle may lack the cluster's newest runtimes and program; the ConfigMap yoink-recovery-bundle of the journal says why the last run failed."
 {{- end }}
+{{- if .Values.metrics.prometheusRules }}
+---
+# A seal, stream or fetch worker holds its point's chunk index, which grows with the data set: this fires while one's
+# working set is above 80% of its memory limit (coordinator.transferMemory), before the data set outgrows it.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-transfers
+spec:
+  groups:
+    - name: yoink-transfers
+      rules:
+        - alert: YoinkTransferMemoryHigh
+          expr: >-
+            max by (namespace, pod, container) (container_memory_working_set_bytes{container=~"seal|stream|fetch|serve", pod=~"yk-.+"})
+            / on (namespace, pod, container)
+            max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory", container=~"seal|stream|fetch|serve", pod=~"yk-.+"})
+            > 0.8
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "A transfer worker of {{`{{ $labels.namespace }}`}} uses {{`{{ $value | humanizePercentage }}`}} of its memory limit"
+            description: "The {{`{{ $labels.container }}`}} container of {{`{{ $labels.pod }}`}} holds its point's chunk index, which grows with the data set; raise coordinator.transferMemory before it runs out of memory."
+{{- end }}

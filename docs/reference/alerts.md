@@ -122,6 +122,12 @@ The rules alert per data set, on restore tests that stop arriving as on one that
 
 [Recovery bundles](recovery-assets.md#recovery-bundles) describes the bundle.
 
+## Transfer workers
+
+| Alert | Fires when | For | Labels | Where the cause shows |
+| --- | --- | --- | --- | --- |
+| `YoinkTransferMemoryHigh` | A seal, stream or fetch worker's working set (`container_memory_working_set_bytes`) is above 80 % of its memory limit (`kube_pod_container_resource_limits`). Each holds its point's chunk index, which grows with the data set | 5m | `namespace`, `pod`, `container` | The worker's container. `coordinator.transferMemory` raises the limit |
+
 ## Metrics the alerts read
 
 | Metric | Served by | Labels the rules use | Described in |
