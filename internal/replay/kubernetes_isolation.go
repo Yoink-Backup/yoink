@@ -91,14 +91,18 @@ func EngineIsolated(args []string) int {
 }
 
 // waitIsolated tries every address, each within dial, until none answers or ctx ends, then returns "" or the address
-// that answered last. Only a round that ended before ctx counts: a connection that ctx's end stopped proves nothing, so
-// a round cut short by ctx fails closed, with the address answered last or else the first.
+// that answered last. Only a round whose every dial had its whole time before ctx ends counts: a connection that ctx's
+// end stopped proves nothing, so a round cut short by ctx fails closed, with the address answered last or else the
+// first. A dial starts only with its whole time left, since a dial's own deadline may fire before ctx reports its end.
 func waitIsolated(ctx context.Context, addresses []string, dial, pause time.Duration) string {
 	var dialer net.Dialer
 	last := addresses[0]
 	for {
 		answered := ""
 		for _, a := range addresses {
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < dial {
+				return cmp.Or(answered, last)
+			}
 			c, cancel := context.WithTimeout(ctx, dial)
 			conn, err := dialer.DialContext(c, "tcp", a)
 			cancel()
