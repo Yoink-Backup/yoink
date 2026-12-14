@@ -1,0 +1,1 @@
+- A failed switchover action of the Kubernetes, Argo CD, Crossplane, Flux, Git and DNS recipes prints its summary on one line of standard error, so the output of `yoink switchover` says why the step failed, and `smoke-http` says when the URL's name does not resolve and which address did not answer.

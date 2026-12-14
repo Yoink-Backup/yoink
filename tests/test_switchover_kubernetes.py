@@ -8,6 +8,7 @@ Usage: pytest tests/test_switchover_kubernetes.py"""
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -270,6 +271,44 @@ def test_smoke_http_sends_the_name_to_another_address(web: int, tmp_path: Path) 
 def test_smoke_http_fails_on_another_status(web: int, tmp_path: Path) -> None:
     assert k8s.main(["smoke-http", "--url", f"http://127.0.0.1:{web}/absent", "--interval", "0", "--timeout", "0s"]) == 1
     assert summary(tmp_path)["last"] == "status 404"
+
+
+def test_a_failed_action_reports_its_summary_on_one_line_of_standard_error(
+    web: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # standard error is what reaches the log of the run that started the step; standard output stays in the step's own
+    assert k8s.main(["smoke-http", "--url", f"http://127.0.0.1:{web}/absent", "--interval", "0", "--timeout", "0s"]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == summary(tmp_path)
+
+
+def test_a_succeeded_action_writes_nothing_to_standard_error(web: int, capsys: pytest.CaptureFixture[str]) -> None:
+    assert k8s.main(["smoke-http", "--url", f"http://127.0.0.1:{web}/", "--interval", "0", "--successes", "1"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_smoke_http_says_that_the_name_does_not_resolve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(kube, "SUMMARY", tmp_path / "out/summary.json")
+    # .invalid never resolves (RFC 6761)
+    assert k8s.main(["smoke-http", "--url", "https://web.example.invalid/", "--interval", "0", "--timeout", "0s"]) == 1
+    assert summary(tmp_path)["last"].startswith("web.example.invalid does not resolve: ")
+
+
+def test_smoke_http_names_the_address_that_did_not_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(kube, "SUMMARY", tmp_path / "out/summary.json")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    # nothing listens on the port any more: the connection is refused
+    assert k8s.main(["smoke-http", "--url", f"http://localhost:{port}/", "--interval", "0", "--timeout", "0s"]) == 1
+    last = summary(tmp_path)["last"]
+    assert last.startswith(f"no answer from localhost:{port} (")
+    assert "127.0.0.1" in last
+    assert "refused" in last
+    resolved = ["--resolve", f"www.example.org:{port}:127.0.0.1", "--interval", "0", "--timeout", "0s"]
+    assert k8s.main(["smoke-http", "--url", f"http://www.example.org:{port}/", *resolved]) == 1
+    assert summary(tmp_path)["last"].startswith(f"no answer from 127.0.0.1:{port}: ")
 
 
 def test_a_wait_rides_out_an_api_that_does_not_answer_until_its_deadline() -> None:

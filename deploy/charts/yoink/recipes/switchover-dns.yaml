@@ -403,10 +403,14 @@ procedureCatalog:
 
 
             def finish(summary: dict[str, Any], *, ok: bool) -> int:
+                """Writes the summary, prints it and returns the exit code: 0 when ok. A failed action also prints it on one line of
+                standard error, which the switchover passes on to its own, so that the run's log says why without the step's."""
                 summary["ok"] = ok
                 SUMMARY.parent.mkdir(parents=True, exist_ok=True)
                 SUMMARY.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
                 print(json.dumps(summary, indent=2, sort_keys=True))
+                if not ok:
+                    print(json.dumps(summary, sort_keys=True), file=sys.stderr)
                 return 0 if ok else 1
 
 
