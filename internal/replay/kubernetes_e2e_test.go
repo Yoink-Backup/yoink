@@ -183,14 +183,42 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 			}
 		}
 	})
-	t.Run("the network none reaches nothing, the default network the API server", func(t *testing.T) {
-		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
-		var none, open bytes.Buffer
-		if code, err := k.Run(ctx, step("none", probe), nil, &none, &none); err != nil || code == 0 {
-			t.Fatalf("network none: exit %d %v: %s", code, err, none.String())
+	// at once as the step starts, by address (no name to resolve, so no failed lookup passes for isolation): the API
+	// server's Service and the node's API server, each line "<target> <exit code> <error output>"
+	probe := `for target in "$KUBERNETES_SERVICE_HOST/$KUBERNETES_SERVICE_PORT" "` + ip + `/6443"; do
+  err=$(timeout 3 bash -c "</dev/tcp/$target" 2>&1); echo "$target $? $err"; done`
+	isolated := func(t *testing.T, network string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code, err := k.Run(ctx, step(network, probe), nil, &out, &errOut); err != nil || code != 0 {
+			t.Fatalf("network %s: exit %d %v: %s %s", network, code, err, out.String(), errOut.String())
 		}
-		if code, err := k.Run(ctx, step("", probe), nil, &open, &open); err != nil || code != 0 {
-			t.Fatalf("default network: exit %d %v: %s", code, err, open.String())
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		for _, line := range lines {
+			fields := strings.SplitN(line, " ", 3)
+			refused := len(fields) == 3 && (strings.Contains(fields[2], "Connection refused") || strings.Contains(fields[2], "No route to host") ||
+				strings.Contains(fields[2], "Network is unreachable"))
+			// 124: timeout ended the connect, which the network dropped
+			if len(fields) < 2 || !(fields[1] == "124" || (fields[1] != "0" && refused)) {
+				t.Errorf("network %s: a step that connects as it starts got through or failed otherwise: %q", network, line)
+			}
+		}
+		if len(lines) != 2 {
+			t.Errorf("network %s: probe output %q", network, out.String())
+		}
+	}
+	t.Run("the network none reaches nothing from the step's first moment", func(t *testing.T) { isolated(t, "none") })
+	t.Run("an internal network reaches nothing outside it from the step's first moment", func(t *testing.T) {
+		if err := k.CreateNetwork(ctx, "engine-e2e-internal", true); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = k.RemoveNetwork(context.Background(), "engine-e2e-internal") })
+		isolated(t, "engine-e2e-internal")
+	})
+	t.Run("the default network reaches the API server", func(t *testing.T) {
+		var out bytes.Buffer
+		if code, err := k.Run(ctx, step("", probe), nil, &out, &out); err != nil || code != 0 || strings.Count(out.String(), " 0 ") != 2 {
+			t.Fatalf("default network: exit %d %v: %s", code, err, out.String())
 		}
 	})
 	t.Run("a service runs until removed and answers its readiness command", func(t *testing.T) {
