@@ -14,6 +14,7 @@ without the platform, sizes its storage or sets a tier's compression.
 ```text
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts of at most 32 MiB
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last: what the backup is
+<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/checkpoint/<nnnnn>.age   a capture's checkpoint of a directory artifact's stored files
 <cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json   a restore's record of an earlier version; none is written any more
 <cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: the points' chunks
 ```

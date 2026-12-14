@@ -5,6 +5,7 @@
 //
 //	<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts
 //	<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last
+//	<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/checkpoint/<nnnnn>.age   a capture's checkpoint (checkpoint.go)
 //	<cluster>/<namespace>/<data set>/records/<type>/<yyyy>/<mm>/<dd>/<run>.json       a restore test's or restore's record of an earlier version; none is written any more
 //
 // The bucket is the catalog: data sets and backups are found by listing, a backup is complete once its manifest exists,
@@ -102,13 +103,14 @@ func (d DataSet) BackupDir(run string) (string, error) {
 	return d.Prefix() + "backups/" + t.Format("2006/01/02") + "/" + run + "/", nil
 }
 
-// ObjectKey is the key of one object of a backup run: a part data/<nnnnn>.age or the manifest. Any other name is refused.
+// ObjectKey is the key of one object of a backup run: a part data/<nnnnn>.age, the catalog, the evidence, the
+// manifest or a checkpoint's segment checkpoint/<nnnnn>.age. Any other name is refused.
 func (d DataSet) ObjectKey(run, name string) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
 	}
-	if name != ManifestName && name != CatalogName && name != EvidenceName && !partRE.MatchString(name) {
-		return "", fmt.Errorf("%q is neither a part data/<nnnnn>.age, %s, %s nor %s", name, CatalogName, EvidenceName, ManifestName)
+	if name != ManifestName && name != CatalogName && name != EvidenceName && !partRE.MatchString(name) && !IsCheckpointName(name) {
+		return "", fmt.Errorf("%q is neither a part data/<nnnnn>.age, a checkpoint/<nnnnn>.age, %s, %s nor %s", name, CatalogName, EvidenceName, ManifestName)
 	}
 	dir, err := d.BackupDir(run)
 	if err != nil {
@@ -273,17 +275,23 @@ func Catalog(objects []store.Object) map[DataSet][]Backup {
 }
 
 func parseManifestKey(key string) (Backup, bool) {
-	parts := strings.Split(key, "/")
-	// cluster ns ds backups yyyy mm dd run manifest.json
-	if len(parts) != 9 || parts[3] != "backups" || parts[8] != ManifestName {
-		return Backup{}, false
+	b, name, ok := parseRunKey(key)
+	return b, ok && name == ManifestName
+}
+
+// parseRunKey reads the key of an object of a run's directory into the run and the object's name below it.
+func parseRunKey(key string) (Backup, string, bool) {
+	parts := strings.SplitN(key, "/", 9)
+	// cluster ns ds backups yyyy mm dd run name
+	if len(parts) != 9 || parts[3] != "backups" {
+		return Backup{}, "", false
 	}
 	d := DataSet{Cluster: parts[0], Namespace: parts[1], Name: parts[2]}
 	t, err := RunTime(parts[7])
 	if err != nil || d.Validate() != nil || t.Format("2006/01/02") != strings.Join(parts[4:7], "/") {
-		return Backup{}, false
+		return Backup{}, "", false
 	}
-	return Backup{DataSet: d, Run: parts[7], Time: t, Dir: strings.Join(parts[:8], "/") + "/"}, true
+	return Backup{DataSet: d, Run: parts[7], Time: t, Dir: strings.Join(parts[:8], "/") + "/"}, parts[8], true
 }
 
 // Newest is the newest backup at or before at (zero time: the newest of all).

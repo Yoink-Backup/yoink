@@ -85,20 +85,18 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 	if err := writeRecord(in.Records, streamRunFile, raw); err != nil {
 		return err
 	}
-	previous, err := j.previousChunks(ctx)
-	if err != nil {
-		j.Log.Warn("the newest point's chunk index is unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
-	}
-	store, err := j.newChunkStore(ctx, begin, recipients, previous, compression)
+	reused := j.reuseFor(ctx, begin.Run)
+	store, err := j.newChunkStore(ctx, begin, recipients, reused, compression)
 	if err != nil {
 		return err
 	}
 	defer store.close()
+	store.startCheckpoints(reused.checkpoint)
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
 	var mu sync.Mutex
 	var broken error
-	handle := func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+	handle := func(ctx context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
 		rel := strings.TrimPrefix(req.Path, "/point/")
 		if req.Direction == stream.Carryable {
 			raw, err := json.Marshal(dirtar.Listing{Files: store.carryable(rel)})
@@ -131,6 +129,10 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 		if drained := store.drain(); err == nil {
 			err = drained
 		}
+		if req.Directory {
+			// the files it stored whole, whether or not the stream ended well
+			store.checkpoint(ctx)
+		}
 		if err == nil {
 			err = writeRecord(in.Records, rand.Text()+".json", recordOf(store.out.index, files, dir))
 		}
@@ -159,22 +161,7 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 // recordOf is the record of files of the store's index, one streamed file or a directory's: the files and the chunks
 // they name, numbered anew, and dir, the directory's evidence, for a directory.
 func recordOf(x repository.ChunkIndex, files []repository.ChunkedFile, dir *procedure.Input) []byte {
-	r := streamRecord{Index: repository.ChunkIndex{Chunker: x.Chunker, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}, Directory: dir}
-	place := map[int]int{}
-	for _, f := range files {
-		out := repository.ChunkedFile{Path: f.Path, Size: f.Size, Digest: f.Digest, Chunks: []int{}}
-		for _, n := range f.Chunks {
-			k, ok := place[n]
-			if !ok {
-				k = len(r.Index.Chunks)
-				place[n] = k
-				r.Index.Chunks = append(r.Index.Chunks, x.Chunks[n])
-			}
-			out.Chunks = append(out.Chunks, k)
-		}
-		r.Index.Files = append(r.Index.Files, out)
-	}
-	raw, err := json.Marshal(r)
+	raw, err := json.Marshal(streamRecord{Index: repository.SubIndex(&x, files), Directory: dir})
 	if err != nil {
 		panic(fmt.Sprintf("a stream record: %v", err))
 	}

@@ -138,13 +138,9 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if err := compression.Validate(); err != nil {
 		return Sealed{}, at("chunks", err)
 	}
-	// the newest point's chunk index names what this point may reference instead of storing it again; without it the
-	// chunks are only stored again
-	previousChunks, err := j.previousChunks(ctx)
-	if err != nil {
-		j.Log.Warn("the newest point's chunk index is unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
-	}
-	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, directories, adopted, previousChunks, compression)
+	// the newest point's chunk index and the checkpoint after it name what this point may reference instead of storing
+	// it again; without them the chunks are only stored again
+	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, directories, adopted, j.reuseFor(ctx, begin.Run), compression)
 	if err != nil {
 		return Sealed{}, err
 	}

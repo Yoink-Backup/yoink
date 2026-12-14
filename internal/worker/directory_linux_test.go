@@ -23,11 +23,15 @@ import (
 const dirCatalog = `{"version":1,"procedure":{"spec":{"artifacts":{"repository":{"path":"/point/repository","directory":true}},` +
 	`"actions":{"capture":[{"exec":["capture"],"stdout":{"artifact":"repository"}}]}}}}`
 
-// member is one member of a capture step's directory tar: a file with its bytes, or one it carries.
+// member is one member of a capture step's directory tar: a file with its bytes, or one it carries. A broken member
+// ends the step's tar within the file's bytes, as a step does that fails or is killed while it writes; a member with
+// a wait only waits for it before the step writes on.
 type member struct {
-	name  string
-	body  []byte
-	carry *dirtar.File
+	name   string
+	body   []byte
+	carry  *dirtar.File
+	broken bool
+	wait   func()
 }
 
 // captureDirectory asks for the files it may carry and writes members as a capture step's runner does; it answers
@@ -55,7 +59,19 @@ func captureDirectory(t *testing.T, streams string, members func(carryable []dir
 	counted := dirtar.NewCounter()
 	w := tar.NewWriter(io.MultiWriter(out, counted))
 	var werr error
+	broken := false
 	for _, m := range members(listed.Files) {
+		if m.wait != nil {
+			m.wait()
+			continue
+		}
+		if m.broken {
+			// the header promises more bytes than follow, and the tar never ends
+			werr = errors.Join(werr, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: m.name, Size: int64(len(m.body)) + 1<<20, Mode: 0o600}))
+			_, e := w.Write(m.body)
+			werr, broken = errors.Join(werr, e), true
+			break
+		}
 		if m.carry != nil {
 			werr = errors.Join(werr, w.WriteHeader(dirtar.CarryHeader(*m.carry)))
 			continue
@@ -64,7 +80,9 @@ func captureDirectory(t *testing.T, streams string, members func(carryable []dir
 		_, e := w.Write(m.body)
 		werr = errors.Join(werr, e)
 	}
-	werr = errors.Join(werr, w.Close())
+	if !broken {
+		werr = errors.Join(werr, w.Close())
+	}
 	_ = out.Close()
 	res, _, err := out.Result(t.Context())
 	if err = errors.Join(werr, err, res.Err()); err != nil {
@@ -83,8 +101,13 @@ func captureDirectory(t *testing.T, streams string, members func(carryable []dir
 // sealDirectory serves one Backup's capture of the directory and seals it.
 func sealDirectory(t *testing.T, p *platform, backup string, members func([]dirtar.File) []member) ([]dirtar.File, worker.Sealed, error) {
 	t.Helper()
+	return sealDirectoryAs(t, p, p.job(t, "web-app-seal"), backup, members)
+}
+
+// sealDirectoryAs serves one Backup's capture of the directory with the seal Job and seals it.
+func sealDirectoryAs(t *testing.T, p *platform, seal *worker.Job, backup string, members func([]dirtar.File) []member) ([]dirtar.File, worker.Sealed, error) {
+	t.Helper()
 	v := newVolume(t, "point", "streams", "records")
-	seal := p.job(t, "web-app-seal")
 	stop := serving(t, func(ctx context.Context) error {
 		return seal.ServeCapture(ctx, worker.StreamInput{Backup: backup, Streams: v.path("streams"), Records: v.path("records")})
 	})
@@ -116,7 +139,7 @@ func TestADirectoryArtifactCarriesUnchangedFilesIntoTheNextPoint(t *testing.T) {
 	p.server.Now = runClock()
 	p.server.Sealable = captured{"web-app/orders/orders-20261127t1200z": true, "web-app/orders/orders-20261128t1200z": true}
 	big, changed, added := dumpLike(1, 3<<20), dumpLike(2, 1<<20), []byte("new file")
-	first, sealed, err := sealDirectory(t, p, "orders-20261127t1200z", func(carryable []dirtar.File) []member {
+	first, _, err := sealDirectory(t, p, "orders-20261127t1200z", func(carryable []dirtar.File) []member {
 		if len(carryable) != 0 {
 			t.Errorf("a first point lists %v to carry", carryable)
 		}
@@ -151,15 +174,22 @@ func TestADirectoryArtifactCarriesUnchangedFilesIntoTheNextPoint(t *testing.T) {
 	}
 
 	// a restore step reads the second point's directory: every file in path order, the carried one whole
-	p.server.Fetchable = restorable{"web-app/orders/" + second.Point: true, "web-app/orders/" + sealed.Point: true}
+	checkReadBack(t, p, second.Point, map[string][]byte{"index-1": changed, "indices/a/blob": big, "indices/b/new": added})
+}
+
+// checkReadBack fetches a point as a Restore does and reads its directory artifact as a restore step does: every file
+// of bodies in path order, each whole and byte-exact.
+func checkReadBack(t *testing.T, p *platform, point string, bodies map[string][]byte) {
+	t.Helper()
+	p.server.Fetchable = restorable{"web-app/orders/" + point: true}
 	restoring := newVolume(t, "point", "fetch", "streams")
 	fetch := p.job(t, "web-app-fetch")
 	// the fetch counts what the point's evidence lists, as the coordinator does: the directory once, not its files
-	if fetched, err := fetch.Fetch(t.Context(), worker.FetchInput{Point: second.Point, Dir: restoring.path("point"), Out: restoring.path("fetch")}); err != nil || fetched.Files != 1 {
+	if fetched, err := fetch.Fetch(t.Context(), worker.FetchInput{Point: point, Dir: restoring.path("point"), Out: restoring.path("fetch")}); err != nil || fetched.Files != 1 {
 		t.Fatalf("%+v %v", fetched, err)
 	}
 	stopServe := serving(t, func(ctx context.Context) error {
-		return fetch.ServeRestore(ctx, second.Point, restoring.path("streams"))
+		return fetch.ServeRestore(ctx, point, restoring.path("streams"))
 	})
 	s, err := stream.Dir(restoring.path("streams")).Open(t.Context(), stream.Request{Direction: stream.Restore, Path: "/point/repository", Directory: true})
 	if err != nil {
@@ -177,11 +207,11 @@ func TestADirectoryArtifactCarriesUnchangedFilesIntoTheNextPoint(t *testing.T) {
 	if err := stopServe(); err != nil {
 		t.Fatal(err)
 	}
-	files := []dirtar.File{{Path: "index-1", Size: int64(len(changed))}, {Path: "indices/a/blob", Size: int64(len(big))}, {Path: "indices/b/new", Size: int64(len(added))}}
-	bodies := map[string][]byte{"index-1": changed, "indices/a/blob": big, "indices/b/new": added}
-	for i := range files {
-		files[i].Digest = digestOf(bodies[files[i].Path])
+	var files []dirtar.File
+	for name, body := range bodies {
+		files = append(files, dirtar.File{Path: name, Size: int64(len(body)), Digest: digestOf(body)})
 	}
+	files = dirtar.Sorted(files)
 	var want bytes.Buffer
 	if err := dirtar.Write(&want, files, func(f dirtar.File, w io.Writer) error { _, err := w.Write(bodies[f.Path]); return err }); err != nil {
 		t.Fatal(err)
