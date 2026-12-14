@@ -172,6 +172,18 @@ def test_dns_await_compares_every_resolvers_answer(resolver: str, tmp_path: Path
     assert json.loads((tmp_path / "summary.json").read_text())["answers"] == {resolver: "NXDOMAIN"}
 
 
+def test_a_failed_action_reports_its_summary_on_one_line_of_standard_error(
+    resolver: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(dns, "SUMMARY", tmp_path / "summary.json")
+    base = ["await", "--name", "www.example.test", "--resolver", resolver, "--type", "A", "--timeout", "0s"]
+    assert dns.main([*base, "--expect", "192.0.2.9"]) == 0
+    assert capsys.readouterr().err == ""
+    assert dns.main([*base, "--expect", "192.0.2.1"]) == 1
+    [line] = capsys.readouterr().err.splitlines()
+    assert json.loads(line) == json.loads((tmp_path / "summary.json").read_text())
+
+
 class Primary:
     """A primary in memory for dns-alias: current answers its record set, update applies it unless refused is set."""
 

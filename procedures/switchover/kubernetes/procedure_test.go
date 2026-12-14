@@ -112,8 +112,13 @@ func TestTheActionsDriveAThrowawayCluster(t *testing.T) {
 		with := map[string]any{"url": "http://www.example.org:8000/index.html", "resolve": []string{"www.example.org:8000:web"}, "successes": "2"}
 		r.Must(t, 0, "smoke-http", "run", with, nil)
 		with = map[string]any{"url": "http://web:8000/absent", "timeout": "3s"}
-		if res := r.Must(t, 1, "smoke-http", "run", with, nil); res.Summary["last"] != "status 404" {
+		res := r.Must(t, 1, "smoke-http", "run", with, nil)
+		if res.Summary["last"] != "status 404" {
 			t.Fatalf("the summary's last answer: %v", res.Summary["last"])
+		}
+		// standard error, which reaches the run's log, says why on its own
+		if !strings.Contains(res.Stderr, `"last": "status 404"`) {
+			t.Fatalf("standard error does not say why the action failed: %q", res.Stderr)
 		}
 	})
 }

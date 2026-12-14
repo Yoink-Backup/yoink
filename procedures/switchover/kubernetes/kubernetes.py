@@ -338,6 +338,15 @@ def probe(args: argparse.Namespace) -> tuple[bool, str]:
         h, p, a = spec.split(":", 2)
         if h == host and int(p) == port:
             address = a.strip("[]")
+    where = f"{address}:{port}"
+    if address == host:
+        # the name's addresses, so that an answer that does not come names where it was asked for
+        try:
+            found = sorted({str(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)})
+        except socket.gaierror as e:
+            return False, f"{host} does not resolve: {e.strerror or e}"
+        if found != [host]:
+            where += f" ({', '.join(found)})"
     target = (url.path or "/") + (f"?{url.query}" if url.query else "")
     conn: http.client.HTTPConnection
     if url.scheme == "https":
@@ -353,7 +362,7 @@ def probe(args: argparse.Namespace) -> tuple[bool, str]:
         answer = conn.getresponse()
         body = answer.read(1 << 20).decode("utf-8", "replace")
     except (OSError, http.client.HTTPException) as e:
-        return False, f"no answer: {e}"
+        return False, f"no answer from {where}: {e}"
     finally:
         conn.close()
     if str(answer.status) not in (args.status or ["200"]):
