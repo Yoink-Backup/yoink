@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -152,5 +153,12 @@ func TestAnIntoStepReadsTheRestoresNamespaceAndName(t *testing.T) {
 	restore.Phase = "restore"
 	if _, err := restore.compile(); err == nil {
 		t.Fatal("a restore step read the Restore's name")
+	}
+	// no Restore replaces what its store holds: an into step that asks whether it does is refused
+	replacing := into
+	replacing.Procedure = json.RawMessage(strings.Replace(string(proc), `"--by=$(restore.namespace)/$(restore.name)"`, `"--replace=$(restore.replace)"`, 1))
+	replacing.Scalars = map[string]string{"restore.namespace": "app", "restore.name": "move-1", "restore.replace": "false"}
+	if _, err := replacing.compile(); err == nil {
+		t.Fatal("an into step read $(restore.replace)")
 	}
 }

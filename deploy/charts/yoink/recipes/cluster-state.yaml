@@ -669,7 +669,7 @@ procedureCatalog:
             UNMATCHED = "unmatched"
             MODES = ("fresh", "adopt")
             # the annotation that records, on the object itself, what an adopt restore or a freeze changed and the values before
-            FROZEN_KEY = "yoink-backup.org/switchover-frozen"
+            FROZEN_KEY = "yoink-backup.org/cluster-state-frozen"
             RECORD_FORMAT = "cluster-state-record/v1"
             # the node label no node carries, which keeps a dormant DaemonSet's Pods off every node
             DORMANT_NODE_LABEL = "yoink-backup.org/dormant"

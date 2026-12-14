@@ -424,7 +424,7 @@ a value.
 ## Freeze and release
 
 An adopt restore changes objects so that no controller acts on them: a pause, a hold, a dormant workload. It records
-each change on the object itself, in the annotation `yoink-backup.org/switchover-frozen`, with the value before the
+each change on the object itself, in the annotation `yoink-backup.org/cluster-state-frozen`, with the value before the
 change. The same changes can be made to a live cluster and taken back exactly.
 
 | Command | What it does |
