@@ -9,11 +9,7 @@ import (
 
 // The gate ends once no address answers, a refused one included, and names an address that answers past its time.
 func TestTheIsolationGateWaitsUntilNoAddressAnswers(t *testing.T) {
-	open, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer open.Close()
+	open := answering(t)
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +21,7 @@ func TestTheIsolationGateWaitsUntilNoAddressAnswers(t *testing.T) {
 	if got := waitIsolated(ctx, []string{refused}, 100*time.Millisecond, 10*time.Millisecond); got != "" {
 		t.Fatalf("a refused address answered: %s", got)
 	}
-	short, cancelShort := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	short, cancelShort := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelShort()
 	if got := waitIsolated(short, []string{refused, open.Addr().String()}, 100*time.Millisecond, 10*time.Millisecond); got != open.Addr().String() {
 		t.Fatalf("the open address: %q", got)
@@ -52,11 +48,7 @@ func TestTheIsolationGateWaitsUntilNoAddressAnswers(t *testing.T) {
 }
 
 func TestEngineIsolatedEndsWithItsVerdict(t *testing.T) {
-	open, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer open.Close()
+	open := answering(t)
 	if code := EngineIsolated([]string{"--address", open.Addr().String(), "--timeout", "300ms"}); code != 1 {
 		t.Fatalf("an answering address: exit %d", code)
 	}
@@ -72,4 +64,25 @@ func TestEngineIsolatedEndsWithItsVerdict(t *testing.T) {
 	if code := EngineIsolated(nil); code != 1 {
 		t.Fatalf("no address: exit %d", code)
 	}
+}
+
+// answering is a listener that takes every connection and closes it, as a server that answers does: one that took none
+// would stop answering once its backlog is full.
+func answering(t *testing.T) net.Listener {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return l
 }
