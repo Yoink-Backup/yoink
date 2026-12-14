@@ -114,14 +114,14 @@ func (j *Job) previousChunks(ctx context.Context) (*repository.ChunkIndex, error
 	return chunks, nil
 }
 
-// references are the IDs the chunks lie under, sorted, with each one's part count.
-func references(chunks []repository.StoredObject) ([]string, []int, error) {
+// chunkReferences are the sorted IDs of the stored copies of chunks, each once, with each one's part count.
+func chunkReferences(chunks []repository.Chunk) ([]string, []int, error) {
 	counts := map[string]int{}
-	for _, o := range chunks {
-		if n, found := counts[o.ID]; found && n != len(o.Parts) {
+	for _, c := range chunks {
+		if n, found := counts[c.ID]; found && n != len(c.Parts) {
 			return nil, nil, errors.New("inconsistent part counts for a shared object")
 		}
-		counts[o.ID] = len(o.Parts)
+		counts[c.ID] = len(c.Parts)
 	}
 	if len(counts) == 0 {
 		return nil, nil, nil

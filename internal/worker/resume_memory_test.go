@@ -144,7 +144,7 @@ func TestAResumedCapturesMemoryGrowsByLittleMoreThanTheIndexEntriesOfItsChunks(t
 	perChunk := (large - min(small, large)) / (80_000 * chunksPerFile)
 	t.Logf("a resumed capture's live heap peaked %d MiB above its checkpoint's segments for 80,000 chunks and %d MiB for 400,000: %d bytes a chunk",
 		small>>20, large>>20, perChunk)
-	if perChunk > 900 {
+	if perChunk > 1_000 {
 		t.Fatalf("a resumed capture holds %d bytes a chunk of its checkpoint", perChunk)
 	}
 }

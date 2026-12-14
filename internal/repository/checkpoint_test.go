@@ -139,3 +139,29 @@ func TestASubIndexWrittenInPiecesIsTheMarshaledSubIndex(t *testing.T) {
 		}
 	}
 }
+
+// An index written a chunk and a file at a time is byte for byte the index json.Marshal writes: with and without
+// chunks, files and directories, and with characters JSON escapes.
+func TestAnIndexWrittenInPiecesIsTheMarshaledIndex(t *testing.T) {
+	c := repository.Chunk{SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 3, Compression: repository.CompressionNone, ID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Parts: []repository.ObjectPart{{Name: repository.ObjectPartName("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)}}}
+	for name, x := range map[string]*repository.ChunkIndex{
+		"nothing": {Chunker: repository.ChunkerName},
+		"empty":   {Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}},
+		"files": {Chunker: repository.ChunkerName, Chunks: []repository.Chunk{c, c},
+			Files:       []repository.ChunkedFile{{Path: "d/<x>&y", Size: 3, Digest: "sha256:1", Chunks: []int{0}}, {Path: "d/z", Size: 3, Digest: "sha256:2", Chunks: []int{1}}},
+			Directories: []string{"d"}},
+	} {
+		want, err := json.Marshal(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		if err := repository.WriteIndex(&got, x); err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != string(want) {
+			t.Errorf("%s:\n%s\n%s", name, got.String(), want)
+		}
+	}
+}
