@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
@@ -51,8 +52,11 @@ type Options struct {
 	Command string
 	// Procedures runs procedure, data and backup steps; nil refuses them.
 	Procedures StepRunner
-	// Leases takes and gives back the run's lease in a cluster; nil takes none.
+	// Leases takes, renews and gives back the run's lease in a cluster; nil takes none.
 	Leases LeaseKeeper
+	// LeaseRenewEvery is how often a command renews the leases it holds while it runs; DefaultLeaseRenewEvery when
+	// zero.
+	LeaseRenewEvery time.Duration
 	// Reachable says whether the cluster of an API binding answers; nil probes its /readyz (tests replace it).
 	Reachable func(ctx context.Context, binding string) bool
 	// Compat checks that a cluster's platform takes what this program writes there (Compatible); nil checks none.
@@ -111,9 +115,12 @@ type CompatChecker interface {
 	Check(ctx context.Context, keys map[string]string, need bool) (bool, error)
 }
 
-// LeaseKeeper holds a cluster's lease for the run: one run per cluster.
+// LeaseKeeper holds a cluster's lease for the run: one run per cluster. Take takes the lease, or takes it over from a
+// run that stopped renewing it, which took then names. Renew keeps the lease of a command that runs from expiring and
+// fails with ErrLeaseLost once it is no longer the run's.
 type LeaseKeeper interface {
-	Take(ctx context.Context, binding, runID, holder string) error
+	Take(ctx context.Context, binding, runID, holder string) (took string, err error)
+	Renew(ctx context.Context, binding, runID string) error
 	Release(ctx context.Context, binding, runID string) error
 }
 
@@ -141,6 +148,11 @@ type Engine struct {
 	stepDirs map[StepRef]string
 	// live writes the run's record while it runs (noteRecord)
 	live *liveRecords
+	// beat renews the leases the command holds (takeLease); stopMu guards stop, which ends the command that runs
+	// when beat finds a lease lost (guarded)
+	beat   *leaseBeat
+	stopMu sync.Mutex
+	stop   context.CancelCauseFunc
 }
 
 type bindingSource struct {
@@ -166,7 +178,7 @@ func Open(o Options) (*Engine, error) {
 		stepDirs: map[StepRef]string{}}
 	j, err := ReadJournal(o.Dir)
 	switch {
-	case errors.Is(err, os.ErrNotExist) && (o.Command == "abandon" || o.Command == "rerun"):
+	case errors.Is(err, os.ErrNotExist) && (o.Command == "abandon" || o.Command == "rerun" || o.Command == ReleaseLeaseCommand):
 		return nil, fmt.Errorf("--in %s holds no run to %s", o.Dir, o.Command)
 	case errors.Is(err, os.ErrNotExist):
 		j = &Journal{Version: 1, ID: NewRunID(o.Now()), Mode: o.Bundle.Plan.Spec.Mode, Outcome: Running, Started: o.Now().UTC()}
@@ -218,8 +230,9 @@ func checkPlan(j *Journal, b *Bundle, accept bool, command string) error {
 	if j.Plan.Name != b.Plan.Name {
 		return fmt.Errorf("the directory holds the run %s of the plan %s, not of %s", j.ID, j.Plan.Name, b.Plan.Name)
 	}
-	if command == "abandon" {
-		// an abandon runs no step: it needs the plan's bindings to reach the clusters, and the journal stays the run's
+	if command == "abandon" || command == ReleaseLeaseCommand {
+		// an abandon and a release of the leases run no step: they need the plan's bindings to reach the clusters, and
+		// the journal stays the run's
 		return nil
 	}
 	if command == "rerun" {
@@ -421,8 +434,45 @@ func (e *Engine) hook(at string) error {
 	return e.o.Hook(at)
 }
 
+// guarded runs a command with a context that ends when the run loses a lease it holds (leaseBeat), and returns the
+// lost lease as the command's error then. A command that another one calls (a rerun's run) runs in the caller's.
+func (e *Engine) guarded(ctx context.Context, command func(context.Context) error) error {
+	e.stopMu.Lock()
+	if e.stop != nil {
+		e.stopMu.Unlock()
+		return command(ctx)
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	e.stop = stop
+	e.stopMu.Unlock()
+	defer func() {
+		e.stopMu.Lock()
+		e.stop = nil
+		e.stopMu.Unlock()
+		stop(nil)
+	}()
+	err := command(ctx)
+	if cause := context.Cause(ctx); err != nil && errors.Is(cause, ErrLeaseLost) {
+		return fmt.Errorf("%w; the command stopped: %v", cause, err)
+	}
+	return err
+}
+
+// loseLease ends the command that runs, as a lost lease means another run may act on the cluster now.
+func (e *Engine) loseLease(err error) {
+	e.stopMu.Lock()
+	defer e.stopMu.Unlock()
+	if e.stop != nil {
+		e.stop(err)
+	}
+}
+
 // Run takes the plan's phases in order up to Until, resuming where the journal stopped.
 func (e *Engine) Run(ctx context.Context) error {
+	return e.guarded(ctx, e.run)
+}
+
+func (e *Engine) run(ctx context.Context) error {
 	j := e.Journal
 	if err := j.refuseAbandoned(); err != nil {
 		return err
@@ -610,6 +660,10 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 			return e.confirm(ctx, ref, "after", fmt.Sprintf("%s ran. Go on?", ref), s.Show, s.Phrase, rec)
 		}
 		return nil
+	}
+	if ctx.Err() != nil {
+		// the command was interrupted, or lost a lease it holds, between two steps: the next one does not start
+		return context.Cause(ctx)
 	}
 	if skip, why := e.skipped(ctx, s); skip {
 		rec.State, rec.Error = Skipped, why
@@ -808,6 +862,10 @@ func (e *Engine) output(name string) string {
 
 // Rollback takes back what ran, newest first, through each step's undo, then runs the plan's rollback steps.
 func (e *Engine) Rollback(ctx context.Context) error {
+	return e.guarded(ctx, e.rollback)
+}
+
+func (e *Engine) rollback(ctx context.Context) error {
 	j := e.Journal
 	if err := j.refuseAbandoned(); err != nil {
 		return err
@@ -872,6 +930,10 @@ const Discarded = "Discarded"
 // Retire runs the plan's retire steps, which remove the source: only after the run succeeded, never after a
 // rollback, and in adopt mode only once the run froze the source. It is never part of Run.
 func (e *Engine) Retire(ctx context.Context) error {
+	return e.guarded(ctx, e.retire)
+}
+
+func (e *Engine) retire(ctx context.Context) error {
 	j := e.Journal
 	switch {
 	case j.Abandonment != nil:
@@ -911,6 +973,10 @@ func (e *Engine) Retire(ctx context.Context) error {
 // Discard runs a fresh plan's discard steps, which remove the target instead of letting it take over; the source
 // was never touched. Never after the source was retired.
 func (e *Engine) Discard(ctx context.Context) error {
+	return e.guarded(ctx, e.discard)
+}
+
+func (e *Engine) discard(ctx context.Context) error {
 	j := e.Journal
 	if err := j.refuseAbandoned(); err != nil {
 		return err
@@ -1006,9 +1072,17 @@ func (e *Engine) takeLease(ctx context.Context, name string, src bindingSource) 
 	if e.o.Leases == nil || src.dir == "" || e.leases[name] {
 		return nil
 	}
-	if err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person); err != nil {
+	took, err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person)
+	if err != nil {
 		return fmt.Errorf("the lease in the cluster of %s: %w", name, err)
 	}
+	if took != "" {
+		fmt.Fprintf(e.o.Out, "the lease in the cluster of %s: %s\n", name, took)
+	}
+	if e.beat == nil {
+		e.beat = newLeaseBeat(e.o.Leases, e.Journal.ID, e.o.LeaseRenewEvery, e.o.Err, e.loseLease)
+	}
+	e.beat.hold(name, src.dir)
 	e.leases[name] = true
 	e.Journal.Leases = appendOnce(e.Journal.Leases, name)
 	return nil
@@ -1169,6 +1243,9 @@ func (e *Engine) releaseLease(ctx context.Context, name string) (bool, error) {
 	if !ok || src.dir == "" {
 		return false, nil
 	}
+	if e.beat != nil {
+		e.beat.drop(name)
+	}
 	if err := e.o.Leases.Release(ctx, src.dir, e.Journal.ID); err != nil {
 		return false, err
 	}
@@ -1280,28 +1357,7 @@ func (e *Engine) Abandon(ctx context.Context, leaveEffects bool) error {
 	}
 	var stays []string
 	if e.o.Leases != nil {
-		spec := e.o.Bundle.Plan.Spec
-		held := slices.Clone(j.Leases)
-		for _, name := range []string{spec.Target.APIBinding, spec.Source.APIBinding} {
-			if name != "" && !slices.Contains(held, name) {
-				// a lease taken by a command that ended before it saved the journal: given back if this run holds it
-				if _, err := e.releaseLease(ctx, name); err != nil {
-					fmt.Fprintf(e.o.Err, "the cluster of %s: %v\n", name, err)
-				}
-			}
-		}
-		for _, name := range held {
-			released, err := e.releaseLease(ctx, name)
-			switch {
-			case err != nil:
-				stays = append(stays, fmt.Sprintf("%s: %v", name, err))
-			case !released:
-				stays = append(stays, fmt.Sprintf("%s: give its keys with --bind %s=<dir>", name, name))
-			default:
-				j.Leases = slices.DeleteFunc(j.Leases, func(n string) bool { return n == name })
-				fmt.Fprintf(e.o.Out, "abandon: gave back the lease in the cluster of %s\n", name)
-			}
-		}
+		stays = e.giveBackLeases(ctx, "abandon")
 	}
 	if len(stays) > 0 {
 		if err := e.save(); err != nil {
@@ -1316,6 +1372,60 @@ func (e *Engine) Abandon(ctx context.Context, leaveEffects bool) error {
 	}
 	j.Outcome, j.Ended = Abandoned, &now
 	return e.save()
+}
+
+// ReleaseLeaseCommand is the command that gives back a run's leases without ending the run (ReleaseLeases).
+const ReleaseLeaseCommand = "release-lease"
+
+// ReleaseLeases gives back the leases the run holds, in every cluster whose keys it has, each only while this run
+// holds it, and leaves the run as it is: a later command of the run takes them again. It is for a run that stops for
+// longer, or whose program can no longer run, so that its clusters are not held until its leases expire. A lease it
+// cannot give back is named in its error, and it can run again.
+func (e *Engine) ReleaseLeases(ctx context.Context) error {
+	if e.o.Leases == nil {
+		return errors.New("give a lease namespace: the leases lie there")
+	}
+	if err := e.restoreProvided(); err != nil {
+		return err
+	}
+	stays := e.giveBackLeases(ctx, ReleaseLeaseCommand)
+	if err := e.save(); err != nil {
+		return err
+	}
+	if len(stays) > 0 {
+		return fmt.Errorf("the run %s keeps its leases in the clusters of %s: run release-lease again once they can be given back", e.Journal.ID, strings.Join(stays, "; "))
+	}
+	return nil
+}
+
+// giveBackLeases gives back the run's leases (command names what does it in the output) and returns the ones that
+// stay: those the journal records, and those of the plan's API bindings that a command took before it could save the
+// journal, if this run holds them.
+func (e *Engine) giveBackLeases(ctx context.Context, command string) (stays []string) {
+	j := e.Journal
+	spec := e.o.Bundle.Plan.Spec
+	held := slices.Clone(j.Leases)
+	for _, name := range []string{spec.Target.APIBinding, spec.Source.APIBinding} {
+		if name != "" && !slices.Contains(held, name) {
+			// a lease taken by a command that ended before it saved the journal: given back if this run holds it
+			if _, err := e.releaseLease(ctx, name); err != nil {
+				fmt.Fprintf(e.o.Err, "the cluster of %s: %v\n", name, err)
+			}
+		}
+	}
+	for _, name := range held {
+		released, err := e.releaseLease(ctx, name)
+		switch {
+		case err != nil:
+			stays = append(stays, fmt.Sprintf("%s: %v", name, err))
+		case !released:
+			stays = append(stays, fmt.Sprintf("%s: give its keys with --bind %s=<dir>", name, name))
+		default:
+			j.Leases = slices.DeleteFunc(j.Leases, func(n string) bool { return n == name })
+			fmt.Fprintf(e.o.Out, "%s: gave back the lease in the cluster of %s\n", command, name)
+		}
+	}
+	return stays
 }
 
 // effects are the run's actions (<phase>.<step>, in the order they ran) whose undo a rollback would run and that it has

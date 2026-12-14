@@ -170,13 +170,15 @@ func TestRollbackLeavesTheSourceAloneWhenItsActionHasNoUndo(t *testing.T) {
 // heldLeases holds one Lease per cluster (its binding's directory) for one run at a time, as a cluster's Lease does.
 type heldLeases struct{ holder map[string]string }
 
-func (l *heldLeases) Take(_ context.Context, binding, run, _ string) error {
+func (l *heldLeases) Take(_ context.Context, binding, run, _ string) (string, error) {
 	if held := l.holder[binding]; held != "" && held != run {
-		return errors.New("the run " + held + " holds the switchover Lease")
+		return "", errors.New("the run " + held + " holds the switchover Lease")
 	}
 	l.holder[binding] = run
-	return nil
+	return "", nil
 }
+
+func (l *heldLeases) Renew(context.Context, string, string) error { return nil }
 
 func (l *heldLeases) Release(_ context.Context, binding, run string) error {
 	if l.holder[binding] == run {

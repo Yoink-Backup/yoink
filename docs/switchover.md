@@ -182,13 +182,30 @@ accepts and require no further field; the CRDs' status is not compared.
 - `switchover plan --bind <binding>=<dir>` checks the clusters of the bindings you give the same way.
 
 **One run per cluster.** The run holds a Lease `yoink-switchover` in each cluster whose API binding it has as a
-directory. The Lease lies in the namespace `--lease-namespace` and carries the person's identity. A second run is
-refused, and the refusal names the holder.
+directory. The Lease lies in the namespace `--lease-namespace` and carries the run's ID and the person's identity. A
+second run is refused, and the refusal names the holder.
 
 - The run takes the target's Lease only before the first step that reaches the target, since a target that a step
   provides may become reachable only after a later step.
 - It takes the source's Lease only while the source answers.
-- It gives the Leases back when it ends. `switchover abandon` gives back those of a run that cannot go on.
+- It gives the Leases back when it ends. `switchover abandon` gives back those of a run that cannot go on, and
+  `switchover release-lease` those of a run that stops without ending.
+
+**A Lease expires.** A run that stops without giving its Leases back, such as one whose program was killed or whose
+`discard` failed, would otherwise hold its clusters until a person deletes the Leases. So each Lease carries a duration
+(`--lease-duration`, 15 minutes by default), and a command renews the Leases it holds every minute while it runs,
+whatever its steps do. A Lease whose last renewal is older than its duration belongs to a run none of whose commands
+runs: the next run takes it over and names the run it took it from.
+
+- A live run is never taken over. Its renewals run beside its steps, so a step that takes hours or waits for a
+  confirmation keeps them going, and the duration spans at least five renewals, so a few failed requests to the
+  cluster's API do not let the Lease expire.
+- A command that finds its Lease taken over or deleted stops before its next step and says so. This happens only when
+  the command could not reach the cluster's API for the whole duration while another run could.
+- A run that stopped (`--until`, a failed step) keeps its Leases only for their duration. Its next command takes them
+  again if no other run took them meanwhile, and is refused otherwise.
+- A Lease without a duration, written by a release before Leases expired, never expires: give it back with
+  `switchover release-lease --run <ID>` once its run has ended.
 
 **Only the clusters it reaches.** Each command (`run`, `rollback`, `retire`, `discard`) checks the source's platform
 only when one of the command's remaining steps reaches the source. A step reaches the source when it is a backup step,

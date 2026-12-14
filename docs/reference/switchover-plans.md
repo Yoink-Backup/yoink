@@ -24,6 +24,7 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `switchover retire` | Runs the plan's `retire` steps |
 | `switchover discard` | Runs a `fresh` plan's `discard` steps |
 | `switchover abandon` | Gives back the run's Leases and closes the run; runs no step |
+| `switchover release-lease` | Gives back a run's Leases and leaves the run open; runs no step ([End a run](../how-to/switchover/end-a-run.md#give-back-a-runs-leases)) |
 
 `run`, `rerun`, `rollback`, `retire` and `discard` take the same options:
 
@@ -43,6 +44,7 @@ in `backup.yoink-backup.org/v1alpha2`.
 | `--master <file>` | The source's restore master the points are fetched with, instead of `--identity` ([The restore master](offline-restore.md)) |
 | `--point <namespace>/<data set>=<point>.tar` | A point restored before (`--offline restore`), taken instead of fetching it (repeatable) |
 | `--lease-namespace <ns>` | The namespace of the run's Leases (default `kube-system`); with `""` the run takes no Lease |
+| `--lease-duration <duration>` | How long a Lease holds a cluster after the run renewed it last (default `15m`, at least `5m`); a command renews its Leases every minute while it runs |
 | `--accept-plan-change` | Takes a plan that changed in steps the run has not done; for `rollback` and `discard` also in steps that ran, for `rerun` also in the phases it repeats ([A changed plan](#a-changed-plan)) |
 
 `run` and `rerun` also take `--keep-going` ([Keep going past failed checks](#keep-going-past-failed-checks)), and `abandon`
@@ -88,7 +90,7 @@ cannot be pulled, fails with the kubelet's reason.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command did what it was asked to: `plan` found no problem; `run` or `rerun` succeeded or stopped at `--until`; `rollback`, `retire`, `discard` or `abandon` closed their part of the run; `status` printed the journal |
+| 0 | The command did what it was asked to: `plan` found no problem; `run` or `rerun` succeeded or stopped at `--until`; `rollback`, `retire`, `discard` or `abandon` closed their part of the run; `release-lease` gave back what the run held; `status` printed the journal |
 | 1 | `plan` found a problem that keeps the plan from running. A step failed (with `--keep-going`, any check), a signal interrupted the run, a confirmation was not given, or the command refused the plan, the run or a cluster. `status` found no journal |
 | 2 | The command line is wrong: an unknown command or option, or a missing `--plan` or `--in` |
 
