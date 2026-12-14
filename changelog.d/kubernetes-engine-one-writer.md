@@ -1,0 +1,1 @@
+- The kubernetes engine writes a step's standard output and error one copy at a time, so output and error given as one writer, such as a buffer, no longer lose what the step wrote when it ends at once.

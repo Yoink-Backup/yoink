@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -491,5 +492,29 @@ func TestKubernetesFailsAPodThatIsNeverScheduled(t *testing.T) {
 	}
 	if pods, _ := kl.client.CoreV1().Pods(testNamespace).List(context.Background(), metav1.ListOptions{}); len(pods.Items) != 0 {
 		t.Fatal("the pod is left")
+	}
+}
+
+// Standard output and error given as one writer reach it whole, as with os/exec's Cmd: at most one copy writes into it
+// at a time, so a writer that is not safe for concurrent use, such as a bytes.Buffer, loses nothing.
+func TestKubernetesWritesBothStreamsIntoOneWriterWhole(t *testing.T) {
+	k, kl := newEngine(t)
+	kl.behave = func(_ *core.Pod, _ io.Reader, stdout, stderr io.Writer) int {
+		for range 200 {
+			_, _ = io.WriteString(stdout, "o")
+			_, _ = io.WriteString(stderr, "e")
+		}
+		return 0
+	}
+	for i := range 20 {
+		c := stepContainer(t, k, kl.root)
+		c.Name = fmt.Sprintf("step-%d", i)
+		var both bytes.Buffer
+		if code, err := k.Run(context.Background(), c, nil, &both, &both); err != nil || code != 0 {
+			t.Fatalf("run %d: exit %d %v", i, code, err)
+		}
+		if strings.Count(both.String(), "o") != 200 || strings.Count(both.String(), "e") != 200 {
+			t.Fatalf("run %d: %d bytes: %q", i, both.Len(), both.String())
+		}
 	}
 }

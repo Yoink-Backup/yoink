@@ -71,8 +71,12 @@ func openStreams(dir string, input bool) (*streams, error) {
 }
 
 // copy streams stdin into the container and its output into stdout and stderr until end; the channel gets the first
-// error of the output's copies once both are done.
+// error of the output's copies once both are done. One copy writes at a time, so standard output and error given as one
+// writer, or as writers into one (an io.MultiWriter), reach it whole even when it is not safe for concurrent use, such
+// as a bytes.Buffer, whose ReadFrom an io.Copy would otherwise call from both copies at once.
 func (s *streams) copy(stdin io.Reader, stdout, stderr io.Writer) <-chan error {
+	var mu sync.Mutex
+	stdout, stderr = &serialWriter{mu: &mu, w: stdout}, &serialWriter{mu: &mu, w: stderr}
 	if s.stdin != nil {
 		go func() {
 			_, _ = io.Copy(s.stdin, stdin)
@@ -92,6 +96,19 @@ func (s *streams) copy(stdin io.Reader, stdout, stderr io.Writer) <-chan error {
 	result := make(chan error, 1)
 	go func() { result <- errors.Join(<-done, <-done) }()
 	return result
+}
+
+// serialWriter writes into w while it holds mu, which the writers of one run share. It has no ReadFrom, so io.Copy
+// writes into it only through Write.
+type serialWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (s *serialWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 // end closes the holders once the container ended: the output's readers then read what is left and stop, and a write
