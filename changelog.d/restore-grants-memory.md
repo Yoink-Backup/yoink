@@ -1,0 +1,1 @@
+- A restore lets go of each read grant once its part was read, or once it expired, so its memory no longer grows with the chunks it serves.
