@@ -183,8 +183,10 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 		}
 	})
 	t.Run("a step that reaches the API server says so every time, its streams in one writer or two", func(t *testing.T) {
-		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
-		for i := range 20 {
+		failed := 0
+		for i := range 40 {
+			// what the step wrote also goes to a file of its work directory, to tell a lost write from a lost read
+			probe := fmt.Sprintf(`timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached | tee /work/probe-%d`, i)
 			var out, errOut bytes.Buffer
 			second := io.Writer(&errOut)
 			if i%2 == 1 {
@@ -192,11 +194,14 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 			}
 			start := time.Now()
 			code, err := k.Run(ctx, step("", probe), nil, &out, second)
-			t.Logf("run %d: exit %d %v after %s, stdout %q, stderr %q", i, code, err, time.Since(start).Round(time.Millisecond), out.String(), errOut.String())
 			if err != nil || code != 0 || out.String() != "reached\n" {
-				t.Fatalf("run %d: exit %d %v, stdout %q, stderr %q", i, code, err, out.String(), errOut.String())
+				written, _ := os.ReadFile(filepath.Join(work, fmt.Sprintf("probe-%d", i)))
+				t.Errorf("run %d (one writer %v): exit %d %v after %s, stdout %q, stderr %q, the step's file %q", i, i%2 == 1, code, err,
+					time.Since(start).Round(time.Millisecond), out.String(), errOut.String(), written)
+				failed++
 			}
 		}
+		t.Logf("%d of 40 runs lost their output", failed)
 	})
 	t.Run("the network none reaches nothing, the default network the API server", func(t *testing.T) {
 		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
