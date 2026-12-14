@@ -109,8 +109,10 @@ func TarDownload(x *ChunkIndex) *Download {
 	return d
 }
 
-// WriteRange writes length bytes of the download from offset to w, fewer where the download ends first, and answers how
-// many it wrote. It reads only the chunks of the range, through read.
+// WriteRange writes length bytes of the download from offset to w: literal bytes as they are, a file's bytes from its
+// chunks, which it reads ExpandWorkers ahead of the one it writes, across the download's files, and checks each file
+// whose whole the range covers against its SHA-256. A download of many small files so waits on one read's latency per
+// ExpandWorkers files, not per file.
 func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, read ChunkReader, offset, length int64) (int64, error) {
 	if offset < 0 || length < 0 {
 		return 0, errors.New("a download's range starts and lasts at least at 0")
@@ -118,96 +120,63 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 	if offset >= d.Size || length == 0 {
 		return 0, nil
 	}
-	end := offset + min(length, d.Size-offset)
-	var written, at int64
-	for _, s := range d.parts {
-		if at >= end {
-			break
-		}
-		from, to := max(offset, at)-at, min(end, at+s.size)-at
-		at += s.size
-		if from >= to {
-			continue
-		}
-		var n int64
-		var err error
-		if s.literal != nil {
-			var k int
-			k, err = w.Write(s.literal[from:to])
-			n = int64(k)
-		} else {
-			n, err = writeFileRange(ctx, w, x, x.Files[s.file], from, to, read)
-		}
-		written += n
-		if err != nil {
-			return written, err
-		}
-	}
-	return written, nil
-}
-
-// writeFileRange writes bytes from to to of a chunked file, its chunks read ExpandWorkers ahead and written in order,
-// and checks the file's SHA-256 when the range is the whole file.
-func writeFileRange(ctx context.Context, w io.Writer, x *ChunkIndex, f ChunkedFile, from, to int64, read ChunkReader) (int64, error) {
-	// the chunks the range covers, and where in the first one it starts
-	type piece struct {
-		chunk    int
-		from, to int64
-	}
-	var pieces []piece
-	var at int64
-	for _, n := range f.Chunks {
-		if at >= to {
-			break
-		}
-		size := x.Chunks[n].Size
-		if at+size > from {
-			pieces = append(pieces, piece{n, max(from, at) - at, min(to, at+size) - at})
-		}
-		at += size
-	}
+	steps := d.steps(x, offset, offset+min(length, d.Size-offset))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
 		data []byte
 		err  error
 	}
-	pending := make([]chan result, len(pieces))
-	start := func(k int) {
-		ch := make(chan result, 1)
-		pending[k] = ch
-		go func() {
-			c := x.Chunks[pieces[k].chunk]
-			stored, err := read(ctx, x, pieces[k].chunk)
-			if err == nil {
-				stored, err = Decompress(stored, c)
+	pending := make([]chan result, len(steps))
+	next := 0 // the next step whose chunk no read started for
+	startNext := func() {
+		for ; next < len(steps); next++ {
+			if steps[next].literal != nil {
+				continue
 			}
-			ch <- result{stored, err}
-		}()
+			k := next
+			next++
+			ch := make(chan result, 1)
+			pending[k] = ch
+			go func() {
+				c := x.Chunks[steps[k].chunk]
+				stored, err := read(ctx, x, steps[k].chunk)
+				if err == nil {
+					stored, err = Decompress(stored, c)
+				}
+				ch <- result{stored, err}
+			}()
+			return
+		}
 	}
-	for k := range min(ExpandWorkers, len(pieces)) {
-		start(k)
+	for range ExpandWorkers {
+		startNext()
 	}
 	var whole hash.Hash
-	if from == 0 && to == f.Size {
-		whole = sha256.New()
-	}
 	var written int64
-	for k, p := range pieces {
-		res := <-pending[k]
-		pending[k] = nil
-		if res.err != nil {
-			return written, res.err
-		}
-		if next := k + ExpandWorkers; next < len(pieces) {
-			start(next)
-		}
-		part := res.data[p.from:p.to]
-		if whole != nil {
-			whole.Write(part)
-			// A reader with the advertised length can finish before it sees a later error.
-			if k == len(pieces)-1 && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != f.Digest {
-				return written, fmt.Errorf("file %s does not match its SHA-256 in the chunk index", f.Path)
+	for k, st := range steps {
+		part := st.literal
+		if part == nil {
+			res := <-pending[k]
+			pending[k] = nil
+			if res.err != nil {
+				return written, res.err
+			}
+			startNext()
+			part = res.data[st.from:st.to]
+			f := x.Files[st.file]
+			if st.first {
+				whole = nil
+				if st.whole {
+					whole = sha256.New()
+				}
+			}
+			if whole != nil {
+				whole.Write(part)
+				// A reader with the advertised length can finish before it sees a later error.
+				if st.last && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != f.Digest {
+					return written, fmt.Errorf("file %s does not match its SHA-256 in the chunk index", f.Path)
+				}
 			}
 		}
 		n, err := w.Write(part)
@@ -216,6 +185,53 @@ func writeFileRange(ctx context.Context, w io.Writer, x *ChunkIndex, f ChunkedFi
 			return written, err
 		}
 	}
-
 	return written, nil
+}
+
+// step is one write of a download's range: literal bytes, or the stretch from to to of a chunk of one of the index's
+// files; first and last mark a file's first and last stretch in the range, whole a file the range covers whole.
+type step struct {
+	literal            []byte
+	file, chunk        int
+	from, to           int64
+	first, last, whole bool
+}
+
+// steps are the writes of the download's bytes from start to end, in order.
+func (d *Download) steps(x *ChunkIndex, start, end int64) []step {
+	var steps []step
+	var at int64
+	for _, s := range d.parts {
+		if at >= end {
+			break
+		}
+		from, to := max(start, at)-at, min(end, at+s.size)-at
+		at += s.size
+		if from >= to {
+			continue
+		}
+		if s.literal != nil {
+			steps = append(steps, step{literal: s.literal[from:to]})
+			continue
+		}
+		f := x.Files[s.file]
+		first := len(steps)
+		var in int64
+		for _, n := range f.Chunks {
+			if in >= to {
+				break
+			}
+			size := x.Chunks[n].Size
+			if in+size > from {
+				steps = append(steps, step{file: s.file, chunk: n, from: max(from, in) - in, to: min(to, in+size) - in})
+			}
+			in += size
+		}
+		if len(steps) > first {
+			whole := from == 0 && to == f.Size
+			steps[first].first, steps[first].whole = true, whole
+			steps[len(steps)-1].last = true
+		}
+	}
+	return steps
 }

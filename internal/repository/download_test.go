@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // indexOf reads the chunk index of a chunked point archive.
@@ -166,5 +167,44 @@ func TestReadingAChunkIndexNamesTheReadsFailure(t *testing.T) {
 	_, err := ReadChunkIndex(r, nil)
 	if err == nil || !strings.Contains(err.Error(), "no identity matched") || strings.Contains(err.Error(), "does not start with its catalog") {
 		t.Fatalf("the error does not name the read's failure: %v", err)
+	}
+}
+
+// A directory of small files, one chunk each, downloads with ExpandWorkers chunk reads at once across its files, as a
+// file of many chunks does within itself: a restore of a snapshot repository's many small files waits on one read's
+// latency per ExpandWorkers files, not per file.
+func TestADownloadReadsAheadAcrossItsFiles(t *testing.T) {
+	files := map[string][]byte{}
+	var names []string
+	for i := range 40 {
+		name := "repository/indices/" + strconv.Itoa(i)
+		files[name] = randomBytes(uint64(i+1), 4096)
+		names = append(names, name)
+	}
+	archive, checks, stored := chunkedPoint(t, files, names)
+	x := indexOf(t, archive, checks)
+	target, err := DirectoryDownload(x, "repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var running, most atomic.Int32
+	read := func(ctx context.Context, x *ChunkIndex, i int) ([]byte, error) {
+		now := running.Add(1)
+		defer running.Add(-1)
+		for {
+			seen := most.Load()
+			if now <= seen || most.CompareAndSwap(seen, now) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond) // an object storage read's latency
+		return readStored(stored)(ctx, x, i)
+	}
+	whole := readRange(t, target, x, read, 0, target.Size)
+	if int64(len(whole)) != target.Size {
+		t.Fatalf("the directory's tar holds %d bytes, its download says %d", len(whole), target.Size)
+	}
+	if got := most.Load(); got != ExpandWorkers {
+		t.Fatalf("at most %d chunk reads ran at once across the directory's files, want %d", got, ExpandWorkers)
 	}
 }

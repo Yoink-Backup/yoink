@@ -1,0 +1,1 @@
+- A restore of a directory artifact reads its chunks four ahead across the directory's files, not within each file alone, so a directory of many small files no longer waits on one read's latency per file.
