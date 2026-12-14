@@ -49,7 +49,12 @@ The broker signs nothing for the second region.
 2. It uploads each part and writes the manifest last.
 3. An upload that object storage answers 408, 429 or 5xx, or whose connection is lost, is sent again after a growing
    pause (six attempts).
-4. A 412 to such a retry counts as written only if `POST /v1/written` finds the object with the body's size and
+4. Each attempt sends a grant that is valid for at least one more minute. The seal asks the broker for a fresh grant
+   when the one it holds expires sooner: a grant of a batch expires while the parts before it upload, and an attempt can
+   outlast its grant while it waits for the client's timeout.
+5. A 403 is sent again once, at once, with a fresh grant, since a grant can expire on its way. A second 403 fails the
+   upload.
+6. A 412 to such a retry counts as written only if `POST /v1/written` finds the object with the body's size and
    SHA-256.
 
 No tool's output is printed or recorded, since it may quote data.

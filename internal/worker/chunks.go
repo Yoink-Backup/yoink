@@ -349,7 +349,8 @@ func (s *chunkStore) storeBatch(batch []pendingChunk) ([]repository.Chunk, error
 		if !ok {
 			return nil, errors.New("the broker granted no upload of a chunk")
 		}
-		version, err := s.job.upload(s.ctx, g, s.begin.Run, part.Name, sealed[k])
+		// the batch's grant first; one that expired before this chunk's turn, or during its attempts, is asked for again
+		version, err := s.job.upload(s.ctx, s.job.grantOnce(g, s.begin, req.Objects[k]), s.begin.Run, part.Name, sealed[k])
 		if err != nil {
 			return nil, err
 		}

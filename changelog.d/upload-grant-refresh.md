@@ -1,0 +1,1 @@
+- A seal's upload whose grant expired, while the parts of its batch before it uploaded or while an attempt waited for its timeout, asks the broker for a fresh grant instead of failing with `object storage answered 403`.

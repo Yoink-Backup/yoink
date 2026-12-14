@@ -59,18 +59,37 @@ func at(name string, err error) error {
 	return step{name, err}
 }
 
-// uploader uploads the objects of the run begin began, each with its own grant.
+// uploader uploads the objects of the run begin began, each with its own grants.
 func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, []byte) error {
 	return func(ctx context.Context, name string, body []byte) error {
-		var g store.Grant
 		sums := store.SumsOf(body)
-		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: name, SHA256: sums.SHA256, MD5: sums.MD5}
-		if err := j.Broker.Post(ctx, "/v1/upload", req, &g, answerLimit); err != nil {
-			return err
+		_, err := j.upload(ctx, j.grants(begin, broker.UploadObject{Name: name, SHA256: sums.SHA256, MD5: sums.MD5}), begin.Run, name, body)
+		return err
+	}
+}
+
+// grants asks the broker for a fresh grant of one object of the run begin began at each call.
+func (j *Job) grants(begin broker.BeginAnswer, o broker.UploadObject) grantSource {
+	req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: o.Name, SHA256: o.SHA256, MD5: o.MD5}
+	return func(ctx context.Context) (store.Grant, error) {
+		var g store.Grant
+		err := j.Broker.Post(ctx, "/v1/upload", req, &g, answerLimit)
+		return g, err
+	}
+}
+
+// grantOnce answers first, a grant the broker already issued, while it is valid for grantMargin more, and then fresh
+// grants of its object.
+func (j *Job) grantOnce(first store.Grant, begin broker.BeginAnswer, o broker.UploadObject) grantSource {
+	fresh := j.grants(begin, o)
+	used := false
+	return func(ctx context.Context) (store.Grant, error) {
+		if !used {
+			used = true
+			if valid(first, j.Now()) {
+				return first, nil
+			}
 		}
-		if _, err := j.upload(ctx, g, begin.Run, name, body); err != nil {
-			return err
-		}
-		return nil
+		return fresh(ctx)
 	}
 }
