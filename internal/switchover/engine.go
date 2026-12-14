@@ -57,8 +57,12 @@ type Options struct {
 	Reachable func(ctx context.Context, binding string) bool
 	// Compat checks that a cluster's platform takes what this program writes there (Compatible); nil checks none.
 	Compat CompatChecker
-	// Records writes the run's Switchover into its target when it ends; nil writes none.
+	// Records writes the run's Switchover record while it runs and when a command ends, into the places the plan's
+	// records names; nil writes none.
 	Records RecordWriter
+	// RecordEvery is how often Records writes the record at most while no state changes, and at least while a command
+	// goes on; DefaultRecordEvery when zero.
+	RecordEvery time.Duration
 	// DrillTarget tells whether the target declares itself the plan's drill target (KubernetesDrillTarget), which a
 	// rerun requires before it resets anything; nil refuses every rerun.
 	DrillTarget DrillTargetChecker
@@ -135,6 +139,8 @@ type Engine struct {
 	kept      keptGoing
 	// stepDirs are the directories of steps of a closed attempt whose undo runs now (attemptStepDir), instead of StepDir's
 	stepDirs map[StepRef]string
+	// live writes the run's record while it runs (noteRecord)
+	live *liveRecords
 }
 
 type bindingSource struct {
@@ -399,7 +405,14 @@ func (j *Journal) findPhase(name string) *PhaseRecord {
 	return nil
 }
 
-func (e *Engine) save() error { return e.Journal.write(e.o.Dir) }
+// save writes the journal, and the run's record when it is due (noteRecord).
+func (e *Engine) save() error {
+	if err := e.Journal.write(e.o.Dir); err != nil {
+		return err
+	}
+	e.noteRecord(false)
+	return nil
+}
 
 func (e *Engine) hook(at string) error {
 	if e.o.Hook == nil {
@@ -485,7 +498,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		j.Outcome = Succeeded
 		end := e.o.Now().UTC()
 		j.Ended = &end
-		e.record(ctx)
+		e.noteRecord(true)
 		e.releaseLeases(ctx)
 	} else {
 		j.Outcome = Stopped
@@ -848,7 +861,7 @@ func (e *Engine) Rollback(ctx context.Context) error {
 	if len(j.Rolled) == 0 {
 		j.Rolled = []string{}
 	}
-	e.record(ctx)
+	e.noteRecord(true)
 	e.releaseLeases(ctx)
 	return e.save()
 }
@@ -890,7 +903,7 @@ func (e *Engine) Retire(ctx context.Context) error {
 		return err
 	}
 	j.Retired, j.Outcome = true, Succeeded
-	e.record(ctx)
+	e.noteRecord(true)
 	e.releaseLeases(ctx)
 	return e.save()
 }

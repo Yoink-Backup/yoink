@@ -1,19 +1,20 @@
-{{/* Switchovers: the record each switchover run wrote into its target cluster when it ended, newest first. Switchovers
-     belong to a cluster, so the namespace does not narrow them. */}}
+{{/* Switchovers: the record each switchover run writes into its target cluster, its source cluster or both while it runs
+     and when it ends, newest first, once per run. Switchovers belong to a cluster, so the namespace does not narrow
+     them. The page follows the records (live.js): a running run's step and time count on. */}}
 {{define "switchovers"}}<!doctype html><html lang="en"><head>{{template "head" "Switchovers · Yoink!"}}</head>
 <body>{{template "frame" (frame "switchovers" .Selected .Namespace nil .Viewer)}}
-<main id="main" class="page" tabindex="-1"><div class="heading"><h1>Switchovers</h1></div>
+<main id="main" class="page" tabindex="-1" data-stream="{{.Stream}}"><div class="heading"><h1>Switchovers</h1></div>
 {{$notices := .ListNotices}}{{$complete := and .Results (not $notices)}}{{template "list-notices" $notices}}
-{{$all := .Switchovers}}<p class="note" role="status">{{if and $complete (not $all)}}No switchover has written its record into {{with .Selected}}cluster {{.}}{{else}}these clusters{{end}} yet.{{else}}{{len $all}} switchover{{if ne (len $all) 1}}s{{end}}{{if not $complete}} shown{{end}}.{{end}} A switchover run writes its record into its target cluster when it succeeds, is rolled back or retires its source.{{with .Namespace}} Switchovers are cluster-wide. Other sections keep the selected namespace <strong>{{.}}</strong>.{{end}}</p>
+{{$all := .Switchovers}}<p class="note" role="status">{{if and $complete (not $all)}}No switchover has written its record into {{with .Selected}}cluster {{.}}{{else}}these clusters{{end}} yet.{{else}}{{len $all}} switchover{{if ne (len $all) 1}}s{{end}}{{if not $complete}} shown{{end}}.{{end}} A switchover run writes its record while it runs and when it ends, into its target cluster, its source cluster or both, as its plan says.{{with .Namespace}} Switchovers are cluster-wide. Other sections keep the selected namespace <strong>{{.}}</strong>.{{end}}</p>
 {{if $all}}<div class="table-wrap"><table class="records switchovers-table" id="switchovers" aria-label="Switchovers"><thead><tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Mode</th><th scope="col">From → to</th><th scope="col">Run by</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead><tbody>
 {{range $all}}<tr class="record-row{{if eq .Tone "fail"}} problem fail{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
 <th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a>{{with .Spec.Plan}}<small class="reason">plan {{.}}</small>{{end}}</span></th>
-<td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{template "switchover-failures" (dict "Steps" .Failures "Href" .Href)}}</td>
+<td data-label="Outcome">{{if .Silent}}{{template "status" (pill "warn" "Silent")}}{{else}}{{template "status" (pill .Tone .Word)}}{{end}}{{$href := .Href}}{{with .Current}}<small class="reason cause"><a href="{{$href}}#{{.ID}}">{{.Phase}} · {{.Name}}</a></small>{{end}}{{template "switchover-failures" (dict "Steps" .Failures "Href" .Href)}}</td>
 <td data-label="Mode">{{.Spec.Mode}}</td>
-<td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}{{with .OtherRecordCluster}} <small class="reason">record in cluster {{.}}</small>{{end}}</td>
+<td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}{{with .Location}} <small class="reason">{{.}}</small>{{end}}</td>
 <td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
 <td data-label="Started">{{with .Started}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
-<td data-label="Took">{{with .Took}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
+<td data-label="Took">{{if and .Running .Spec.Started (not .Silent)}}{{template "elapsed" .Spec.Started}} so far{{else}}{{with .Took}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}{{end}}</td></tr>{{end}}
 </tbody></table></div>
 {{end}}
 </main></body></html>{{end}}
@@ -27,18 +28,24 @@
 {{else}}<p><b>{{.Phase}} step <a href="#{{.ID}}">{{.Name}}</a> failed{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}</b>{{with diagnosticPreview .Error}}: {{.}}{{else}}. The run recorded no message for this failure.{{end}}</p>{{end}}{{end}}{{end}}
 
 {{/* A switchover's page: its outcome, what ran where and by whom, the points it took, and every phase and step with its
-     state, its error in full, its plain outputs and who confirmed it when. Routine successes start folded. */}}
+     state, how long it took or has run and may run, its error in full, its plain outputs and who confirmed it when.
+     Routine successes start folded. While the run runs, the page follows its record (live.js). */}}
 {{define "switchover"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
 {{template "frame" (frame "switchovers" .Cluster "" nil .Viewer)}}
-<main id="main" class="page run-page switchover-page" tabindex="-1">
+<main id="main" class="page run-page switchover-page" tabindex="-1" data-stream="{{.Stream}}">
 {{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb "Switchover" .Name ""))}}
 {{with .Switchover}}{{$s := .}}
-<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from cluster {{.Spec.Source}} to cluster {{.Spec.Target}}{{with .OtherRecordCluster}} · record in cluster {{.}}{{end}}</p></div></div>
-<div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} after {{.}}{{end}}</h2>
+<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from cluster {{.Spec.Source}} to cluster {{.Spec.Target}}{{with .Location}} · {{.}}{{end}}</p></div></div>
+{{if .Silent}}<div class="banner warn" role="status" id="outcome"><h2>{{template "status" (pill "warn" "Silent")}}{{with .Current}} at <a href="#{{.ID}}">{{.Phase}} · {{.Name}}</a>{{end}}</h2>
+<p>The record says the run goes on, but the run has written nothing since {{template "ago" .Updated}}, and it writes the record at least every 30 seconds while a command runs. Its command may have ended without a word, such as a stopped program or a workstation that went away. The run's journal says where it stands: <code>yoink --offline switchover status --in &lt;the run's directory&gt;</code>.</p></div>
+{{else if .Running}}<div class="banner run" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Current}} <a href="#{{.ID}}">{{.Phase}} · {{.Name}}</a>{{end}}</h2>
+<p>{{with .Spec.Started}}Running for {{template "elapsed" .}}. {{end}}{{with .Updated}}The run wrote this record {{template "ago" .}}; this page follows it.{{end}}</p>
+{{template "switchover-failures" (dict "Steps" .Failures "Href" "")}}</div>
+{{else}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} after {{.}}{{end}}</h2>
 {{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
 {{else if eq .Spec.Outcome "RolledBack"}}<p>The run was rolled back: what ran was taken back, newest first, through each action's undo, then the plan's rollback steps ran.</p>{{end}}
-{{template "switchover-failures" (dict "Steps" .Failures "Href" "")}}</div>
+{{template "switchover-failures" (dict "Steps" .Failures "Href" "")}}</div>{{end}}
 <div class="switchover-details">
 <div class="grid two">
 <section class="card" id="run" aria-labelledby="run-title"><h2 id="run-title">The run</h2><dl class="kv">
@@ -49,7 +56,9 @@
 <dt>Target</dt><dd>{{.Spec.Target}}</dd>
 <dt>Run by</dt><dd>{{with .Spec.RunBy}}{{.}}{{else}}<span class="gap-inline">Not recorded: the workstation named no one.</span>{{end}}</dd>
 <dt>Started</dt><dd>{{with .Spec.Started}}{{template "when" .}}{{else}}Not recorded{{end}}</dd>
-<dt>Ended</dt><dd>{{with .Spec.Ended}}{{template "when" .}}{{else}}Not recorded{{end}}</dd>
+<dt>Ended</dt><dd>{{if .Spec.Ended}}{{template "when" .Spec.Ended}}{{else if .Running}}Not yet{{else}}Not recorded{{end}}</dd>
+{{with .Spec.Step}}<dt>{{if $s.Running}}Now at{{else}}Last step{{end}}</dt><dd><a href="#step-{{.}}"><code>{{.}}</code></a></dd>{{end}}
+{{with .Updated}}<dt>Record written</dt><dd>{{template "ago" .}}{{with $s.Spec.RecordedIn}} <small class="reason">into the {{.}}</small>{{end}}</dd>{{end}}
 </dl></section>
 <section class="card" id="points" aria-labelledby="points-title"><h2 id="points-title">Points it took</h2>
 {{with .TakenPoints}}{{template "point-id-toggle" "taken-points"}}
@@ -60,14 +69,18 @@
 <section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>
 {{range .Phases}}<h3 class="phase" id="phase-{{.Name}}">{{.Name}} {{template "status" (pill .Tone .Word)}}</h3>
 {{if .Steps}}<ol class="step-list">{{range .Steps}}<li><details class="step {{.Tone}}" id="{{.ID}}"{{if or (ne .State "Succeeded") .Error (gt .Attempts 1)}} open{{end}}>
-<summary><span class="step-title">{{.Name}}</span><span class="muted">{{.Type}}{{with .Action}} · {{.}}{{end}}</span>{{template "status" (pill .Tone .Word)}}</summary>
+<summary><span class="step-title">{{.Name}}</span><span class="muted">{{.Type}}{{with .Action}} · {{.}}{{end}}{{with .Took}} · took {{.}}{{end}}</span>{{template "status" (pill .Tone .Word)}}</summary>
 <div class="step-body">
+{{if and .Running .Started}}<p class="hint">Running for {{template "elapsed" .Started}}{{with .Allowed}} of {{.}} allowed{{end}}.</p>{{end}}
 {{with .Error}}<p><b>What the run said:</b></p><pre class="cause fail">{{.}}</pre>{{end}}
 {{with .Means}}<p class="hint">{{.}}</p>{{end}}
 <dl class="kv">
 <dt>Type</dt><dd>{{.Type}}</dd>
 {{with .Action}}<dt>Action</dt><dd><code>{{.}}</code></dd>{{end}}
 <dt>Attempts</dt><dd>{{.Attempts}}</dd>
+{{with .Started}}<dt>Started</dt><dd>{{template "when" .}}</dd>{{end}}
+{{with .Ended}}<dt>Ended</dt><dd>{{template "when" .}}</dd>{{end}}
+{{with .Allowed}}<dt>Allowed</dt><dd>{{.}}</dd>{{end}}
 {{$step := .}}{{with .OutputNames}}<dt>Outputs</dt><dd><dl class="kv">{{range .}}<dt><code>{{.}}</code></dt><dd><code class="wrap">{{$step.Output .}}</code></dd>{{end}}</dl><small class="reason">An output marked secret is never recorded.</small></dd>{{end}}
 {{with .Confirmations}}<dt>Confirmed</dt><dd><ul class="confirmations">{{range .}}<li>{{confirmed .Point}} by <strong>{{.By}}</strong>, {{template "when" (ref .At)}}</li>{{end}}</ul></dd>{{end}}
 </dl></div></details></li>{{end}}</ol>{{else}}<p class="gap">The phase recorded no step.</p>{{end}}

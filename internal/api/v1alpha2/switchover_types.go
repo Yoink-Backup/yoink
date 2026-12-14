@@ -73,6 +73,12 @@ type SwitchoverPlanSpec struct {
 	// rollback and discard are commands of their own, and a rerun takes reset before restore.
 	// +required
 	Phases SwitchoverPlanPhases `json:"phases"`
+	// Where the run writes its Switchover record while it runs and when it ends: into the target, into the source, or
+	// into both (the default). Each copy goes through that cluster's API binding; a cluster whose binding the run does
+	// not have, or not yet, gets none. A copy in the source keeps the run's history after its target is removed.
+	// +kubebuilder:validation:Enum=target;source;both
+	// +optional
+	Records string `json:"records,omitempty"`
 }
 
 // ---
@@ -651,9 +657,9 @@ func init() {
 	knownTypes = append(knownTypes, &SwitchoverPlan{}, &SwitchoverPlanList{}, &SwitchoverAction{}, &SwitchoverActionList{})
 }
 
-// Switchover is the record of one switchover run, which the run writes into its target cluster when it ends: its
-// phases and steps as they ran, who confirmed what, and its outcome, without any output marked secret. The console
-// lists it as it lists restores.
+// Switchover is the record of one switchover run, which the run writes while it runs and when it ends into its
+// target cluster, its source cluster or both (the plan's records): its phases and steps as they run, who confirmed
+// what, and its outcome, without any output marked secret. The console lists it as it lists restores.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=switchovers,singular=switchover
@@ -731,6 +737,23 @@ type SwitchoverSpec struct {
 	// +kubebuilder:validation:MaxItems=10
 	// +optional
 	Phases []SwitchoverPhaseRecord `json:"phases,omitempty"`
+	// The phase the run is in, or the last one it took.
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Phase string `json:"phase,omitempty"`
+	// The step that runs, or the last one the run reached, as <phase>.<step>.
+	// +kubebuilder:validation:MaxLength=97
+	// +optional
+	Step string `json:"step,omitempty"`
+	// When the run wrote this copy of its record. While a command of the run goes on, it writes the record on every
+	// change of a state and at least every 30 seconds, so a Running record whose time lies far back belongs to a
+	// command that no longer runs.
+	// +optional
+	Updated *metav1.Time `json:"updated,omitempty"`
+	// The cluster of the run this copy lies in: source or target. Both copies carry the same run.
+	// +kubebuilder:validation:Enum=source;target
+	// +optional
+	RecordedIn string `json:"recordedIn,omitempty"`
 }
 
 // ---
@@ -785,6 +808,15 @@ type SwitchoverStepRecord struct {
 	// +kubebuilder:validation:MaxItems=4
 	// +optional
 	Confirmations []SwitchoverConfirmation `json:"confirmations,omitempty"`
+	// When the step's latest attempt started.
+	// +optional
+	Started *metav1.Time `json:"started,omitempty"`
+	// When the step's latest attempt ended; unset while it runs.
+	// +optional
+	Ended *metav1.Time `json:"ended,omitempty"`
+	// How long the step may run before the run stops it: an action step's timeout.
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
 
 // ---

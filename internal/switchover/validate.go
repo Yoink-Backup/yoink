@@ -50,6 +50,16 @@ func Validate(b *Bundle) []string {
 	default:
 		add("mode %q is neither fresh nor adopt", p.Mode)
 	}
+	switch p.Records {
+	case "", RecordsBoth:
+	case RecordsTarget, RecordsSource:
+		side := map[string]string{RecordsTarget: p.Target.APIBinding, RecordsSource: p.Source.APIBinding}[p.Records]
+		if side == "" {
+			add("records: %s writes the run's record into the %s, which has no apiBinding", p.Records, p.Records)
+		}
+	default:
+		add("records %q is none of target, source and both", p.Records)
+	}
 	if b.policyErr != nil {
 		add("objects: %v", b.policyErr)
 	}

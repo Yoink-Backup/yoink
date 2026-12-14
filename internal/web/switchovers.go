@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"html/template"
@@ -27,24 +28,80 @@ func switchoverHref(cluster, name string) string {
 	return "/clusters/" + cluster + "/switchovers/" + name
 }
 
-// switchoverView is a Switchover record as the console shows it, in the cluster it was read from: the target of its run.
+// switchoverView is a Switchover record as the console shows it, in the cluster it was read from: the run's target, its
+// source, or both when the console lists a copy of each (Copies).
 type switchoverView struct {
 	v1alpha2.Switchover
 	Cluster string
 	Place   place
 	// TakenPoints preserves each recorded ID and the result of looking it up in the target cluster.
 	TakenPoints []takenPoint
+	// Copies are the clusters of a list that hold a copy of the run's record, the shown one among them; none on a
+	// switchover's page, which shows the copy of its cluster.
+	Copies []heldCopy
 }
+
+// heldCopy is a cluster that holds a copy of a run's record, and which of the run's clusters it is there (source or
+// target; "" in a record of an older program, which wrote only into the target).
+type heldCopy struct{ Cluster, Where string }
+
+// switchoverSilentAfter is how long a run's record may go unwritten while it says Running before the console says its
+// command may have ended: the run writes it at least every 30 seconds while a command goes on.
+const switchoverSilentAfter = 2 * time.Minute
 
 // Href is the switchover's page.
 func (s switchoverView) Href() string { return switchoverHref(s.Cluster, s.Name) }
 
-// OtherRecordCluster names the cluster holding the record when it differs from the recorded target.
-func (s switchoverView) OtherRecordCluster() string {
-	if s.Cluster == s.Spec.Target {
-		return ""
+// Location says which clusters hold the record when that is not only the run's target: "record in cluster <c>, the
+// source", or "records in clusters <a> (source) and <b> (target)" for a run the list shows from both.
+func (s switchoverView) Location() string {
+	copies := s.Copies
+	if len(copies) == 0 {
+		copies = []heldCopy{{s.Cluster, s.Spec.RecordedIn}}
 	}
-	return s.Cluster
+	if len(copies) == 1 {
+		c := copies[0]
+		switch {
+		case c.Cluster == s.Spec.Target && c.Where != "source":
+			return ""
+		case c.Where != "":
+			return "record in cluster " + c.Cluster + ", the " + c.Where
+		}
+		return "record in cluster " + c.Cluster
+	}
+	names := make([]string, 0, len(copies))
+	for _, c := range copies {
+		name := c.Cluster
+		if c.Where != "" {
+			name += " (" + c.Where + ")"
+		}
+		names = append(names, name)
+	}
+	return "records in clusters " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// Running tells a run whose record says it goes on: it neither ended nor stopped.
+func (s switchoverView) Running() bool { return s.Spec.Outcome == api.Running && s.Spec.Ended == nil }
+
+// Silent tells a running run whose record its run has not written for switchoverSilentAfter: its command may have
+// ended without a word, such as a killed program or a workstation that went away.
+func (s switchoverView) Silent() bool {
+	return s.Running() && s.Spec.Updated != nil && time.Since(s.Spec.Updated.Time) > switchoverSilentAfter
+}
+
+// Current is the step a running run is at; nil when the run does not run or its record names no step.
+func (s switchoverView) Current() *switchoverStep {
+	if !s.Running() {
+		return nil
+	}
+	for _, p := range s.Phases() {
+		for _, step := range p.Steps {
+			if step.Phase+"."+step.Name == s.Spec.Step || (s.Spec.Step == "" && step.State == api.Running) {
+				return &step
+			}
+		}
+	}
+	return nil
 }
 
 // Started is when the run started, or when its record was written where it records no start.
@@ -55,6 +112,9 @@ func (s switchoverView) Started() *metav1.Time {
 	}
 	return &t
 }
+
+// Updated is when the run wrote the record; nil in a record of an older program, which wrote it once at the end.
+func (s switchoverView) Updated() *metav1.Time { return s.Spec.Updated }
 
 // Took is how long the run took, from its start to its end; "" while either is not recorded.
 func (s switchoverView) Took() string {
@@ -123,6 +183,25 @@ func (s switchoverStep) OutputNames() []string {
 
 // Output is one of the step's plain outputs.
 func (s switchoverStep) Output(name string) string { return string(s.Outputs[name]) }
+
+// Running tells a step that runs now: the run's record says so and its latest attempt has not ended.
+func (s switchoverStep) Running() bool { return s.State == api.Running && s.Ended == nil }
+
+// Took is how long the step's latest attempt took; "" while it runs or its record has no times.
+func (s switchoverStep) Took() string {
+	if s.Started == nil || s.Ended == nil {
+		return ""
+	}
+	return duration(s.Ended.Sub(s.Started.Time))
+}
+
+// Allowed is how long the step may run; "" for a step without a timeout.
+func (s switchoverStep) Allowed() string {
+	if s.Timeout == nil || s.Timeout.Duration <= 0 {
+		return ""
+	}
+	return duration(s.Timeout.Duration)
+}
 
 // confirmationPoint says when a confirmation was given, in words.
 func confirmationPoint(point string) string {
@@ -260,6 +339,8 @@ type switchoverList struct {
 	Selected  string
 	Namespace string
 	Results   []switchoverResult
+	// Stream is the page's live stream, which follows the Switchover records of the clusters in scope.
+	Stream string
 }
 
 // ListNotices names all clusters affected by each problem listing switchovers.
@@ -269,16 +350,55 @@ func (l switchoverList) ListNotices() []listNotice {
 	})
 }
 
-// Switchovers are the listed records of every cluster in scope, newest first.
+// Switchovers are the listed runs of every cluster in scope, newest first: a run whose source and target both hold a
+// copy of its record once, as the copy its run wrote last says, with the clusters that hold one.
 func (l switchoverList) Switchovers() []switchoverView {
 	var all []switchoverView
+	index := map[string]int{}
 	for _, r := range l.Results {
-		all = append(all, r.Items...)
+		for _, s := range r.Items {
+			held := heldCopy{s.Cluster, s.Spec.RecordedIn}
+			run := cmp.Or(s.Spec.RunID, s.Name)
+			i, seen := index[run]
+			if !seen {
+				s.Copies = []heldCopy{held}
+				index[run] = len(all)
+				all = append(all, s)
+				continue
+			}
+			copies := append(all[i].Copies, held)
+			if updatedAt(s.Switchover).After(updatedAt(all[i].Switchover)) {
+				all[i] = s
+			}
+			slices.SortStableFunc(copies, func(a, b heldCopy) int { return cmp.Compare(a.Where, b.Where) })
+			all[i].Copies = copies
+		}
 	}
 	slices.SortStableFunc(all, func(a, b switchoverView) int {
 		return statusview.SwitchoverStarted(b.Switchover).Compare(statusview.SwitchoverStarted(a.Switchover).Time)
 	})
 	return all
+}
+
+// updatedAt is when a copy of a record was written: its update, or its creation in a record without one.
+func updatedAt(s v1alpha2.Switchover) time.Time {
+	if s.Spec.Updated != nil {
+		return s.Spec.Updated.Time
+	}
+	return s.CreationTimestamp.Time
+}
+
+// switchoverStream is the live stream of a Switchovers page in a cluster ("" for every cluster of the place), which
+// follows the Switchover records their runs write while they run.
+func (p place) switchoverStream(cluster string) string {
+	href := p.streamHref(cluster, "")
+	if href == "" {
+		return ""
+	}
+	path, raw, _ := strings.Cut(href, "?")
+	query, _ := url.ParseQuery(raw)
+	query.Set("follow", "switchovers")
+	return withQuery(path, query)
 }
 
 // switchoverReader reads a cluster's Switchover records with the person's token.
@@ -310,6 +430,8 @@ func serveSwitchovers(names []string, consoles map[string]*clusterConsole, displ
 			visible = slices.DeleteFunc([]string{selected}, func(name string) bool { return consoles[name] == nil })
 		}
 		l := switchoverList{Selected: selected, Namespace: namespace, Results: make([]switchoverResult, len(visible))}
+		// a cluster the console does not have gets no stream (streamHref)
+		l.Stream = consoles[names[0]].place.switchoverStream(selected)
 		var group sync.WaitGroup
 		asked := names[0]
 		if len(visible) > 0 {
@@ -342,6 +464,8 @@ type switchoverPage struct {
 	Cluster, Name    string
 	Switchover       *switchoverView
 	Heading, Missing string
+	// Stream is the page's live stream, which follows its cluster's Switchover records.
+	Stream string
 }
 
 // Title is the page's title: the switchover's kind and its name.
@@ -376,7 +500,7 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 			return
 		}
 		found, err := statusview.ReadSwitchover(ctx, client, name)
-		v := switchoverPage{Cluster: here.Cluster, Name: name}
+		v := switchoverPage{Cluster: here.Cluster, Name: name, Stream: here.switchoverStream(here.Cluster)}
 		code := http.StatusOK
 		switch {
 		case apierrors.IsUnauthorized(err):
@@ -387,7 +511,7 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 			return
 		case isObjectNotFound(err):
 			code, v.Heading = http.StatusNotFound, "No such switchover"
-			v.Missing = "Cluster " + here.Cluster + " holds no Switchover " + name + ". A run writes its record into its target when it ends; until then, and in a target without the kind, its journal is its only record."
+			v.Missing = "Cluster " + here.Cluster + " holds no Switchover " + name + ". A run writes its record into its target, its source or both, as its plan says, from its first step on; in a cluster without the kind or the run's API binding, its journal is its only record."
 		case apierrors.IsForbidden(err):
 			code, v.Heading, v.Missing = http.StatusForbidden, "You may not read this switchover", "Cluster "+here.Cluster+": "+switchoversNotice(err, "get")
 		case err != nil:

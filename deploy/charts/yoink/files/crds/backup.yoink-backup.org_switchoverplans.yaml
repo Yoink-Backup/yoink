@@ -2679,6 +2679,16 @@ spec:
                     - message: Each step of a phase has a name of its own.
                       rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
                 type: object
+              records:
+                description: |-
+                  Where the run writes its Switchover record while it runs and when it ends: into the target, into the source, or
+                  into both (the default). Each copy goes through that cluster's API binding; a cluster whose binding the run does
+                  not have, or not yet, gets none. A copy in the source keeps the run's history after its target is removed.
+                enum:
+                - target
+                - source
+                - both
+                type: string
               repositories:
                 description: Where the source's points lie, as an offline restore
                   takes them.

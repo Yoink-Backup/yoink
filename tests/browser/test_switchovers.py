@@ -4,10 +4,11 @@ reached from the menu, and a switchover's page with every phase and step, read w
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import KEYCLOAK_ONLY, OPERATOR, open_context
+from conftest import KEYCLOAK_ONLY, OPERATOR, following, open_context
 from playwright.sync_api import Browser, Page, expect
 
 if TYPE_CHECKING:
@@ -319,3 +320,88 @@ def test_switchover_list_and_detail_keep_the_first_failure_and_group_the_rest(ph
     more.click()
     phone.emulate_media(media="print")
     expect(banner.get_by_text("payments", exact=True)).to_be_visible()
+
+
+def instant(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def running_record(where: str, step: str = "provision.create", updated: datetime | None = None) -> dict[str, Any]:
+    """A run's record as the run writes it while one of its steps runs: the earlier steps with their times, the running
+    one with its start and the time it may take."""
+    now = updated or datetime.now(UTC)
+    phase = step.split(".", maxsplit=1)[0]
+    steps = {
+        "provision": [{"name": "create", "type": "action", "state": "Running", "attempts": 1}],
+        "restore": [{"name": "copy", "type": "action", "state": "Running", "attempts": 1}],
+    }
+    phases = [{"name": "provision", "state": "Running", "steps": steps["provision"]}]
+    steps[phase][0].update({"started": instant(now - timedelta(seconds=90)), "timeout": "30m0s"})
+    if phase == "restore":
+        steps["provision"][0].update(
+            {"state": "Succeeded", "started": instant(now - timedelta(minutes=5)), "ended": instant(now - timedelta(seconds=90))}
+        )
+        phases = [{"name": "provision", "state": "Succeeded", "steps": steps["provision"]}]
+        phases.append({"name": "restore", "state": "Running", "steps": steps["restore"]})
+    return {
+        "apiVersion": "backup.yoink-backup.org/v1alpha2",
+        "kind": "Switchover",
+        "metadata": {"name": "sw-live"},
+        "spec": {
+            "runID": "sw-live",
+            "mode": "fresh",
+            "plan": "drill",
+            "source": "west",
+            "target": "east",
+            "outcome": "Running",
+            "started": instant(now - timedelta(minutes=6)),
+            "phase": phase,
+            "step": step,
+            "updated": instant(now),
+            "recordedIn": where,
+            "phases": phases,
+        },
+    }
+
+
+def test_a_running_switchover_is_followed_live(page: Page, console: Console) -> None:
+    east = console.clusters["east"]
+    east.add(running_record("target"))
+    page.goto("/clusters/east/switchovers/sw-live")
+    following(page)
+    outcome = page.locator("#outcome")
+    expect(outcome).to_contain_text("Running")
+    expect(outcome.get_by_role("link", name="provision · create")).to_have_attribute("href", "#step-provision.create")
+    create = page.locator("[id='step-provision.create']")
+    expect(create.locator(".step-body")).to_be_visible()
+    expect(create).to_contain_text(re.compile(r"Running for 1 min 3\d s of 30 min allowed"))
+    # the run writes its record again as its next step starts: the page follows without a reload
+    page.evaluate("document.querySelector('#outcome').marked = true")
+    east.update("Switchover", None, "sw-live", {"spec": running_record("target", "restore.copy")["spec"]})
+    expect(outcome.get_by_role("link", name="restore · copy")).to_be_visible()
+    assert page.evaluate("document.querySelector('#outcome').marked === true"), "the banner is the same element, patched"
+    expect(create.locator("summary")).to_contain_text("took 3 min 30 s")
+    expect(create.locator("summary .badge")).to_have_text("Succeeded")
+
+
+def test_a_run_whose_record_went_quiet_says_so(page: Page, console: Console) -> None:
+    console.clusters["east"].add(running_record("target", updated=datetime.now(UTC) - timedelta(minutes=10)))
+    page.goto("/clusters/east/switchovers/sw-live")
+    outcome = page.locator("#outcome")
+    expect(outcome).to_have_class(re.compile(r"\bwarn\b"))
+    expect(outcome).to_contain_text("the run has written nothing since 10 minutes ago")
+
+
+def test_a_run_recorded_in_its_source_and_target_is_listed_once(page: Page, console: Console) -> None:
+    now = datetime.now(UTC)
+    console.clusters["west"].add(running_record("source", "restore.copy", now))
+    console.clusters["east"].add(running_record("target", "provision.create", now - timedelta(seconds=40)))
+    page.goto("/switchovers")
+    rows = page.get_by_role("row", name=re.compile("sw-live"))
+    expect(rows).to_have_count(1)
+    expect(rows.locator("td[data-label='From → to']")).to_contain_text("records in clusters west (source) and east (target)")
+    # the copy written last, the source's, says where the run stands
+    expect(rows.get_by_role("link", name="restore · copy")).to_have_attribute(
+        "href", "/clusters/west/switchovers/sw-live#step-restore.copy"
+    )
+    expect(rows.locator("td[data-label=Took]")).to_contain_text(re.compile(r"^6 min( \d+ s)? so far$"))

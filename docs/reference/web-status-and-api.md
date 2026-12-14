@@ -146,14 +146,23 @@ ID.
 
 ### Switchovers
 
-**Switchovers** shows the record each [switchover](../switchover.md) run wrote into its target cluster. Switchovers
-are cluster-scoped, so the namespace does not narrow the list.
+**Switchovers** shows the record each [switchover](../switchover.md) run writes into its target cluster, its source
+cluster or both, while it runs and when a command ends ([The run's record](../switchover.md#the-runs-record)).
+Switchovers are cluster-scoped, so the namespace does not narrow the list.
+
+- **The list** shows each run once, newest first: its outcome, the step it is at while it runs or the steps that
+  failed, its clusters, and how long it took or has run so far. A run whose source and target both hold a copy shows
+  the copy written last and names both clusters.
+- **A run's page** shows every phase and step. While the run runs, it names the step the run is at, how long each
+  step ran or has run so far, and the time an action step may take. A record that says `Running` but that the run has
+  not written for two minutes shows as `Silent`: the command that ran it may have ended without a word, and
+  `switchover status` reads its journal.
 
 ## Live updates
 
 Every page updates from one server-sent event stream (`GET /events`) scoped like the page. For the stream the console
 watches the DataSets, Restores, Backups and the Jobs of their steps in that scope, with the person's token, from the
-versions the page was read at.
+versions the page was read at. The Switchovers pages also watch the Switchover records (`follow=switchovers`).
 
 - Without the stream for 5 s the scope bar says "Live updates interrupted · retrying" and relative times stop
   counting. On reconnect the page's script fetches the page again.

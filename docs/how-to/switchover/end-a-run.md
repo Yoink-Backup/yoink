@@ -54,8 +54,7 @@ In `adopt` mode, a rollback cannot undo what the target did to the external stor
     ```
 
 2. Confirm before the first step with the phrase the run asks for.
-3. Check the last line: `run <ID>: Succeeded`. The run writes its record into the target with the outcome
-   `Retired`.
+3. Check the last line: `run <ID>: Succeeded`. The run's record shows the outcome `Retired`.
 
 ## Discard a fresh target
 
@@ -81,7 +80,9 @@ In `adopt` mode, a rollback cannot undo what the target did to the external stor
       --bind <binding>=<directory of key files>...
     ```
 
-4. Check the last line: `run <ID>: Discarded`.
+4. Check the last line: `run <ID>: Discarded`. Once the target is gone, the run's record stays only in the source,
+   where the plan's `records` is `source` or `both` and the run has the source's API binding
+   ([The run's record](../../switchover.md#the-runs-record)).
 
 The check matters for a target that was removed before the `removesTarget` step ran, by a discard interrupted after
 its delete or by hand. Such a target no longer answers. An unanswered API is no proof that the cluster is gone, so
@@ -131,4 +132,5 @@ rollback would run, which neither `run` nor `rollback` takes, and `discard` take
 
 - [Run a switchover](run.md)
 - [States](../../reference/switchover-plans.md#states) of runs and steps
-- [The journal and resuming](../../switchover.md#the-journal-and-resuming), which says where a run's record goes
+- [The journal and resuming](../../switchover.md#the-journal-and-resuming)
+- [The run's record](../../switchover.md#the-runs-record), which says where the console finds a run

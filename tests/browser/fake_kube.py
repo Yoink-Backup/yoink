@@ -131,7 +131,7 @@ class Cluster:
             self.objects.append(item)
             self.changed.notify_all()
 
-    def update(self, kind: str, namespace: str, name: str, change: dict[str, Any]) -> None:
+    def update(self, kind: str, namespace: str | None, name: str, change: dict[str, Any]) -> None:
         """Merge change into the object's top-level fields (a status write replaces status), as a new resource version."""
         with self.changed:
             item = self.find(kind, namespace, name)
@@ -157,7 +157,7 @@ class Cluster:
             self.logs[key] = self.logs.get(key, "") + line + "\n"
             self.changed.notify_all()
 
-    def find(self, kind: str, namespace: str, name: str) -> Object:
+    def find(self, kind: str, namespace: str | None, name: str) -> Object:
         for item in self.objects:
             meta = item["metadata"]
             if item["kind"] == kind and meta.get("namespace") == namespace and meta["name"] == name:
