@@ -74,9 +74,18 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 			{"kubectl", "get", "pods,pvc,pv", "--all-namespaces", "-o", "wide"},
 			{"kubectl", "describe", "pods", "--namespace", "runner"},
 			{"kubectl", "get", "events", "--all-namespaces", "--sort-by", ".lastTimestamp"},
+			{"kubectl", "get", "networkpolicies,pods", "--namespace", "runner", "--show-labels"},
+			{"iptables-save"},
 		} {
 			out, _ := exec.Command(engine.Program, append([]string{"exec", name}, args...)...).CombinedOutput()
 			t.Logf("%s:\n%s", strings.Join(args, " "), out)
+		}
+		// what k3s's network policy controller said
+		logs, _ := exec.Command(engine.Program, "logs", name).CombinedOutput()
+		for _, line := range strings.Split(string(logs), "\n") {
+			if strings.Contains(strings.ToLower(line), "netpol") || strings.Contains(strings.ToLower(line), "network policy") || strings.Contains(line, "iptables") {
+				t.Log(line)
+			}
 		}
 	})
 	var kubeconfig string
