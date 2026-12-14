@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,5 +70,30 @@ func TestStepFailureSurvivesJSONEscapingAndUTF8Boundaries(t *testing.T) {
 				t.Fatalf("invalid failure report: %d bytes, class %q, original error prefix %t", len(raw), report.Class, strings.HasPrefix(detail, report.Error))
 			}
 		})
+	}
+}
+
+// A list step that fails leaves why and its class in its container's termination message, where the coordinator reads
+// the class of a list Job whose report never ran; one that has no termination message writes none.
+func TestAFailedListStepReportsItsFailure(t *testing.T) {
+	message := filepath.Join(t.TempDir(), "termination-log")
+	if err := os.WriteFile(message, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(listPlanEnv, `{"exec": ["/nonexistent/tool"]}`)
+	if err := listStep(t.Context(), nil, io.Discard, message); err == nil {
+		t.Fatal("a step without a file passed")
+	}
+	var report api.StepReport
+	raw, _ := os.ReadFile(message)
+	if err := json.Unmarshal(raw, &report); err != nil || !strings.Contains(report.Error, "no file") {
+		t.Fatalf("report %s: %v", raw, err)
+	}
+	missing := filepath.Join(t.TempDir(), "termination-log")
+	if err := listStep(t.Context(), nil, io.Discard, missing); err == nil {
+		t.Fatal("a step without a file passed")
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("a step wrote a termination message its container does not have")
 	}
 }

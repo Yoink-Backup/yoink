@@ -27,13 +27,21 @@ func listPlan(args []string, name string, to any) error {
 }
 
 // listStep runs one step of a procedure's list action inside the tool's own image: the tool's standard output becomes
-// the step's file of /work, its standard error the container's log.
-func listStep(ctx context.Context, args []string, stderr io.Writer) error {
+// the step's file of /work, its standard error the container's log. A step that fails writes why, and the declared
+// class of its failure, into termination, its container's termination message, when the container has one: the
+// report's container never runs after a failed step, so the coordinator reads the class there.
+func listStep(ctx context.Context, args []string, stderr io.Writer, termination string) error {
 	var plan externalpoints.StepPlan
-	if err := listPlan(args, "list-step", &plan); err != nil {
-		return err
+	err := listPlan(args, "list-step", &plan)
+	if err == nil {
+		err = externalpoints.RunStep(ctx, plan, "/work", stderr, externalpoints.RetryWaits)
 	}
-	return externalpoints.RunStep(ctx, plan, "/work", stderr)
+	if err != nil {
+		if _, statErr := os.Stat(termination); statErr == nil {
+			_ = writeStepReport("", termination, err)
+		}
+	}
+	return err
 }
 
 // listReport ends a list Job: it maps the files the steps left in /work to points as the procedure declares and

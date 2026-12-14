@@ -523,7 +523,7 @@ A change test passed when its restore test succeeded; a failed capture fails it 
 
 | A capture or restore test failed | Retry |
 | --- | --- |
-| With a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`, `Unschedulable`) | Once more as `<name>-retry`, once per change test. A retried capture's restore test takes the retry's name |
+| With a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`, `SourceBusy`, `Unschedulable`) | Once more as `<name>-retry`, once per change test. A retried capture's restore test takes the retry's name |
 | A capture, while its subject or a readiness ref was not Ready, whatever its class | Also once. The failed Backup records which one and why in `status.notReadyAtFailure`, by the rules of [the subject's readiness](copier-and-age-reader.md#the-subjects-readiness). The retry waits until all of them are Ready again (served as the result `subjectNotReady`), for at most the tier's `captureEvery` after the failure; then the change test stays failed and the coordinator logs that it is not retried |
 
 The leader serves:
@@ -557,7 +557,8 @@ failures: [{class: AuthenticationFailed, pattern: "password authentication faile
 ```
 
 - The class is one the catalog lets a procedure declare: `AuthenticationFailed`, `PermissionDenied`,
-  `SourceUnreachable`, `VersionMismatch`, `StorageFull`, `DataInvalid`.
+  `SourceUnreachable`, `SourceBusy`, `VersionMismatch`, `StorageFull`, `DataInvalid`. `SourceBusy` is a resource of
+  the data store that is being created, changed or deleted, which a later try finds settled.
 - The pattern is an RE2 expression that a line of the tool's standard error matches.
 - The step runner reads the tool's standard error for them, line by line, and keeps no line. The first match classes
   a failed exit, which is `ToolFailed` without one.

@@ -1,0 +1,1 @@
+- A list step of External points declares `failures` and runs a run that failed with a transient class, such as the new `SourceBusy` for a resource being created, changed or deleted, again after growing pauses; a Restore whose list Job still fails records the declared class, so a change test is tried once more.

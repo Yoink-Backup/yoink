@@ -21,7 +21,7 @@ func TestEveryClassIsExplainedInPlainWords(t *testing.T) {
 			t.Errorf("%s is not known", c)
 		}
 	}
-	for _, c := range []Class{Timeout, OutOfMemory, Evicted, ImageUnavailable, QuotaExceeded, VerifyMismatch, InputMissing, ToolFailed, TargetNotIsolated, AuthenticationFailed, SourceUnreachable} {
+	for _, c := range []Class{Timeout, OutOfMemory, Evicted, ImageUnavailable, QuotaExceeded, VerifyMismatch, InputMissing, ToolFailed, TargetNotIsolated, AuthenticationFailed, SourceUnreachable, SourceBusy} {
 		if !Known(string(c)) {
 			t.Errorf("%s is missing", c)
 		}
@@ -37,7 +37,7 @@ func TestEveryClassIsExplainedInPlainWords(t *testing.T) {
 // Only the classes a tool's own words can tell apart may be declared by a procedure; the platform's own come from what
 // Kubernetes and the platform observed.
 func TestAProcedureDeclaresOnlyToolClasses(t *testing.T) {
-	if !Declarable(string(AuthenticationFailed)) || Declarable(string(OutOfMemory)) || Declarable(string(TargetNotIsolated)) || Declarable(string(Timeout)) || Declarable("Nonsense") {
+	if !Declarable(string(AuthenticationFailed)) || !Declarable(string(SourceBusy)) || Declarable(string(OutOfMemory)) || Declarable(string(TargetNotIsolated)) || Declarable(string(Timeout)) || Declarable("Nonsense") {
 		t.Fatal("declarable classes")
 	}
 }
@@ -56,7 +56,7 @@ func TestAClassTravelsWithItsError(t *testing.T) {
 // Only the classes that say nothing of the data or the procedure are transient.
 func TestTransientClasses(t *testing.T) {
 	for _, c := range Classes() {
-		want := c == Evicted || c == ImageUnavailable || c == SourceUnreachable || c == Unschedulable
+		want := c == Evicted || c == ImageUnavailable || c == SourceUnreachable || c == SourceBusy || c == Unschedulable
 		if Transient(c) != want {
 			t.Errorf("Transient(%s) = %v, want %v", c, Transient(c), want)
 		}

@@ -14,6 +14,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/failure"
 )
 
 // MaxOutput bounds a list step's standard output: a listing of some thousand points is a few megabytes.
@@ -28,18 +31,31 @@ type StepPlan struct {
 	// ForEach runs the step once per item of a list (list, restore and close steps); with Stdout, the file maps each
 	// item's key to what the tool printed for it.
 	ForEach *ForEach `json:"forEach,omitempty"`
+	// Failures are a list step's declared failures: the lines of its tool's standard error that mean a class of the
+	// failure catalog. A restore, verify, release or inspect step's are its ActionPlan's.
+	Failures []failure.Declared `json:"failures,omitempty"`
 }
 
+// RetryWaits are the pauses before a list step runs its tool again, for the same item, after a run failed with a
+// declared transient class (failure.Transient), such as a resource that was being deleted: one run more per pause.
+var RetryWaits = []time.Duration{10 * time.Second, 30 * time.Second, 60 * time.Second, 90 * time.Second}
+
 // RunStep runs a list step's tool and keeps its standard output as the plan's file under work, whole and only when
-// the tool succeeded; the tool's standard error goes to stderr. It never replaces a file.
-func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) error {
+// the tool succeeded; the tool's standard error goes to stderr. It never replaces a file. A run, or an item's run,
+// that fails with a line of a declared failure whose class is transient runs again after each of waits in turn; the
+// step's failure carries the declared class its tool's last run showed.
+func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer, waits []time.Duration) error {
 	if plan.Stdout == "" {
 		return errors.New("the list step names no file for its output")
 	}
-	if plan.ForEach != nil {
-		return runEach(ctx, *plan.ForEach, plan, work, io.Discard, stderr, toolOptions{})
+	if err := failure.CheckDeclared(plan.Failures); err != nil {
+		return fmt.Errorf("the list step's failures: %w", err)
 	}
-	return runTool(ctx, plan, work, io.Discard, stderr, toolOptions{})
+	opts := toolOptions{failures: plan.Failures, waits: waits}
+	if plan.ForEach != nil {
+		return runEach(ctx, *plan.ForEach, plan, work, io.Discard, stderr, opts)
+	}
+	return runRetrying(ctx, plan, "", work, io.Discard, stderr, opts)
 }
 
 // toolOptions are how a step runs its tool beyond its plan: whether its file may be replaced, and the values that
@@ -49,6 +65,45 @@ type toolOptions struct {
 	secrets []string
 	// check refuses a step before any tool starts, such as one that still names a value nobody gave it.
 	check func(StepPlan) error
+	// failures class a failed run by its standard error; a run whose class is transient runs again after each of
+	// waits (runRetrying).
+	failures []failure.Declared
+	waits    []time.Duration
+}
+
+// runRetrying runs a step's tool (runTool) and, while a run fails with a line of a declared failure whose class is
+// transient, runs it again after the options' next pause, saying so on stderr for the item label names (none for a
+// step without forEach). Its failure carries the declared class its last run showed; one no declared failure matched
+// stays unclassed.
+func runRetrying(ctx context.Context, plan StepPlan, label, work string, stdout, stderr io.Writer, opts toolOptions) error {
+	for attempt := 0; ; attempt++ {
+		classes, err := failure.NewClassifier(opts.failures)
+		if err != nil {
+			return err
+		}
+		err = runTool(ctx, plan, work, stdout, io.MultiWriter(stderr, classes), opts)
+		if err == nil {
+			return nil
+		}
+		class := failure.ClassOf(classes.Failed(err))
+		if class == failure.ToolFailed {
+			return err
+		}
+		err = failure.Classed(class, err)
+		if !failure.Transient(class) || attempt >= len(opts.waits) || ctx.Err() != nil {
+			return err
+		}
+		item := ""
+		if label != "" {
+			item = " for " + label
+		}
+		fmt.Fprintf(stderr, "the run%s failed with %s (%v): running it again in %s\n", item, class, err, opts.waits[attempt])
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(opts.waits[attempt]):
+		}
+	}
 }
 
 // writeWork writes a file of the work directory whole, replacing one only when replace says so.

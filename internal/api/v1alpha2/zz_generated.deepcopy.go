@@ -4364,6 +4364,11 @@ func (in *ProcedureListStep) DeepCopyInto(out *ProcedureListStep) {
 		*out = make([]StringUpTo8192, len(*in))
 		copy(*out, *in)
 	}
+	if in.Failures != nil {
+		in, out := &in.Failures, &out.Failures
+		*out = make([]ProcedureStepFailure, len(*in))
+		copy(*out, *in)
+	}
 	if in.Resources != nil {
 		in, out := &in.Resources, &out.Resources
 		*out = new(ProcedureStepResources)

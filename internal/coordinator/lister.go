@@ -555,9 +555,13 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 	})
 }
 
-// listStepPlan is what a list step runs: its arguments and environment with the policy's source filled in.
+// listStepPlan is what a list step runs: its arguments and environment with the policy's source filled in, and the
+// failures it declares.
 func listStepPlan(step externalStep, source map[string]string) (externalpoints.StepPlan, error) {
-	plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}, ForEach: step.ForEach}
+	plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}, ForEach: step.ForEach, Failures: step.Failures}
+	if err := failure.CheckDeclared(step.Failures); err != nil {
+		return plan, fmt.Errorf("a list step's failures: %w", err)
+	}
 	var each string
 	if step.ForEach != nil {
 		each = step.ForEach.As
@@ -688,6 +692,8 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, map[string
 			Name: name, Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{j.Command},
 			Env: env, EnvFrom: credential, VolumeMounts: mounts,
 			SecurityContext: ContainerSecurity(runAs, nil), Resources: resources,
+			// a list step that fails leaves why and its declared class here (externalFailure)
+			TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
 		})
 		return nil
 	}

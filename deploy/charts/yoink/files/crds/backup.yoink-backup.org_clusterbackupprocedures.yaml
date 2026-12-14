@@ -1416,6 +1416,36 @@ spec:
                           x-kubernetes-validations:
                           - message: A command requires a literal executable name.
                             rule: size(self[0]) > 0 && !self[0].contains('$(')
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                            A run that fails with a transient class, such as SourceBusy, runs again after growing pauses (10, 30, 60 and
+                            90 seconds), for a step with forEach the failed item's run only; the step's failure carries the class.
+                          items:
+                            properties:
+                              class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
                         forEach:
                           description: |-
                             Runs the step once per item of a list an earlier list step wrote; its file maps each item's key to what the tool

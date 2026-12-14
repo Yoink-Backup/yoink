@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -1222,5 +1223,48 @@ func TestAChangeTestRunsItsStepImageAndRecordsItsDigest(t *testing.T) {
 	}
 	if d := restore.Spec.ActiveDeadlineSeconds; d == nil || *d <= 0 || *d > int64(e.lister.Deadline/time.Second)*int64(len(restore.Spec.Template.Spec.InitContainers)+1) {
 		t.Fatalf("the restore Job's deadline %v does not bound its steps", d)
+	}
+}
+
+// A list Job whose step failed with a declared class, which the step left in its container's termination message, fails
+// the Restore's list stage with that class; a class no procedure may declare there is the tool's failure. The list
+// step's declared failures reach its plan, and its container keeps its termination message.
+func TestAListStepsDeclaredFailureClassesTheListStage(t *testing.T) {
+	for _, c := range []struct{ class, want string }{{"SourceBusy", "SourceBusy"}, {"PlatformError", "ToolFailed"}, {"", "ToolFailed"}} {
+		t.Run(c.want+" from "+cmp.Or(c.class, "no class"), func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+				list := spec["actions"].(map[string]any)["list"].([]any)
+				list[1].(map[string]any)["failures"] = []any{map[string]any{"class": "SourceBusy", "pattern": "is in a transient state"}}
+			})
+			e.move()
+			job := e.job("list")
+			step := job.Spec.Template.Spec.InitContainers[2]
+			var plan externalpoints.StepPlan
+			if err := json.Unmarshal([]byte(step.Env[0].Value), &plan); err != nil || len(plan.Failures) != 1 || plan.Failures[0].Class != "SourceBusy" ||
+				step.TerminationMessagePath != core.TerminationMessagePathDefault || step.TerminationMessagePolicy != core.TerminationMessageReadFile {
+				t.Fatalf("the list step %s: %+v, %v", step.Name, plan, err)
+			}
+			e.end("list", false, "")
+			message := fmt.Sprintf(`{"error":"for copy-2: cli: exit status 1","class":%q}`, c.class)
+			pod, err := e.kube.CoreV1().Pods(listNamespace).Get(t.Context(), job.Name+"-x", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pod.Status.InitContainerStatuses = []core.ContainerStatus{
+				{Name: "install", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}}},
+				{Name: "list-1", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 0}}},
+				{Name: "list-2", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 1, Reason: "Error", Message: message}}},
+			}
+			if _, err := e.kube.CoreV1().Pods(listNamespace).UpdateStatus(t.Context(), pod, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			st := e.move()
+			if st.Phase != api.Failed || st.Conditions[0].Reason != c.want || stepReasonOf(st, "list") != c.want || !strings.Contains(st.cause(), "could not be listed again") {
+				t.Fatalf("status: %s %s %q", st.Phase, st.Conditions[0].Reason, st.cause())
+			}
+			if c.class == "SourceBusy" && !strings.Contains(st.cause(), "copy-2") {
+				t.Fatalf("the cause does not say what the step said: %q", st.cause())
+			}
+		})
 	}
 }
