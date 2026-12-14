@@ -160,6 +160,15 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 			t.Fatalf("the step's file: %q %v", got, err)
 		}
 	})
+	t.Run("a step that prints and exits at once loses none of its output", func(t *testing.T) {
+		for i := range 30 {
+			var out, errOut bytes.Buffer
+			code, err := k.Run(ctx, step("", fmt.Sprintf(`echo out-%d; echo err-%d >&2`, i, i)), nil, &out, &errOut)
+			if err != nil || code != 0 || out.String() != fmt.Sprintf("out-%d\n", i) || errOut.String() != fmt.Sprintf("err-%d\n", i) {
+				t.Fatalf("run %d: exit %d %v, stdout %q, stderr %q", i, code, err, out.String(), errOut.String())
+			}
+		}
+	})
 	t.Run("the network none reaches nothing, the default network the API server", func(t *testing.T) {
 		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
 		var none, open bytes.Buffer
