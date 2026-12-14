@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
@@ -140,5 +141,134 @@ func TestARetryFindingOtherBytesFailsTheSeal(t *testing.T) {
 	}
 	if err := trySeal(p, t, point); err == nil || !strings.Contains(err.Error(), "not the bytes this upload sent") {
 		t.Fatalf("a name taken by other bytes before the retry: %v", err)
+	}
+}
+
+// clock is a time the test moves on, shared by the broker, the store and the seal.
+type clock struct {
+	mu     sync.Mutex
+	offset time.Duration
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.offset)
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offset += d
+}
+
+// sealAt seals point with p's broker, store and seal on c's time.
+func sealAt(p *platform, t *testing.T, point string, c *clock) error {
+	p.server.Now, p.srv.Now = c.now, c.now
+	job := p.job(t, "web-app-seal")
+	job.DataSet, job.Now = "orders", c.now
+	_, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`), Compression: repository.DefaultCompression})
+	return err
+}
+
+// An upload whose attempt outlasts its grant, as one hanging on a broken connection until the client's timeout does, is
+// tried again with a fresh grant: the grant it began with has expired, and the store would refuse it (403).
+func TestAnUploadTriedAgainAfterItsGrantExpiredTakesAFreshGrant(t *testing.T) {
+	p, point := chunkedPoint(t)
+	c := &clock{}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	p.srv.Interrupt = func(method, bucket, key string) (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if method != http.MethodPut || bucket != siteAObjects || !strings.Contains(key, "/objects/") || seen[key] {
+			return 0, false
+		}
+		seen[key] = true
+		c.advance(20 * time.Minute) // longer than the broker's upload grant (15 minutes)
+		return http.StatusServiceUnavailable, false
+	}
+	if err := sealAt(p, t, point, c); err != nil {
+		t.Fatalf("an upload tried again after its grant expired failed the seal: %v", err)
+	}
+	if len(seen) == 0 {
+		t.Fatal("no upload was interrupted")
+	}
+}
+
+// A batch's grants are issued together and its chunks uploaded one after another: a chunk whose grant expired while the
+// chunks before it uploaded takes a fresh grant before it sends, instead of sending the expired one and taking the 403.
+// The time passes once, at the first chunk's upload: that one is refused (its grant expired on its way) and sent again,
+// every later chunk is sent once.
+func TestAChunkWhoseBatchGrantExpiredBeforeItsTurnTakesAFreshGrant(t *testing.T) {
+	p, point := chunkedPoint(t)
+	c := &clock{}
+	var mu sync.Mutex
+	puts := map[string]int{}
+	p.srv.Interrupt = func(method, bucket, key string) (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if method == http.MethodPut && bucket == siteAObjects && strings.Contains(key, "/objects/") {
+			if len(puts) == 0 {
+				c.advance(20 * time.Minute) // longer than the broker's upload grant (15 minutes)
+			}
+			puts[key]++
+		}
+		return 0, false
+	}
+	if err := sealAt(p, t, point, c); err != nil {
+		t.Fatalf("a chunk whose batch grant expired before its turn failed the seal: %v", err)
+	}
+	if len(puts) < 2 {
+		t.Fatalf("%d chunks uploaded, want several in one batch", len(puts))
+	}
+	sent := 0
+	for _, n := range puts {
+		sent += n
+	}
+	if sent != len(puts)+1 {
+		t.Fatalf("%d uploads of %d chunks, want %d: only the first chunk's expired on its way", sent, len(puts), len(puts)+1)
+	}
+}
+
+// A 403 to an upload, as the store answers a grant that expired on its way, is tried again once with a fresh grant.
+func TestAnUploadRefusedOnceIsTriedAgainWithAFreshGrant(t *testing.T) {
+	p, point := chunkedPoint(t)
+	hits := interruptOnce(p, http.StatusForbidden, false)
+	if err := trySeal(p, t, point); err != nil {
+		t.Fatalf("a single 403 failed the seal: %v", err)
+	}
+	if *hits == 0 {
+		t.Fatal("no upload was interrupted")
+	}
+}
+
+// An upload the store keeps refusing with fresh grants fails the seal with the store's answer, without waiting out the
+// attempts a transient answer gets.
+func TestAnUploadRefusedWithAFreshGrantFailsTheSeal(t *testing.T) {
+	p, point := chunkedPoint(t)
+	var mu sync.Mutex
+	puts := map[string]int{}
+	p.srv.Interrupt = func(method, bucket, key string) (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if method != http.MethodPut || bucket != siteAObjects || !strings.Contains(key, "/objects/") {
+			return 0, false
+		}
+		puts[key]++
+		return http.StatusForbidden, false
+	}
+	start := time.Now()
+	err := trySeal(p, t, point)
+	if err == nil || !strings.Contains(err.Error(), "object storage answered 403") {
+		t.Fatalf("an upload refused every time: %v", err)
+	}
+	for key, n := range puts {
+		if n != 2 {
+			t.Fatalf("%s sent %d times, want 2 (the grant it began with and one fresh grant)", key, n)
+		}
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("a refused upload waited %s", took)
 	}
 }

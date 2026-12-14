@@ -12,8 +12,17 @@ import (
 )
 
 // uploadAttempts bounds how often a seal sends one object: an answer of a store under load (408, 429, 5xx) or a lost
-// connection is tried again after a growing pause, within the grant's life.
+// connection is tried again after a growing pause.
 const uploadAttempts = 6
+
+// grantMargin is how long a grant must still be valid to be sent: one that expires sooner is asked for again.
+const grantMargin = time.Minute
+
+// grantSource asks the broker for a fresh grant of one upload.
+type grantSource func(context.Context) (store.Grant, error)
+
+// valid says whether g may still be sent at now: it expires grantMargin later or after.
+func valid(g store.Grant, now time.Time) bool { return g.Expires.After(now.Add(grantMargin)) }
 
 // retryableStatus is an answer that says the store did not take the request now, not that it refuses it.
 func retryableStatus(status int) bool {
@@ -25,23 +34,36 @@ func retryableStatus(status int) bool {
 	return false
 }
 
-// upload sends one object of the run with its create-only grant and answers the version the write made ("" where the
-// grant names no version header). A transient answer or a lost connection is tried again. A 412 counts as written only
-// if the broker finds the object with this body's size and SHA-256: the name is the run's own, so what holds it can be
-// an earlier write of these bytes whose answer was lost, by an earlier attempt or by the HTTP client itself, which sends
-// a request again on its own when an HTTP/2 connection or stream breaks after the store took it (GOAWAY, RST_STREAM),
-// so even a first attempt's answer can be the 412 to its own repeat. Anything else under the name fails the upload.
-func (j *Job) upload(ctx context.Context, g store.Grant, run, name string, body []byte) (string, error) {
+// upload sends one object of the run with a create-only grant from grant and answers the version the write made ("" where
+// the grant names no version header). A transient answer or a lost connection is tried again. Each attempt sends a grant
+// valid for grantMargin more: an attempt can outlast the grant it began with (one hanging on a broken connection until
+// the client's timeout), and the store refuses an expired grant (403). A 403 is tried again once with a fresh grant, since
+// a grant can also expire on its way; a second fails the upload. A 412 counts as written only if the broker finds the
+// object with this body's size and SHA-256: the name is the run's own, so what holds it can be an earlier write of these
+// bytes whose answer was lost, by an earlier attempt or by the HTTP client itself, which sends a request again on its own
+// when an HTTP/2 connection or stream breaks after the store took it (GOAWAY, RST_STREAM), so even a first attempt's
+// answer can be the 412 to its own repeat. Anything else under the name fails the upload.
+func (j *Job) upload(ctx context.Context, grant grantSource, run, name string, body []byte) (string, error) {
 	pause := time.Second
+	var g store.Grant
 	var last error
-	for attempt := range uploadAttempts {
-		if attempt > 0 {
+	refused, wait := false, false
+	for range uploadAttempts {
+		if wait {
 			select {
 			case <-ctx.Done():
 				return "", fmt.Errorf("upload %s: %w (after: %w)", name, ctx.Err(), last)
 			case <-time.After(pause):
 			}
 			pause *= 2
+		}
+		wait = true
+		if !valid(g, j.Now()) {
+			fresh, err := grant(ctx)
+			if err != nil {
+				return "", err
+			}
+			g = fresh
 		}
 		resp, err := store.Send(ctx, j.HTTP, g, body)
 		if err != nil {
@@ -65,6 +87,11 @@ func (j *Job) upload(ctx context.Context, g store.Grant, run, name string, body 
 			return version, nil
 		case resp.StatusCode == http.StatusPreconditionFailed:
 			return j.writtenBefore(ctx, run, name, body)
+		case resp.StatusCode == http.StatusForbidden && !refused:
+			// the store did not say it is busy: the next attempt sends a fresh grant at once
+			refused, wait = true, false
+			g = store.Grant{}
+			last = fmt.Errorf("upload %s: object storage answered %d", name, resp.StatusCode)
 		case retryableStatus(resp.StatusCode):
 			last = fmt.Errorf("upload %s: object storage answered %d", name, resp.StatusCode)
 		default:

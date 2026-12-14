@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"sync"
-	"time"
 
 	"filippo.io/age"
 
@@ -15,7 +14,7 @@ import (
 )
 
 // partGrants holds the read grants the broker issues for a fetched point's stored objects, a batch at a time: a part
-// without a grant still valid for a minute brings the grants of its object and the objects after it, up to
+// without a grant still valid for grantMargin brings the grants of its object and the objects after it, up to
 // broker.MaxObjects parts, in one call. A reader of every object of a set (a restore test) so asks the broker once per
 // batch, not once per object, and each call costs the broker a check of the open Restore and a read of the point's
 // manifest.
@@ -45,7 +44,7 @@ func (g *partGrants) grant(ctx context.Context, o repository.StoredObject, n int
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	name := o.Parts[n].Name
-	if gr, ok := g.grants[name]; ok && gr.Expires.After(g.job.Now().Add(time.Minute)) {
+	if gr, ok := g.grants[name]; ok && valid(gr, g.job.Now()) {
 		return gr, g.id, nil
 	}
 	req := broker.Objects{DataSet: g.job.DataSet, Point: g.point, Objects: g.batch(o, n)}
