@@ -1,8 +1,11 @@
 package worker
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/dirtar"
@@ -23,19 +26,44 @@ type offered struct {
 	file  repository.ChunkedFile
 }
 
-// carryable are the files of the newest point and the checkpoint below dir (a path below /point) that a capture may
-// carry: every chunk of each is one the run may reference.
-func (s *chunkStore) carryable(dir string) []dirtar.File {
-	files := []dirtar.File{}
+// writeCarryable writes the listing of the files below dir that a capture may carry (dirtar.Listing) to w, one file
+// at a time in path order: the store holds their paths, not the listing.
+func (s *chunkStore) writeCarryable(w io.Writer, dir string) error {
 	prefix := dir + "/"
-	for p, o := range s.offer {
-		rel, ok := strings.CutPrefix(p, prefix)
-		if !ok || !dirtar.ValidPath(rel) {
-			continue
+	var rels []string
+	for p := range s.offer {
+		if rel, ok := strings.CutPrefix(p, prefix); ok && dirtar.ValidPath(rel) {
+			rels = append(rels, rel)
 		}
-		files = append(files, dirtar.File{Path: rel, Size: o.file.Size, Digest: o.file.Digest})
 	}
-	return dirtar.Sorted(files)
+	slices.Sort(rels)
+	bw := bufio.NewWriter(w)
+	_, _ = bw.WriteString(`{"files":[`)
+	for i, rel := range rels {
+		o := s.offer[prefix+rel]
+		raw, err := json.Marshal(dirtar.File{Path: rel, Size: o.file.Size, Digest: o.file.Digest})
+		if err != nil {
+			return err
+		}
+		if i > 0 {
+			_ = bw.WriteByte(',')
+		}
+		_, _ = bw.Write(raw)
+	}
+	_, _ = bw.WriteString(`]}`)
+	return bw.Flush()
+}
+
+// countingWriter counts the bytes written through it.
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // reusable tells whether the run may reference every chunk of f, a file of the index x.

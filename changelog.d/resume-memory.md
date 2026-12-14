@@ -1,0 +1,1 @@
+- A capture that resumes from a checkpoint reads its segments one at a time, writes the resumed files into its own checkpoint a segment at a time, and writes the listing of carryable files and its stream records without holding them whole, so a large checkpoint no longer exhausts the stream server's memory.

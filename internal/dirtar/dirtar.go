@@ -89,12 +89,26 @@ func Sorted(files []File) []File {
 }
 
 // ListingDigest is the SHA-256 (sha256:<hex>) of the files' paths, sizes and SHA-256s in path order.
+// It hashes the listing's JSON a file at a time, the bytes json.Marshal writes for the sorted files, without holding it.
 func ListingDigest(files []File) string {
-	raw, err := json.Marshal(Sorted(files))
-	if err != nil {
-		panic(fmt.Sprintf("a listing: %v", err))
+	sorted := Sorted(files)
+	if sorted == nil {
+		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("null")))
 	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+	h := sha256.New()
+	h.Write([]byte{'['})
+	for i, f := range sorted {
+		raw, err := json.Marshal(f)
+		if err != nil {
+			panic(fmt.Sprintf("a listing: %v", err))
+		}
+		if i > 0 {
+			h.Write([]byte{','})
+		}
+		h.Write(raw)
+	}
+	h.Write([]byte{']'})
+	return fmt.Sprintf("sha256:%x", h.Sum(nil))
 }
 
 // HeaderBytes are the bytes the read-back's header of f takes.

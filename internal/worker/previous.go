@@ -49,7 +49,8 @@ func (j *Job) checkpointChunks(ctx context.Context, run string) (*repository.Chu
 	if err != nil {
 		return nil, err
 	}
-	var segments []*repository.ChunkIndex
+	// each segment is added as it is read: the reader holds the merge and one segment, not every segment
+	merge := repository.NewCheckpointMerge()
 	for _, name := range slices.Sorted(maps.Keys(answer.Parts)) {
 		sealed, err := j.read(ctx, answer.Parts[name])
 		if err != nil {
@@ -63,10 +64,10 @@ func (j *Job) checkpointChunks(ctx context.Context, run string) (*repository.Chu
 		if err != nil {
 			return nil, fmt.Errorf("%s of run %s: %w", name, answer.Run, err)
 		}
-		segments = append(segments, x)
+		merge.Add(x)
 	}
-	j.Log.Info("an unfinished run's checkpoint read", "dataSet", j.DataSet, "run", answer.Run, "segments", len(segments))
-	return repository.MergeCheckpoint(segments), nil
+	j.Log.Info("an unfinished run's checkpoint read", "dataSet", j.DataSet, "run", answer.Run, "segments", len(answer.Parts))
+	return merge.Index(), nil
 }
 
 // previousChunks reads the chunk index of the data set's newest point, which follows its catalog at the start of its
