@@ -30,6 +30,15 @@ func TestTheIsolationGateWaitsUntilNoAddressAnswers(t *testing.T) {
 	if got := waitIsolated(short, []string{refused, open.Addr().String()}, 100*time.Millisecond, 10*time.Millisecond); got != open.Addr().String() {
 		t.Fatalf("the open address: %q", got)
 	}
+	// a round that the gate's time cuts short proves nothing: the gate fails closed, whatever the dial was doing
+	for range 20 {
+		cut, cancelCut := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		got := waitIsolated(cut, []string{open.Addr().String()}, time.Second, 10*time.Millisecond)
+		cancelCut()
+		if got == "" {
+			t.Fatal("a round cut short counted as isolated")
+		}
+	}
 	// the address stops answering while the gate waits: it ends then
 	later, cancelLater := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelLater()

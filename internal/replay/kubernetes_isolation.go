@@ -91,9 +91,11 @@ func EngineIsolated(args []string) int {
 }
 
 // waitIsolated tries every address, each within dial, until none answers or ctx ends, then returns "" or the address
-// that answered last.
+// that answered last. Only a round that ended before ctx counts: a connection that ctx's end stopped proves nothing, so
+// a round cut short by ctx fails closed, with the address answered last or else the first.
 func waitIsolated(ctx context.Context, addresses []string, dial, pause time.Duration) string {
 	var dialer net.Dialer
+	last := addresses[0]
 	for {
 		answered := ""
 		for _, a := range addresses {
@@ -106,12 +108,16 @@ func waitIsolated(ctx context.Context, addresses []string, dial, pause time.Dura
 				break
 			}
 		}
-		if answered == "" || ctx.Err() != nil {
-			return answered
+		if ctx.Err() != nil {
+			return cmp.Or(answered, last)
 		}
+		if answered == "" {
+			return ""
+		}
+		last = answered
 		select {
 		case <-ctx.Done():
-			return answered
+			return last
 		case <-time.After(pause):
 		}
 	}
