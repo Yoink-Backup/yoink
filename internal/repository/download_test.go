@@ -170,9 +170,9 @@ func TestReadingAChunkIndexNamesTheReadsFailure(t *testing.T) {
 	}
 }
 
-// A directory of small files, one chunk each, downloads with ExpandWorkers chunk reads at once across its files, as a
-// file of many chunks does within itself: a restore of a snapshot repository's many small files waits on one read's
-// latency per ExpandWorkers files, not per file.
+// A directory of small files, one chunk each, downloads with ReadAheadChunks chunk reads at once across its files, as
+// a file of many chunks does within itself: a restore of a snapshot repository's many small files waits on one read's
+// latency per ReadAheadChunks files, not per file.
 func TestADownloadReadsAheadAcrossItsFiles(t *testing.T) {
 	files := map[string][]byte{}
 	var names []string
@@ -204,7 +204,88 @@ func TestADownloadReadsAheadAcrossItsFiles(t *testing.T) {
 	if int64(len(whole)) != target.Size {
 		t.Fatalf("the directory's tar holds %d bytes, its download says %d", len(whole), target.Size)
 	}
-	if got := most.Load(); got != ExpandWorkers {
-		t.Fatalf("at most %d chunk reads ran at once across the directory's files, want %d", got, ExpandWorkers)
+	if got := most.Load(); got != ReadAheadChunks {
+		t.Fatalf("at most %d chunk reads ran at once across the directory's files, want %d", got, ReadAheadChunks)
+	}
+}
+
+// latencyReader reads chunks as an object store does that answers each read after latency, counting the reads and
+// the plaintext bytes in flight at once.
+type latencyReader struct {
+	read                ChunkReader
+	latency             time.Duration
+	running, most       atomic.Int32
+	inFlight, mostBytes atomic.Int64
+}
+
+func (l *latencyReader) chunk(ctx context.Context, x *ChunkIndex, i int) ([]byte, error) {
+	size := x.Chunks[i].Size
+	now, bytes := l.running.Add(1), l.inFlight.Add(size)
+	defer func() { l.running.Add(-1); l.inFlight.Add(-size) }()
+	for seen := l.most.Load(); now > seen && !l.most.CompareAndSwap(seen, now); seen = l.most.Load() {
+	}
+	for seen := l.mostBytes.Load(); bytes > seen && !l.mostBytes.CompareAndSwap(seen, bytes); seen = l.mostBytes.Load() {
+	}
+	time.Sleep(l.latency)
+	return l.read(ctx, x, i)
+}
+
+// A download from a store that answers each read after 250 ms keeps ReadAheadChunks reads in flight and streams tens
+// of MB/s: with four, which carry at most 16 MB/s of 1 MiB chunks, a restore of a 333 GB point outlasted its step's
+// deadline.
+func TestADownloadStreamsFastFromAStoreOfHighLatency(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads 128 MiB with 250 ms a read")
+	}
+	if raceDetector {
+		t.Skip("the race detector slows the chunks' decryption tenfold: a throughput measured under it says nothing")
+	}
+	files := map[string][]byte{}
+	var names []string
+	for i := range 128 {
+		name := "repository/" + strconv.Itoa(i)
+		files[name] = randomBytes(uint64(i+1), 1<<20)
+		names = append(names, name)
+	}
+	archive, checks, stored := chunkedPoint(t, files, names)
+	x := indexOf(t, archive, checks)
+	target, err := DirectoryDownload(x, "repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &latencyReader{read: readStored(stored), latency: 250 * time.Millisecond}
+	start := time.Now()
+	whole := readRange(t, target, x, l.chunk, 0, target.Size)
+	took := time.Since(start)
+	rate := float64(len(whole)) / took.Seconds() / 1e6
+	t.Logf("%d MB in %s: %.0f MB/s with %d reads in flight at most", len(whole)/1e6, took.Round(time.Millisecond), rate, l.most.Load())
+	if l.most.Load() != ReadAheadChunks || rate < 40 {
+		t.Fatalf("a download from a store of 250 ms a read streamed %.0f MB/s with %d reads in flight", rate, l.most.Load())
+	}
+}
+
+// Its reads in flight hold at most ReadAheadBytes of chunks, however large they are, so a fetch stays within a 512Mi
+// worker: eight of the largest chunks, not thirty-two.
+func TestADownloadsReadsInFlightStayWithinItsBytes(t *testing.T) {
+	files := map[string][]byte{}
+	var names []string
+	for i := range 12 {
+		name := "repository/" + strconv.Itoa(i)
+		files[name] = bytes.Repeat([]byte{byte(i)}, MaxChunk-i) // one largest chunk each, compressed to little
+		names = append(names, name)
+	}
+	archive, checks, stored := chunkedPoint(t, files, names)
+	x := indexOf(t, archive, checks)
+	target, err := DirectoryDownload(x, "repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &latencyReader{read: readStored(stored), latency: 20 * time.Millisecond}
+	readRange(t, target, x, l.chunk, 0, target.Size)
+	if got := l.mostBytes.Load(); got > ReadAheadBytes {
+		t.Fatalf("%d MiB of chunks were in flight at once, more than %d MiB", got>>20, ReadAheadBytes>>20)
+	}
+	if l.most.Load() < 2 {
+		t.Fatalf("only %d read ran at once", l.most.Load())
 	}
 }
