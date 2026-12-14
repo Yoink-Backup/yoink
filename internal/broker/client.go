@@ -62,7 +62,8 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, out a
 	}
 }
 
-// once makes one call and answers whether a failure is worth another: the broker was not reached or is unavailable.
+// once makes one call and answers whether a failure is worth another: the broker was not reached or is unavailable,
+// or a repeatable request got no answer.
 func (c *Client) once(ctx context.Context, method, path string, body []byte, out any, limit int64) (bool, error) {
 	token, err := os.ReadFile(c.TokenFile)
 	if err != nil {
@@ -87,7 +88,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, out
 		if errors.As(err, &u) {
 			err = fmt.Errorf("%s: %w", u.Op, u.Err)
 		}
-		return unreached(err) && ctx.Err() == nil, fmt.Errorf("the broker: %w", err)
+		return (unreached(err) || repeatable[path]) && ctx.Err() == nil, fmt.Errorf("the broker: %w", err)
 	}
 	defer resp.Body.Close()
 	data, err := store.ReadLimited(resp.Body, limit)
@@ -102,6 +103,14 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, out
 		return false, fmt.Errorf("the broker's answer: %w", err)
 	}
 	return false, nil
+}
+
+// repeatable are the requests that only read or grant: sending one again changes nothing, so one that got no answer,
+// whose connection broke or that outlasted the client's timeout, as on a connection to a broker Pod a rollout removed,
+// is sent again. Any other request, such as a run's begin, is sent again only when it never reached the broker.
+var repeatable = map[string]bool{
+	"/v1/read": true, "/v1/objects": true, "/v1/upload": true, "/v1/uploads": true, "/v1/written": true,
+	"/v1/catalog": true, "/v1/chain": true,
 }
 
 // unreached is a failure to connect, before the broker could read a byte of the request: trying again repeats nothing.
