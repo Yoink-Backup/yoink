@@ -136,3 +136,44 @@ func TestACallStopsWaitingWhenItsContextEnds(t *testing.T) {
 		t.Fatalf("the context's end is the error: %v", err)
 	}
 }
+
+// hangFirst serves on ln: its first request gets no answer until the client gives it up, as one on a connection to a
+// broker Pod that a rollout removed does, and each later one 200 with {"ok":true}.
+func hangFirst(t *testing.T, ln net.Listener, calls *atomic.Int32) {
+	t.Helper()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+}
+
+// A request that only reads or grants, which repeating changes nothing, is sent again when the broker gives no answer
+// within the client's timeout, as one to a broker Pod a rollout removed: a restore that asks for read grants then goes
+// on. A request that is not to be repeated, such as a run's begin, fails instead.
+func TestARepeatableCallIsSentAgainWhenTheBrokerGivesNoAnswer(t *testing.T) {
+	for path, repeat := range map[string]bool{"/v1/objects": true, "/v1/read": true, "/v1/uploads": true, "/v1/begin": false} {
+		t.Run(strings.TrimPrefix(path, "/v1/"), func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			hangFirst(t, ln, &calls)
+			c := &broker.Client{URL: "http://" + ln.Addr().String(), TokenFile: tokenFile(t), HTTP: &http.Client{Timeout: 200 * time.Millisecond},
+				RetryFor: 5 * time.Second}
+			var out struct{ OK bool }
+			err = c.Post(t.Context(), path, map[string]string{}, &out, 1<<10)
+			switch {
+			case repeat && (err != nil || !out.OK || calls.Load() != 2):
+				t.Fatalf("a repeatable call without an answer: %v %+v after %d calls", err, out, calls.Load())
+			case !repeat && (err == nil || calls.Load() != 1):
+				t.Fatalf("a call not to be repeated was sent %d times: %v", calls.Load(), err)
+			}
+		})
+	}
+}

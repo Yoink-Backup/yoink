@@ -22,6 +22,10 @@ whoever operates or reviews the platform.
    callers try again.
 3. The broker accepts only `yoink-seal` and `yoink-fetch`, besides the coordinator's and the archive API's
    ServiceAccounts for the three requests that name them.
+4. A caller sends a request again for up to five minutes while the broker refuses connections or answers 503, as
+   during a rollout. A request that only reads or grants (`read`, `objects`, `upload`, `uploads`, `written`, `catalog`,
+   `chain`) is also sent again when it gets no answer or its connection breaks, since repeating it changes nothing.
+   A run's `begin` is not.
 
 The broker keeps a token's review and its own verdict on a seal's run or a fetch's point for 30 seconds (a refusal not
 at all), so it does not ask the API server for each grant of a seal or a fetch that asks for many.

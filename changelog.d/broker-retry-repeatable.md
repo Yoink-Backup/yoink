@@ -1,0 +1,1 @@
+- A worker sends a broker request that only reads or grants again when it gets no answer or its connection breaks, as when a rollout removes the broker Pod it was talking to, instead of failing its backup or restore.
