@@ -11,6 +11,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 var upstreamDigest = "sha256:" + strings.Repeat("b", 64)
@@ -53,14 +54,35 @@ func upstreamRuntime() *unstructured.Unstructured {
 // status.
 func restoreWithLive(t *testing.T, live func(frozen *unstructured.Unstructured) []*unstructured.Unstructured) (string, string, restoreStatus) {
 	t.Helper()
+	r := releaseWithLive(t, live)
+	return r.image, r.plan, r.status()
+}
+
+// released is a restore test whose restore step was released, or that ended before: the step's image and plan (empty
+// when none was released), and the means to change the cluster and reconcile it again.
+type released struct {
+	e         *env
+	image     string
+	plan      string
+	status    func() restoreStatus
+	reconcile func()
+	stepPlan  func() string
+}
+
+// releaseWithLive runs a restore test of the point, with the live objects in the cluster, until its restore step is
+// released or the Restore ends.
+func releaseWithLive(t *testing.T, live func(frozen *unstructured.Unstructured) []*unstructured.Unstructured) released {
+	t.Helper()
 	e, restore, cat := restoreEnv(t)
 	frozen, err := pointCatalog(cat.raw, restoreIdentity(t, e, restore))
 	if err != nil {
 		t.Fatal(err)
 	}
+	gvrOf := func(o *unstructured.Unstructured) schema.GroupVersionResource {
+		return api.DataSets.GroupVersion().WithResource(strings.ToLower(o.GetKind()) + "s")
+	}
 	for _, o := range live(frozen.Procedure) {
-		gvr := api.DataSets.GroupVersion().WithResource(strings.ToLower(o.GetKind()) + "s")
-		if _, err := e.platform.Resource(gvr).Namespace(o.GetNamespace()).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
+		if _, err := e.platform.Resource(gvrOf(o)).Namespace(o.GetNamespace()).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,14 +108,22 @@ func restoreWithLive(t *testing.T, live func(frozen *unstructured.Unstructured) 
 			t.Fatal(err)
 		}
 	}
+	stepPlan := func() string {
+		plan, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), shortName(uid, "r1"), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.Data[PlanKey("restore-1")]
+	}
+	out := released{e: e, status: status, reconcile: reconcile, stepPlan: stepPlan}
 	reconcile()
 	if s := status(); s.Phase == api.Failed {
-		return "", "", s
+		return out
 	}
 	finishJob(t, e, ns, shortName(uid, "fetch"), "fetch", map[string]any{"result": map[string]any{"point": point, "run": "20261127t120000z", "files": 1}}, false)
 	reconcile()
 	if s := status(); s.Phase == api.Failed {
-		return "", "", s
+		return out
 	}
 	pod, err := e.kube.CoreV1().Pods(ns).Get(t.Context(), shortName(uid, "target-postgres"), metav1.GetOptions{})
 	if err != nil {
@@ -104,22 +134,19 @@ func restoreWithLive(t *testing.T, live func(frozen *unstructured.Unstructured) 
 		t.Fatal(err)
 	}
 	reconcile()
-	s := status()
 	job, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), shortName(uid, "r1"), metav1.GetOptions{})
 	if err != nil {
-		return "", "", s
+		return out
 	}
-	plan, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), shortName(uid, "r1"), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	out.plan = stepPlan()
 	for _, c := range job.Spec.Template.Spec.InitContainers {
 		if c.Name == "restore-1" {
-			return c.Image, plan.Data[PlanKey("restore-1")], s
+			out.image = c.Image
+			return out
 		}
 	}
 	t.Fatal("the step Job has no step container")
-	return "", "", s
+	return out
 }
 
 func restoreIdentity(t *testing.T, _ *env, restore *unstructured.Unstructured) enrollment.Identity {
@@ -265,5 +292,61 @@ func TestAllEarlierReplacesOnlyOlderGenerationsOfItsOwnProcedure(t *testing.T) {
 	})
 	if s.Phase != api.Failed || !strings.Contains(s.cause(), "artifact") {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A step released with a replacement keeps the plan it was released with: a later change of the live procedure, as a
+// rollout of the platform's procedures while the Restore runs makes, neither fails the Restore nor changes what its
+// released step runs. The release that reconciles the step again finds its plan as it stored it.
+func TestAReleasedStepKeepsItsPlanWhenTheLiveProcedureChangesAfterwards(t *testing.T) {
+	r := releaseWithLive(t, func(frozen *unstructured.Unstructured) []*unstructured.Unstructured {
+		return []*unstructured.Unstructured{liveProcedure(t, frozen, dumpOnly, map[string]any{"uid": string(frozen.GetUID()), "reason": "one upstream image per step"}), upstreamRuntime()}
+	})
+	if !strings.Contains(r.plan, "--from-the-replacement") {
+		t.Fatalf("the replacement was not released: %+v", r.status())
+	}
+	gvr := api.DataSets.GroupVersion().WithResource("clusterbackupprocedures")
+	live, err := r.e.platform.Resource(gvr).Get(t.Context(), "postgres", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := live.Object["spec"].(map[string]any)
+	spec["actions"].(map[string]any)["restore"].([]any)[0].(map[string]any)["exec"] = []any{"pg_restore", "--from-a-later-rollout"}
+	live.SetGeneration(live.GetGeneration() + 1)
+	if _, err := r.e.platform.Resource(gvr).Update(t.Context(), live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r.reconcile()
+	if s := r.status(); s.Phase == api.Failed {
+		t.Fatalf("a change of the live procedure after the release failed the Restore: %+v", s)
+	}
+	if got := r.stepPlan(); got != r.plan {
+		t.Fatalf("the released step's plan changed:\n%s\n%s", r.plan, got)
+	}
+}
+
+// A step released in a replacement runtime keeps that runtime's image when the live runtime moves to another image
+// afterwards: the release that reconciles the step again resolves the image of the runtime its stored plan froze.
+func TestAReleasedStepKeepsItsRuntimeWhenTheLiveRuntimeChangesAfterwards(t *testing.T) {
+	r := releaseWithLive(t, func(frozen *unstructured.Unstructured) []*unstructured.Unstructured {
+		return []*unstructured.Unstructured{liveProcedure(t, frozen, dumpOnly, map[string]any{"uid": string(frozen.GetUID()), "reason": "one upstream image per step"}), upstreamRuntime()}
+	})
+	if r.image != "registry.example/upstream@"+upstreamDigest {
+		t.Fatalf("the replacement runtime was not released: %s %+v", r.image, r.status())
+	}
+	live, err := r.e.platform.Resource(Runtimes).Get(t.Context(), "upstream", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Object["spec"].(map[string]any)["image"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("d", 64)
+	if _, err := r.e.platform.Resource(Runtimes).Update(t.Context(), live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r.reconcile()
+	if s := r.status(); s.Phase == api.Failed {
+		t.Fatalf("a change of the live runtime after the release failed the Restore: %+v", s)
+	}
+	if got := r.stepPlan(); got != r.plan {
+		t.Fatal("the released step's plan changed")
 	}
 }

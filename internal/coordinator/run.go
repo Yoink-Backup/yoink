@@ -820,7 +820,9 @@ type releasedStep struct {
 
 // release prepares a group of steps from the frozen catalog, creates their plan and suspended Job, stores its approval
 // in the journal and releases it through the dispatcher. Every object is stored before it is used, so a retry continues
-// with the same ones. It returns each step's digest, which its result must carry, as far as it got.
+// with the same ones: a group whose plan is stored takes its steps' documents from it, as they were prepared then, since
+// the live declarations a step's preparation reads (replacements of its procedure or runtime) can change while the run
+// goes on. It returns each step's digest, which its result must carry, as far as it got.
 func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catalog []byte, s stepRelease) ([]releasedStep, error) {
 	replacements, err := r.runtimeReplacements(ctx, c)
 	if err != nil {
@@ -829,6 +831,10 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	runtimes := slices.Clone(c.Runtimes)
 	for _, rp := range replacements {
 		runtimes = append(runtimes, rp.Runtime)
+	}
+	storedDocs, err := r.storedPlan(ctx, s.Owner, s.Name)
+	if err != nil {
+		return nil, err
 	}
 	var released []releasedStep
 	var frozenSteps []procedure.Step
@@ -840,7 +846,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		if err != nil {
 			return released, err
 		}
-		doc, stepDigest, err := procedure.Prepare(catalog, digest(catalog), rawRequest, replacements)
+		doc, stepDigest, err := r.stepDocument(storedDocs, st.Label, catalog, rawRequest, replacements)
 		if err != nil {
 			return released, declaration(err)
 		}
@@ -848,13 +854,22 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		if err != nil {
 			return released, declaration(err)
 		}
+		// a stored document's runtime resolves its image though the live replacement that named it has changed since
+		stepRuntimes := runtimes
+		if storedDocs != nil {
+			if rt, err := documentRuntime(doc); err != nil {
+				return released, declaration(err)
+			} else if rt != nil {
+				stepRuntimes = append(slices.Clone(runtimes), rt)
+			}
+		}
 		// the step's writable directories are mounts of the same container as its binding's
 		if b := s.binding(); b != nil && frozen.Binding != "" {
 			if err := distinctMounts(b, frozen.WritablePaths...); err != nil {
 				return released, declaration(err)
 			}
 		}
-		image, err := runtimeImage(ctx, runtimes, frozen.RuntimeDigest, r.liveDeclaration)
+		image, err := runtimeImage(ctx, stepRuntimes, frozen.RuntimeDigest, r.liveDeclaration)
 		if err != nil {
 			return released, declaration(err)
 		}
@@ -1139,6 +1154,50 @@ func planData(container string, doc []byte, files *procedure.Files) map[string]s
 		}
 	}
 	return data
+}
+
+// storedPlan is the stored plan of the group name of a run (owner), nil when there is none yet. A plan of another run
+// under the name is none of this run's: ensurePlan refuses it.
+func (r *Runner) storedPlan(ctx context.Context, owner *unstructured.Unstructured, name string) (map[string]string, error) {
+	cm, err := r.Kube.CoreV1().ConfigMaps(owner.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(cm.OwnerReferences) != 1 || cm.OwnerReferences[0].UID != owner.GetUID() {
+		return nil, nil
+	}
+	return cm.Data, nil
+}
+
+// stepDocument is the frozen document of the step container of a group and its digest: the one its stored plan holds,
+// or else the one prepared from the catalog now.
+func (r *Runner) stepDocument(stored map[string]string, container string, catalog, request []byte,
+	replacements map[procedure.ReplacementKey]procedure.Replacement) ([]byte, string, error) {
+	if doc, ok := stored[PlanKey(container)]; ok {
+		return []byte(doc), digest([]byte(doc)), nil
+	}
+	return procedure.Prepare(catalog, digest(catalog), request, replacements)
+}
+
+// documentRuntime is the runtime declaration a frozen step document holds, nil when it holds none.
+func documentRuntime(doc []byte) (*unstructured.Unstructured, error) {
+	var d struct {
+		RuntimeResource json.RawMessage `json:"runtimeResource"`
+	}
+	if err := json.Unmarshal(doc, &d); err != nil {
+		return nil, err
+	}
+	if len(d.RuntimeResource) == 0 {
+		return nil, nil
+	}
+	rt := &unstructured.Unstructured{}
+	if err := rt.UnmarshalJSON(d.RuntimeResource); err != nil {
+		return nil, err
+	}
+	return rt, nil
 }
 
 func (r *Runner) ensurePlan(ctx context.Context, backup *unstructured.Unstructured, name string, data map[string]string) error {

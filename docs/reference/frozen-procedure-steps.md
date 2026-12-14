@@ -337,7 +337,9 @@ step's deadline, the class a message of the table names, and `PlatformError` for
 
 The coordinator builds one suspended Job per group of steps, in the run's namespace, and the dispatcher admits only a
 Job of this shape. The Job, its plan ConfigMap, its ticket and (with the suffix `-approval`) its approval share one
-name.
+name. The coordinator stores the plan before the Job. When it reconciles a group whose plan it stored already, it takes
+each step's document from that plan instead of preparing it again, so a replacement procedure or runtime that changes
+while the run goes on does not change a step it has prepared.
 
 | Order | Container | Kind | Image | Command | Mounts |
 | --- | --- | --- | --- | --- | --- |
