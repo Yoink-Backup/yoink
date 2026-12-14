@@ -1,0 +1,1 @@
+- A seal gives up an upload attempt that has no answer after five minutes and sends it again, instead of waiting up to the HTTP client's 30 minutes while every upload behind it waits too.

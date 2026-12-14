@@ -37,8 +37,11 @@ type Job struct {
 	// for 0)
 	CheckpointEvery time.Duration
 	CheckpointFiles int
-	Now             func() time.Time
-	Log             *slog.Logger
+	// UploadAttemptFor is how long one attempt of an upload waits for its answer before it is sent again
+	// (DefaultUploadAttemptFor for 0)
+	UploadAttemptFor time.Duration
+	Now              func() time.Time
+	Log              *slog.Logger
 }
 
 // step is a seal's failure with the step it failed at.
