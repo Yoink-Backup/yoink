@@ -88,7 +88,7 @@ func (s *Server) findPoint(ctx context.Context, c store.Store, d repository.Data
 // readPoint grants the reads of one procedure point. The fetch account reads only the point an open Restore of its
 // namespace asks for.
 func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
-	if in.Point == "" {
+	if in.Point == "" || in.Checkpoint || in.Run != "" {
 		return ReadAnswer{}, refuse(http.StatusBadRequest, "read", "the fetch account reads one point by its ID")
 	}
 	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: in.DataSet}
@@ -278,7 +278,7 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 // readNewestPoint grants a seal the reads of its DataSet's newest procedure point, whose chunks it may reuse
 // (worker/previous.go); it names no run, point or time, and the seal account reads nothing else.
 func (s *Server) readNewestPoint(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
-	if in.Point != "" {
+	if in.Point != "" || in.Run != "" {
 		return ReadAnswer{}, refuse(http.StatusBadRequest, "read", "the seal account reads only its data set's newest point")
 	}
 	d, err := s.dataSet(ctx, namespace, in.DataSet)
@@ -312,4 +312,40 @@ func (s *Server) readNewestPoint(ctx context.Context, namespace string, in Read)
 		return answer, err
 	}
 	return ReadAnswer{}, refuse(http.StatusNotFound, "no-backup", "%s has no point", d)
+}
+
+// readCheckpoint grants a seal the reads of the segments of its DataSet's newest checkpoint: of the newest unfinished
+// run before the seal's own current run and after the DataSet's newest point (repository.NewestCheckpoint), whose
+// files its capture may carry (worker/checkpoint.go). The seal account reads it as it reads the newest point: for a
+// DataSet of its namespace with a Backup that is capturing or finished its capture.
+func (s *Server) readCheckpoint(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
+	if in.Point != "" {
+		return ReadAnswer{}, refuse(http.StatusBadRequest, "read", "a checkpoint is no point")
+	}
+	if err := s.fresh(in.Run); err != nil {
+		return ReadAnswer{}, err
+	}
+	d, err := s.dataSet(ctx, namespace, in.DataSet)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	c, err := s.writer(s.Config.BackupBucket)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	objects, err := c.List(ctx, d.Prefix()+"backups/")
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	cp, ok := repository.NewestCheckpoint(objects, d, in.Run)
+	if !ok {
+		return ReadAnswer{}, refuse(http.StatusNotFound, "no-checkpoint", "%s has no checkpoint after its newest point", d)
+	}
+	segments := cp.Segments[:min(len(cp.Segments), repository.MaxCheckpointSegments)]
+	answer, err := s.readGrants(c, namespace, cp.Run, cp.Dir, segments)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	s.Log.Info("read checkpoint", "dataSet", d.String(), "run", cp.Run, "segments", len(answer.Parts))
+	return answer, nil
 }

@@ -25,8 +25,9 @@ import (
 )
 
 // A seal cuts every file of the point into content-defined chunks (repository/chunker.go), compresses each chunk on its
-// own and stores it, encrypted, in the objects repository, unless this point or the data set's newest point holds it
-// already in a copy it may reuse (repository/chunks.go). The point's archive holds the chunk index instead of the files.
+// own and stores it, encrypted, in the objects repository, unless this point, the data set's newest point or the
+// checkpoint of an unfinished run after it holds it already in a copy it may reuse (repository/chunks.go). The point's
+// archive holds the chunk index instead of the files.
 
 // chunked is what a seal stored of the point's files: the chunk index, each file's evidence and the counts its manifest
 // records.
@@ -43,10 +44,10 @@ type chunked struct {
 // below each of directories (directory artifacts a local capture wrote into root, by path below /point) together
 // against the directory's report.
 func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, root *os.Root, files []string,
-	expected map[string]procedure.Input, directories map[string]procedure.Input, adopted []streamRecord, previous *repository.ChunkIndex,
+	expected map[string]procedure.Input, directories map[string]procedure.Input, adopted []streamRecord, r reuse,
 	compression repository.Compression) (chunked, error) {
 	inDirectories := map[string][]dirtar.File{}
-	s, err := j.newChunkStore(ctx, begin, recipients, previous, compression)
+	s, err := j.newChunkStore(ctx, begin, recipients, r, compression)
 	if err != nil {
 		return chunked{}, err
 	}
@@ -86,11 +87,14 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 	if err := s.drain(); err != nil {
 		return chunked{}, err
 	}
-	// what the run stored itself, its stream server's chunks included, and did not reuse of the newest point
+	// what the run stored itself, its stream server's chunks included, and did not reuse of the newest point or the
+	// checkpoint
 	reused := map[string]bool{}
-	if previous != nil {
-		for _, c := range previous.Chunks {
-			reused[c.ID] = true
+	for _, x := range []*repository.ChunkIndex{r.point, r.checkpoint} {
+		if x != nil {
+			for _, c := range x.Chunks {
+				reused[c.ID] = true
+			}
 		}
 	}
 	for _, c := range s.out.index.Chunks {
@@ -113,9 +117,10 @@ func directoryOf(rel string, directories map[string]procedure.Input) (string, bo
 	return "", false
 }
 
-// newChunkStore starts the chunk store of a seal's run: it may reuse the chunks of previous, the data set's newest
-// point's index, whose stored copies stay locked beyond the run's retention.
-func (j *Job) newChunkStore(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, previous *repository.ChunkIndex,
+// newChunkStore starts the chunk store of a seal's run: it may reuse the chunks of the data set's newest point and of
+// the checkpoint after it (r) whose stored copies stay locked beyond the run's retention, and a directory's capture
+// may carry their files whose every chunk is such a copy (directory.go).
+func (j *Job) newChunkStore(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, r reuse,
 	compression repository.Compression) (*chunkStore, error) {
 	if len(begin.ChunkKey) == 0 {
 		return nil, at("chunks", errors.New("the broker named no chunker key"))
@@ -124,16 +129,25 @@ func (j *Job) newChunkStore(ctx context.Context, begin broker.BeginAnswer, recip
 	if err != nil {
 		return nil, at("chunks", err)
 	}
-	held := map[string]repository.Chunk{}
-	if previous != nil && previous.Chunker == repository.ChunkerName {
-		for _, c := range previous.Chunks {
+	out := &chunked{index: repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}}
+	s := &chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, runStart: runStart,
+		held: map[string]repository.Chunk{}, offer: map[string]offered{}, place: map[string]int{}, out: out}
+	// the checkpoint's after the point's: of a file both hold, the checkpoint's is the newer
+	for _, x := range []*repository.ChunkIndex{r.point, r.checkpoint} {
+		if x == nil || x.Chunker != repository.ChunkerName {
+			continue
+		}
+		for _, c := range x.Chunks {
 			if c.Object().Reusable(runStart) {
-				held[c.SHA256] = c
+				s.held[c.SHA256] = c
+			}
+		}
+		for _, f := range x.Files {
+			if s.reusable(x, f) {
+				s.offer[f.Path] = offered{x, f}
 			}
 		}
 	}
-	out := &chunked{index: repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}}
-	s := &chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, held: held, previous: previous, place: map[string]int{}, out: out}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.slots = make(chan struct{}, j.objectWorkers())
 	return s, nil
@@ -167,9 +181,12 @@ type chunkStore struct {
 	begin       broker.BeginAnswer
 	recipients  []age.Recipient
 	compression repository.Compression
+	runStart    time.Time
 	held        map[string]repository.Chunk
-	// previous is the data set's newest point's index, whose files a directory's capture may carry; nil without one
-	previous *repository.ChunkIndex
+	// offer are the files a directory's capture may carry, by path: of the newest point or the checkpoint after it
+	offer map[string]offered
+	// checkpoints writes a capture's checkpoint (checkpoint.go); nil for a seal's store
+	checkpoints *checkpointer
 	// place is each chunk's index in out.index.Chunks, by its SHA-256
 	place  map[string]int
 	out    *chunked

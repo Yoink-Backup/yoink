@@ -32,8 +32,13 @@ type Job struct {
 	Version  string
 	// ObjectWorkers is how many chunks a seal stores at once (DefaultObjectWorkers for 0)
 	ObjectWorkers int
-	Now           func() time.Time
-	Log           *slog.Logger
+	// CheckpointEvery and CheckpointFiles are how long and how many of a directory artifact's files after its last
+	// checkpoint segment a capture's stream server writes the next (DefaultCheckpointEvery and DefaultCheckpointFiles
+	// for 0)
+	CheckpointEvery time.Duration
+	CheckpointFiles int
+	Now             func() time.Time
+	Log             *slog.Logger
 }
 
 // step is a seal's failure with the step it failed at.

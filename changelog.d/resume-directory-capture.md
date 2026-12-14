@@ -1,0 +1,1 @@
+- A directory artifact's capture resumes from the files an unfinished run of its data set stored: its stream server writes a checkpoint of them while it stores, and the next capture carries them instead of reading them again.

@@ -170,14 +170,19 @@ type UploadsAnswer struct {
 const MaxUploads = 64
 
 // Read asks for a point: a seal its data set's newest, whose chunks it may reuse, and a fetch the one its open
-// Restore asks for.
+// Restore asks for. With Checkpoint, a seal asks instead for the newest checkpoint of an unfinished run of its data set
+// (repository.NewestCheckpoint), whose files its capture may carry.
 type Read struct {
 	DataSet string `json:"dataSet"`
 	// Point names a procedure point by its manifest's SHA-256: the only way the fetch account reads.
 	Point string `json:"point,omitempty"`
+	// Checkpoint asks the seal account's read for a checkpoint, of a run before Run, the seal's own current run.
+	Checkpoint bool   `json:"checkpoint,omitempty"`
+	Run        string `json:"run,omitempty"`
 }
 
-// ReadAnswer holds the backup's manifest, a read grant per part and the namespace's key.
+// ReadAnswer holds the backup's manifest, a read grant per part and the namespace's key. A checkpoint's answer names
+// its run and grants each segment's read by its name, and holds no manifest.
 type ReadAnswer struct {
 	Run      string          `json:"run"`
 	Manifest json.RawMessage `json:"manifest"`
@@ -473,6 +478,9 @@ func (s *Server) uploadTarget(d repository.DataSet, run, name string) (string, s
 
 func (s *Server) read(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
 	if seal, _ := ctx.Value(sealWorkerContextKey{}).(bool); seal {
+		if in.Checkpoint {
+			return s.readCheckpoint(ctx, namespace, in)
+		}
 		return s.readNewestPoint(ctx, namespace, in)
 	}
 	return s.readPoint(ctx, namespace, in)
@@ -480,13 +488,28 @@ func (s *Server) read(ctx context.Context, namespace string, in Read) (ReadAnswe
 
 // readAnswer grants the reads of one backup's parts and hands over the namespace's key.
 func (s *Server) readAnswer(c store.Store, namespace string, d repository.DataSet, backup repository.Backup, data []byte, m *repository.Manifest) (ReadAnswer, error) {
-	answer := ReadAnswer{Run: backup.Run, Manifest: data, Parts: map[string]store.Grant{}}
-	for _, p := range m.Payload.Parts {
-		g, err := c.GrantGet(backup.Dir+p.Name, "", s.Config.ReadFor)
+	names := make([]string, len(m.Payload.Parts))
+	for i, p := range m.Payload.Parts {
+		names[i] = p.Name
+	}
+	answer, err := s.readGrants(c, namespace, backup.Run, backup.Dir, names)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	answer.Manifest = data
+	s.Log.Info("read", "dataSet", d.String(), "run", backup.Run, "parts", len(answer.Parts))
+	return answer, nil
+}
+
+// readGrants grants the reads of the objects names of a run's directory and hands over the namespace's key.
+func (s *Server) readGrants(c store.Store, namespace, run, dir string, names []string) (ReadAnswer, error) {
+	answer := ReadAnswer{Run: run, Parts: map[string]store.Grant{}}
+	for _, name := range names {
+		g, err := c.GrantGet(dir+name, "", s.Config.ReadFor)
 		if err != nil {
 			return ReadAnswer{}, err
 		}
-		answer.Parts[p.Name] = g
+		answer.Parts[name] = g
 	}
 	master, err := s.master()
 	if err != nil {
@@ -497,6 +520,5 @@ func (s *Server) readAnswer(c store.Store, namespace string, d repository.DataSe
 		return ReadAnswer{}, err
 	}
 	answer.Identity = id.String()
-	s.Log.Info("read", "dataSet", d.String(), "run", backup.Run, "parts", len(answer.Parts))
 	return answer, nil
 }

@@ -157,6 +157,30 @@ func TestAManifestWaitsForItsParts(t *testing.T) {
 	}
 }
 
+// A capture that ended before its seal leaves its checkpoint in its run's directory without a manifest: no point,
+// which the copier never copies, while a point's own checkpoint goes with the point.
+func TestAnUnfinishedRunsCheckpointIsNeverCopied(t *testing.T) {
+	srv := stand(t)
+	checkpoint := func(run string) string {
+		key, err := ds.ObjectKey(run, repository.CheckpointName(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.Store("a-r30", key, []byte("sealed index"), time.Now(), nil)
+		return key
+	}
+	unfinished := checkpoint("20261124t080000z")
+	backup(t, srv, "20261124t040000z", true)
+	sealed := checkpoint("20261124t040000z")
+	res, err := newCopier(t, srv).Once(context.Background())
+	if err != nil || res.Copied != 1 || res.Waiting != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if srv.Object("b-r30", unfinished) != nil || srv.Object("b-r30", sealed) == nil {
+		t.Fatalf("copied %v", srv.Keys("b-r30"))
+	}
+}
+
 // chain is a three-site placement: the default tier t2's plan chain keeps primary at region-a, second at region-b from
 // primary, and third at region-c from second or else primary.
 func chain() placementtest.Spec {
