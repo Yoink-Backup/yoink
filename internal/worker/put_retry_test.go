@@ -272,3 +272,56 @@ func TestAnUploadRefusedWithAFreshGrantFailsTheSeal(t *testing.T) {
 		t.Fatalf("a refused upload waited %s", took)
 	}
 }
+
+// hangFirstPut is a transport whose first PUT of each chunk part never gets an answer, as one on a connection that died
+// without a reset does: it waits until its request is given up.
+type hangFirstPut struct {
+	next http.RoundTripper
+	mu   sync.Mutex
+	hung map[string]bool
+}
+
+func (h *hangFirstPut) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/objects/") {
+		h.mu.Lock()
+		first := !h.hung[r.URL.Path]
+		h.hung[r.URL.Path] = true
+		h.mu.Unlock()
+		if first {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+	}
+	return h.next.RoundTrip(r)
+}
+
+// An upload attempt that gets no answer is given up after the job's attempt deadline and sent again, instead of holding
+// the seal, and every upload behind it, until the HTTP client's own timeout.
+func TestAnUploadAttemptWithoutAnAnswerIsGivenUpAndSentAgain(t *testing.T) {
+	p, point := chunkedPoint(t)
+	job := p.job(t, "web-app-seal")
+	h := &hangFirstPut{next: job.HTTP.Transport, hung: map[string]bool{}}
+	if h.next == nil {
+		h.next = http.DefaultTransport
+	}
+	job.HTTP = &http.Client{Transport: h, Timeout: time.Hour}
+	job.DataSet, job.UploadAttemptFor = "orders", 200*time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		_, err := job.Seal(context.Background(), worker.SealInput{Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`), Compression: repository.DefaultCompression})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("an upload attempt without an answer failed the seal: %v", err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the seal waited on an upload attempt without an answer")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.hung) == 0 {
+		t.Fatal("no upload attempt hung")
+	}
+}

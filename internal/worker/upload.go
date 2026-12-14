@@ -18,6 +18,18 @@ const uploadAttempts = 6
 // grantMargin is how long a grant must still be valid to be sent: one that expires sooner is asked for again.
 const grantMargin = time.Minute
 
+// DefaultUploadAttemptFor is how long one attempt of an upload waits for its answer when the Job names no time: a part
+// holds at most repository.PartSize bytes, which a working connection sends in seconds, while one that died without a
+// reset gives no answer until the HTTP client's own timeout.
+const DefaultUploadAttemptFor = 5 * time.Minute
+
+func (j *Job) uploadAttemptFor() time.Duration {
+	if j.UploadAttemptFor > 0 {
+		return j.UploadAttemptFor
+	}
+	return DefaultUploadAttemptFor
+}
+
 // grantSource asks the broker for a fresh grant of one upload.
 type grantSource func(context.Context) (store.Grant, error)
 
@@ -34,15 +46,16 @@ func retryableStatus(status int) bool {
 	return false
 }
 
-// upload sends one object of the run with a create-only grant from grant and answers the version the write made ("" where
-// the grant names no version header). A transient answer or a lost connection is tried again. Each attempt sends a grant
-// valid for grantMargin more: an attempt can outlast the grant it began with (one hanging on a broken connection until
-// the client's timeout), and the store refuses an expired grant (403). A 403 is tried again once with a fresh grant, since
-// a grant can also expire on its way; a second fails the upload. A 412 counts as written only if the broker finds the
-// object with this body's size and SHA-256: the name is the run's own, so what holds it can be an earlier write of these
-// bytes whose answer was lost, by an earlier attempt or by the HTTP client itself, which sends a request again on its own
-// when an HTTP/2 connection or stream breaks after the store took it (GOAWAY, RST_STREAM), so even a first attempt's
-// answer can be the 412 to its own repeat. Anything else under the name fails the upload.
+// upload sends one object of the run with a create-only grant from grant and answers the version the write made (""
+// where the grant names no version header). A transient answer, a lost connection or an attempt without an answer after
+// uploadAttemptFor is tried again. Each attempt sends a grant valid for grantMargin more: an attempt can outlast the
+// grant it began with (one without an answer until uploadAttemptFor), and the store refuses an expired
+// grant (403). A 403 is tried again once with a fresh grant, since a grant can also expire on its way; a second fails
+// the upload. A 412 counts as written only if the broker finds the object with this body's size and SHA-256: the name
+// is the run's own, so what holds it can be an earlier write of these bytes whose answer was lost, by an earlier
+// attempt or by the HTTP client itself, which sends a request again on its own when an HTTP/2 connection or stream
+// breaks after the store took it (GOAWAY, RST_STREAM), so even a first attempt's answer can be the 412 to its own
+// repeat. Anything else under the name fails the upload.
 func (j *Job) upload(ctx context.Context, grant grantSource, run, name string, body []byte) (string, error) {
 	pause := time.Second
 	var g store.Grant
@@ -65,7 +78,7 @@ func (j *Job) upload(ctx context.Context, grant grantSource, run, name string, b
 			}
 			g = fresh
 		}
-		resp, err := store.Send(ctx, j.HTTP, g, body)
+		resp, err := j.send(ctx, g, body)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", err
@@ -73,8 +86,6 @@ func (j *Job) upload(ctx context.Context, grant grantSource, run, name string, b
 			last = fmt.Errorf("upload %s: %w", name, store.Keyless(err))
 			continue
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		resp.Body.Close()
 		version := ""
 		if g.VersionHeader != "" {
 			version = resp.Header.Get(g.VersionHeader)
@@ -99,6 +110,20 @@ func (j *Job) upload(ctx context.Context, grant grantSource, run, name string, b
 		}
 	}
 	return "", last
+}
+
+// send makes one attempt of an upload, given up after uploadAttemptFor without an answer, and answers the store's
+// response with its body read and closed.
+func (j *Job) send(ctx context.Context, g store.Grant, body []byte) (*http.Response, error) {
+	attempt, cancel := context.WithTimeout(ctx, j.uploadAttemptFor())
+	defer cancel()
+	resp, err := store.Send(attempt, j.HTTP, g, body)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	resp.Body.Close()
+	return resp, nil
 }
 
 // writtenBefore asks the broker whether an earlier write of this upload stored exactly body under name, and answers its

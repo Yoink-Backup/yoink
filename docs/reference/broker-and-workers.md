@@ -47,8 +47,8 @@ The broker signs nothing for the second region.
 
 1. The seal encrypts each part of the point before it leaves the namespace.
 2. It uploads each part and writes the manifest last.
-3. An upload that object storage answers 408, 429 or 5xx, or whose connection is lost, is sent again after a growing
-   pause (six attempts).
+3. An upload that object storage answers 408, 429 or 5xx, whose connection is lost, or that has no answer after five
+   minutes, is sent again after a growing pause (six attempts).
 4. Each attempt sends a grant that is valid for at least one more minute. The seal asks the broker for a fresh grant
    when the one it holds expires sooner: a grant of a batch expires while the parts before it upload, and an attempt can
    outlast its grant while it waits for the client's timeout.
