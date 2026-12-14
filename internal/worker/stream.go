@@ -311,7 +311,18 @@ func (j *Job) ServeRestore(ctx context.Context, point, streams string) error {
 		return err
 	}
 	x := contents.Index
-	chunks := &chunkReader{job: j, point: point}
+	stats := newReadStats(time.Now())
+	chunks := &chunkReader{job: j, point: point, stats: stats}
+	summarizing, stopSummary := context.WithCancel(ctx)
+	summarized := make(chan struct{})
+	go func() {
+		defer close(summarized)
+		j.logReads(summarizing, point, stats, j.readSummaryEvery())
+	}()
+	defer func() {
+		stopSummary()
+		<-summarized
+	}()
 	handle := func(ctx context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
 		if req.Direction != stream.Restore {
 			return stream.Result{Error: "the fetch gives the point's artifacts only"}
@@ -327,7 +338,7 @@ func (j *Job) ServeRestore(ctx context.Context, point, streams string) error {
 			return stream.Result{Error: err.Error(), Class: string(failure.VerifyMismatch)}
 		}
 		started := time.Now()
-		n, err := d.WriteRange(ctx, pipe, x, chunks.read, 0, d.Size)
+		n, err := chunks.serve(ctx, pipe, x, d)
 		if err != nil {
 			j.Log.Warn("a restore stream ended", "dataSet", j.DataSet, "point", point, "path", req.Path, "bytes", n, "error", err)
 			return stream.Result{Bytes: n, Error: err.Error(), Class: string(failure.ClassOf(err))}

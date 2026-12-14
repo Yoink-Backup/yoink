@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http/httptrace"
 	"os"
 	"slices"
 	"strings"
@@ -401,16 +402,31 @@ type chunkReader struct {
 	point string
 	once  sync.Once
 	reads *partGrants
+	// stats, when set, counts each read (readstats.go)
+	stats *readStats
 }
 
 // read is a repository.ChunkReader.
 func (r *chunkReader) read(ctx context.Context, x *repository.ChunkIndex, i int) ([]byte, error) {
 	c := x.Chunks[i]
+	var m *partRead
+	if r.stats != nil {
+		m = &partRead{}
+	}
+	began := time.Now()
 	g, id, err := r.grant(ctx, x, i)
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := r.job.read(ctx, g)
+	if m != nil {
+		m.grantWait = time.Since(began)
+		ctx = httptrace.WithClientTrace(ctx, r.stats.trace(m, time.Now()))
+		r.stats.begin()
+	}
+	sealed, err := r.job.read(ctx, g, m)
+	if m != nil {
+		r.stats.end()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -418,9 +434,14 @@ func (r *chunkReader) read(ctx context.Context, x *repository.ChunkIndex, i int)
 	if int64(len(sealed)) != p.Size || store.Checksum(sealed) != p.SHA256 {
 		return nil, failure.Classed(failure.VerifyMismatch, errors.New("a stored chunk is not as indexed"))
 	}
+	began = time.Now()
 	plain, err := repository.OpenStored(sealed, c, id)
 	if err != nil {
 		return nil, failure.Classed(failure.VerifyMismatch, err)
+	}
+	if m != nil {
+		m.decrypt = time.Since(began)
+		r.stats.read(*m)
 	}
 	return plain, nil
 }

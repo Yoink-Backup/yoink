@@ -52,7 +52,7 @@ func (j *Job) checkpointChunks(ctx context.Context, run string) (*repository.Chu
 	// each segment is added as it is read: the reader holds the merge and one segment, not every segment
 	merge := repository.NewCheckpointMerge()
 	for _, name := range slices.Sorted(maps.Keys(answer.Parts)) {
-		sealed, err := j.read(ctx, answer.Parts[name])
+		sealed, err := j.read(ctx, answer.Parts[name], nil)
 		if err != nil {
 			return nil, fmt.Errorf("%s of run %s: %w", name, answer.Run, err)
 		}
