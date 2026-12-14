@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,6 +178,22 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 			code, err := k.Run(ctx, step("none", probe), nil, &out, &errOut)
 			t.Logf("run %d: exit %d %v after %s, stdout %q, stderr %q", i, code, err, time.Since(start).Round(time.Millisecond), out.String(), errOut.String())
 			if err != nil || (code == 0) != (out.String() == "reached\n") {
+				t.Fatalf("run %d: exit %d %v, stdout %q, stderr %q", i, code, err, out.String(), errOut.String())
+			}
+		}
+	})
+	t.Run("a step that reaches the API server says so every time, its streams in one writer or two", func(t *testing.T) {
+		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
+		for i := range 20 {
+			var out, errOut bytes.Buffer
+			second := io.Writer(&errOut)
+			if i%2 == 1 {
+				second = &out
+			}
+			start := time.Now()
+			code, err := k.Run(ctx, step("", probe), nil, &out, second)
+			t.Logf("run %d: exit %d %v after %s, stdout %q, stderr %q", i, code, err, time.Since(start).Round(time.Millisecond), out.String(), errOut.String())
+			if err != nil || code != 0 || out.String() != "reached\n" {
 				t.Fatalf("run %d: exit %d %v, stdout %q, stderr %q", i, code, err, out.String(), errOut.String())
 			}
 		}
