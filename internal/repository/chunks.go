@@ -276,8 +276,8 @@ func Expand(ctx context.Context, r io.Reader, w io.Writer, checks map[string]str
 		if err != nil {
 			return err
 		}
-		for _, f := range x.Files {
-			if err := expandFile(ctx, out, x, f, read); err != nil {
+		for i := range x.Files {
+			if err := expandFile(ctx, out, x, i, read); err != nil {
 				return err
 			}
 		}
@@ -310,11 +310,12 @@ func readChunkIndex(r io.Reader, checks map[string]string) (*ChunkIndex, error) 
 	return &x, nil
 }
 
-// expandFile writes one file of a chunked point, its chunks read ExpandWorkers ahead and written in order.
-func expandFile(ctx context.Context, out *tar.Writer, x *ChunkIndex, f ChunkedFile, read ChunkReader) error {
+// expandFile writes file i of a chunked point, its chunks read ExpandWorkers ahead and written in order.
+func expandFile(ctx context.Context, out *tar.Writer, x *ChunkIndex, i int, read ChunkReader) error {
+	f := x.Files[i]
 	if err := out.WriteHeader(FileHeader(f)); err != nil {
 		return err
 	}
-	_, err := writeFileRange(ctx, out, x, f, 0, f.Size, read)
+	_, err := (&Download{Size: f.Size, Digest: f.Digest, parts: []segment{{file: i, size: f.Size}}}).WriteRange(ctx, out, x, read, 0, f.Size)
 	return err
 }
