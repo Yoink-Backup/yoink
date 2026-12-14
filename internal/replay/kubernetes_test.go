@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -41,8 +42,11 @@ type kubelet struct {
 	pending string
 	// unschedulable, when set, keeps the Pod unscheduled with this message, as the scheduler reports it
 	unschedulable string
-	mu            sync.Mutex
-	seen          []*core.Pod
+	// isolationFails, when set, ends a Pod's init container with exit code 1 and this message, as its isolation gate
+	// does when the network never isolates the Pod
+	isolationFails string
+	mu             sync.Mutex
+	seen           []*core.Pod
 }
 
 func newEngine(t *testing.T) (*replay.Kubernetes, *kubelet) {
@@ -118,6 +122,12 @@ func (kl *kubelet) start(ctx context.Context, pod *core.Pod) {
 	if kl.unschedulable != "" {
 		kl.setStatus(ctx, pod, core.PodStatus{Phase: core.PodPending, Conditions: []core.PodCondition{{
 			Type: core.PodScheduled, Status: core.ConditionFalse, Reason: core.PodReasonUnschedulable, Message: kl.unschedulable}}})
+		return
+	}
+	if kl.isolationFails != "" && len(pod.Spec.InitContainers) > 0 {
+		kl.setStatus(ctx, pod, core.PodStatus{Phase: core.PodFailed, InitContainerStatuses: []core.ContainerStatus{{
+			Name: pod.Spec.InitContainers[0].Name, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 1, Message: kl.isolationFails}}}},
+			ContainerStatuses: []core.ContainerStatus{{Name: c.Name, State: core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "PodInitializing"}}}}})
 		return
 	}
 	if kl.pending != "" {
@@ -516,5 +526,85 @@ func TestKubernetesWritesBothStreamsIntoOneWriterWhole(t *testing.T) {
 		if strings.Count(both.String(), "o") != 200 || strings.Count(both.String(), "e") != 200 {
 			t.Fatalf("run %d: %d bytes: %q", i, both.Len(), both.String())
 		}
+	}
+}
+
+// A Pod of the network "none" or of an internal network starts with the isolation gate: this program's
+// engine-isolated in the step's image, as restricted as the step, trying the API server's Service and the kubelet on
+// its node by address; a Pod of an open network has none.
+func TestKubernetesHoldsAStepOfARestrictedNetworkBehindItsIsolationGate(t *testing.T) {
+	k, kl := newEngine(t)
+	ctx := context.Background()
+	if err := k.CreateNetwork(ctx, "lab", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.CreateNetwork(ctx, "open", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range []string{"none", "lab", "open", ""} {
+		c := stepContainer(t, k, kl.root)
+		c.Name, c.Network = "step-"+cmpOr(network, "default"), network
+		if code, err := k.Run(ctx, c, nil, io.Discard, io.Discard); err != nil || code != 0 {
+			t.Fatalf("network %q: exit %d %v", network, code, err)
+		}
+	}
+	pods := kl.pods()
+	if len(pods) != 4 {
+		t.Fatalf("%d pods", len(pods))
+	}
+	for i, pod := range pods[:2] {
+		inits := pod.Spec.InitContainers
+		if len(inits) != 1 {
+			t.Fatalf("pod %d: init containers %+v", i, inits)
+		}
+		gate, step := inits[0], pod.Spec.Containers[0]
+		if gate.Image != step.Image || !slices.Equal(gate.Command[1:], []string{"engine-isolated", "--kubernetes-service", "--node-port", "10250", "--timeout", "2m0s"}) ||
+			gate.Command[0] != step.Command[0] {
+			t.Fatalf("pod %d: gate %+v", i, gate)
+		}
+		if len(gate.Env) != 1 || gate.Env[0].ValueFrom == nil || gate.Env[0].ValueFrom.FieldRef == nil || gate.Env[0].ValueFrom.FieldRef.FieldPath != "status.hostIP" {
+			t.Fatalf("pod %d: gate env %+v", i, gate.Env)
+		}
+		s := gate.SecurityContext
+		if s == nil || s.AllowPrivilegeEscalation == nil || *s.AllowPrivilegeEscalation || !slices.Equal(s.Capabilities.Drop, []core.Capability{"ALL"}) ||
+			s.ReadOnlyRootFilesystem == nil || !*s.ReadOnlyRootFilesystem || len(gate.VolumeMounts) != 1 || !gate.VolumeMounts[0].ReadOnly {
+			t.Fatalf("pod %d: gate security %+v, mounts %+v", i, s, gate.VolumeMounts)
+		}
+		// the step's image holds no yoink: the gate runs this program from the claim, as the step's own wrapper does
+		wrapper := slices.IndexFunc(step.VolumeMounts, func(m core.VolumeMount) bool { return m.MountPath == gate.Command[0] })
+		if wrapper < 0 || !reflect.DeepEqual(gate.VolumeMounts[0], step.VolumeMounts[wrapper]) || gate.VolumeMounts[0].Name != "claim" ||
+			!strings.HasPrefix(gate.VolumeMounts[0].SubPath, ".yoink-engine/staged/") {
+			t.Fatalf("pod %d: the gate's program %+v, the step's mounts %+v", i, gate.VolumeMounts, step.VolumeMounts)
+		}
+	}
+	for i, pod := range pods[2:] {
+		if len(pod.Spec.InitContainers) != 0 {
+			t.Fatalf("pod %d of an open network: init containers %+v", i+2, pod.Spec.InitContainers)
+		}
+	}
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// A step whose network never isolates it does not start: the run fails with the gate's reason and leaves no Pod.
+func TestKubernetesFailsAStepWhoseNetworkNeverIsolatesIt(t *testing.T) {
+	k, kl := newEngine(t)
+	kl.isolationFails = "the network did not isolate the Pod within 2m0s: 10.43.0.1:443 still answers"
+	started := false
+	kl.behave = func(*core.Pod, io.Reader, io.Writer, io.Writer) int {
+		started = true
+		return 0
+	}
+	_, err := k.Run(context.Background(), stepContainer(t, k, kl.root), nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), kl.isolationFails) || started {
+		t.Fatalf("%v, started %v", err, started)
+	}
+	if pods, _ := kl.client.CoreV1().Pods(testNamespace).List(context.Background(), metav1.ListOptions{}); len(pods.Items) != 0 {
+		t.Fatal("the pod is left")
 	}
 }
