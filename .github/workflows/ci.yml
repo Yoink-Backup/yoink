@@ -205,11 +205,6 @@ jobs:
           # the Go of the jobs' golang image
           go-version: 1.27.4
           cache: false
-      # the netfilter modules k3s's network policy controller needs, which a runner loads only once a cluster asked
-      # for them: without them k3s enforces no NetworkPolicy and the network none reaches the API server
-      - name: the kernel modules of network policies
-        if: steps.paths.outputs.run == 'true'
-        run: sudo modprobe -a br_netfilter overlay ip_set xt_set nf_conntrack
       - name: the kubernetes engine
         if: steps.paths.outputs.run == 'true'
         env:
