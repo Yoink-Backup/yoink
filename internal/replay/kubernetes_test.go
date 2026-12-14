@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -571,7 +572,7 @@ func TestKubernetesHoldsAStepOfARestrictedNetworkBehindItsIsolationGate(t *testi
 		}
 		// the step's image holds no yoink: the gate runs this program from the claim, as the step's own wrapper does
 		wrapper := slices.IndexFunc(step.VolumeMounts, func(m core.VolumeMount) bool { return m.MountPath == gate.Command[0] })
-		if wrapper < 0 || gate.VolumeMounts[0] != step.VolumeMounts[wrapper] || gate.VolumeMounts[0].Name != "claim" ||
+		if wrapper < 0 || !reflect.DeepEqual(gate.VolumeMounts[0], step.VolumeMounts[wrapper]) || gate.VolumeMounts[0].Name != "claim" ||
 			!strings.HasPrefix(gate.VolumeMounts[0].SubPath, ".yoink-engine/staged/") {
 			t.Fatalf("pod %d: the gate's program %+v, the step's mounts %+v", i, gate.VolumeMounts, step.VolumeMounts)
 		}

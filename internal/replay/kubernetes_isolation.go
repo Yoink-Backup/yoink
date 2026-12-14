@@ -12,6 +12,8 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+
+	"github.com/Yoink-Backup/yoink/internal/flagset"
 )
 
 // The isolation gate of a restricted network (the network "none" and an internal network): a NetworkPolicy takes effect
@@ -54,7 +56,7 @@ func isolationGateContainer(first core.Container, wrapper string) core.Container
 // none of the addresses answers a connection (refused, unreachable or timed out), and with 1 when one still answers
 // after --timeout, naming it on standard error and in the termination message.
 func EngineIsolated(args []string) int {
-	fs := flag.NewFlagSet("engine-isolated", flag.ContinueOnError)
+	fs := flagset.New("engine-isolated", flag.ContinueOnError)
 	var addresses multiFlag
 	fs.Var(&addresses, "address", "<host>:<port> that the Pod must not reach (repeatable)")
 	service := fs.Bool("kubernetes-service", false, "also the API server's Service, from KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT")
