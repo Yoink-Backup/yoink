@@ -169,6 +169,18 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a step's exit code and output agree also when it ends by a timeout", func(t *testing.T) {
+		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
+		for i := range 10 {
+			var out, errOut bytes.Buffer
+			start := time.Now()
+			code, err := k.Run(ctx, step("none", probe), nil, &out, &errOut)
+			t.Logf("run %d: exit %d %v after %s, stdout %q, stderr %q", i, code, err, time.Since(start).Round(time.Millisecond), out.String(), errOut.String())
+			if err != nil || (code == 0) != (out.String() == "reached\n") {
+				t.Fatalf("run %d: exit %d %v, stdout %q, stderr %q", i, code, err, out.String(), errOut.String())
+			}
+		}
+	})
 	t.Run("the network none reaches nothing, the default network the API server", func(t *testing.T) {
 		probe := `timeout 5 bash -c '</dev/tcp/kubernetes.default.svc.cluster.local/443' && echo reached`
 		var none, open bytes.Buffer
