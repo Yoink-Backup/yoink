@@ -177,7 +177,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 	case "procedure-done":
 		err = procedureDone(args[1:])
 	case "list-step":
-		err = listStep(ctx, args[1:], stderr)
+		err = listStep(ctx, args[1:], stderr, "/dev/termination-log")
 	case "list-report":
 		err = listReport(args[1:], os.Stdout)
 	case "external-step":

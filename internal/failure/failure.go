@@ -64,6 +64,9 @@ const (
 	PermissionDenied Class = "PermissionDenied"
 	// SourceUnreachable: the tool could not reach the data store.
 	SourceUnreachable Class = "SourceUnreachable"
+	// SourceBusy: a resource of the data store is in a transient state, being created, changed or deleted; trying
+	// again later succeeds.
+	SourceBusy Class = "SourceBusy"
 	// VersionMismatch: the tool's version does not fit the data store's.
 	VersionMismatch Class = "VersionMismatch"
 	// StorageFull: a volume the tool writes to ran full.
@@ -166,6 +169,10 @@ var catalog = map[Class]entry{
 		Summary: "The step could not reach the data store.",
 		Action:  "Check that the data store runs and that its network policy lets the step connect.",
 	}},
+	SourceBusy: {declarable: true, transient: true, Explanation: Explanation{
+		Summary: "A resource of the data store was being created, changed or deleted, so the step could not use it then.",
+		Action:  "Nothing needs to change when a later try passes: a list step runs the failed item again after growing pauses, and a change test tries once more. If it repeats, look at what else creates, changes or deletes the data store's resources at that time.",
+	}},
 	VersionMismatch: {declarable: true, Explanation: Explanation{
 		Summary: "The step's program does not fit the data store's version.",
 		Action:  "Use a runtime whose program matches the data store's version.",
@@ -196,8 +203,8 @@ func Known(name string) bool {
 	return ok
 }
 
-// Transient reports whether a class is one of the transient ones, Evicted, ImageUnavailable, SourceUnreachable and
-// Unschedulable: a failure that says nothing of the data or the procedure, which a change test tries once more.
+// Transient reports whether a class is one of the transient ones, Evicted, ImageUnavailable, SourceUnreachable,
+// SourceBusy and Unschedulable: a failure that says nothing of the data or the procedure, which a change test tries once more.
 func Transient(c Class) bool { return catalog[c].transient }
 
 // Declarable reports whether a procedure may declare name for its tool's messages.

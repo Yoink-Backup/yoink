@@ -122,9 +122,13 @@ the chart's `externalPoints.namespace`):
 
 1. Each list step runs in its runtime's image by digest, started by the platform's program, with the policy's
    credential as its environment.
-2. The last container holds no credential. It maps the files to points and prints the listing, which the coordinator
+2. A list step may declare `failures` as [a procedure step does](procedure-runs.md#why-a-step-failed). A run that
+   fails with a declared transient class (`SourceUnreachable`, `SourceBusy`) runs again after 10, 30, 60 and 90
+   seconds, for a step with [`forEach`](#run-a-step-once-per-item) only the failed item's run; a step that still
+   fails ends the Job and writes its declared class into its container's termination message.
+3. The last container holds no credential. It maps the files to points and prints the listing, which the coordinator
    reads from its log.
-3. The coordinator writes each DataSet's `status.external` and the policy's status. The whole listing is one
+4. The coordinator writes each DataSet's `status.external` and the policy's status. The whole listing is one
    ConfigMap per policy in the journal, rewritten only when its points change.
 
 A Job stays for an hour after it ended, with its steps' logs.
@@ -507,7 +511,9 @@ declares no restore action: that data set's points are observed only.
 The coordinator runs each action as a Job in the namespace for external points:
 
 1. **List again.** The list action, with the list credential. The point must stand in this listing as a ready point
-   of the DataSet's own resource; a stale listing is never restored from.
+   of the DataSet's own resource; a stale listing is never restored from. A list Job that fails fails the step
+   `list` with the declared class its failed step wrote into its termination message, else `ToolFailed`, so a change
+   test whose list step stayed `SourceBusy` is tried once more.
 2. **Restore.** The restore steps, with the restore credential. The Restore fails before this Job when the
    credential's Secret is missing or has not changed for longer than `restoreMaxAge`, so nothing is made with a
    credential that looks long-lived.

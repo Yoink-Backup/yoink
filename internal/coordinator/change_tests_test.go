@@ -216,8 +216,15 @@ func TestANewerDigestStopsTheSupersededDrills(t *testing.T) {
 	}
 }
 
-// A restore test that failed with a transient class is tried once more, and only once; any other failure is final.
+// A restore test that failed with a transient class, one Kubernetes reported or one a step declared, such as a list
+// stage whose source was busy, is tried once more, and only once; any other failure is final.
 func TestATransientFailureRetriesOnce(t *testing.T) {
+	for _, transient := range []string{"Evicted", "SourceBusy"} {
+		t.Run(transient, func(t *testing.T) { transientFailureRetriesOnce(t, transient) })
+	}
+}
+
+func transientFailureRetriesOnce(t *testing.T, transient string) {
 	platform, c, reg := changeFixture(t)
 	pass(t, c)
 	fail := func(r *unstructured.Unstructured, class string) {
@@ -231,7 +238,7 @@ func TestATransientFailureRetriesOnce(t *testing.T) {
 	for _, r := range changeTests(t, platform) {
 		ds, _, _ := unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
 		if ds == "orders-snapshots" {
-			fail(r, "Evicted")
+			fail(r, transient)
 		} else {
 			fail(r, "ToolFailed")
 		}
@@ -239,14 +246,14 @@ func TestATransientFailureRetriesOnce(t *testing.T) {
 	pass(t, c)
 	tests := changeTests(t, platform)
 	if len(tests) != 3 {
-		t.Fatalf("want one retry, of the evicted restore test only, got %v", keys(tests))
+		t.Fatalf("want one retry, of the transiently failed restore test only, got %v", keys(tests))
 	}
 	for name, r := range tests {
 		if strings.HasSuffix(name, "-retry") {
 			if r.GetLabels()[LabelChangeTestAttempt] != "2" {
 				t.Fatalf("retry labels %v", r.GetLabels())
 			}
-			fail(r, "Evicted")
+			fail(r, transient)
 		}
 	}
 	pass(t, c)

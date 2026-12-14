@@ -433,7 +433,7 @@ func runEach(ctx context.Context, f ForEach, step StepPlan, work string, stdout,
 	}
 	if step.Stdout == "" {
 		for i, s := range steps {
-			if err := runTool(ctx, s, work, stdout, stderr, opts); err != nil {
+			if err := runRetrying(ctx, s, labels[i], work, stdout, stderr, opts); err != nil {
 				return fmt.Errorf("for %s: %w", labels[i], err)
 			}
 		}
@@ -451,7 +451,7 @@ func runEach(ctx context.Context, f ForEach, step StepPlan, work string, stdout,
 	outputs := map[string]json.RawMessage{}
 	for i, s := range steps {
 		s.Stdout = filepath.Join(filepath.Base(scratch), fmt.Sprintf("%d.json", i))
-		if err := runTool(ctx, s, work, stdout, stderr, toolOptions{secrets: opts.secrets}); err != nil {
+		if err := runRetrying(ctx, s, labels[i], work, stdout, stderr, toolOptions{secrets: opts.secrets, failures: opts.failures, waits: opts.waits}); err != nil {
 			return fmt.Errorf("for %s: %w", labels[i], err)
 		}
 		raw, err := os.ReadFile(filepath.Join(work, s.Stdout))

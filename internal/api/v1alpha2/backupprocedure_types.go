@@ -856,6 +856,14 @@ type ProcedureListStep struct {
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
 	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+	// A run that fails with a transient class, such as SourceBusy, runs again after growing pauses (10, 30, 60 and
+	// 90 seconds), for a step with forEach the failed item's run only; the step's failure carries the class.
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +optional
+	Failures []ProcedureStepFailure `json:"failures,omitempty"`
 	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
 	// the coordinator's defaults apply.
 	// +optional

@@ -320,7 +320,11 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		case state == jobPending:
 			return r.saveExternal(ctx, restore, spec, status)
 		case state != jobSucceeded:
-			cause = failStep(&status, "list", failure.ToolFailed, errors.New("the points could not be listed again: the list Job's steps' logs say why"), r.Now())
+			class, why, err := r.externalFailure(ctx, name)
+			if err != nil {
+				return err
+			}
+			cause = failStep(&status, "list", class, errors.New("the points could not be listed again: "+cmp.Or(why, "the list Job's steps' logs say why")), r.Now())
 		default:
 			listing, err := r.externalListing(ctx, name)
 			if err != nil {
@@ -754,6 +758,29 @@ func (r *Runner) externalLog(ctx context.Context, job string) (io.ReadCloser, er
 		return nil, fmt.Errorf("%w: the Job's Pod is gone", errNoReport)
 	}
 	return log, err
+}
+
+// externalFailure is the class and message of a failed action Job's step that declared its failure's class in its
+// container's termination message (an api.StepReport), as a list step does: its report's container never runs. It
+// is ToolFailed and no message when no step's container left a class a procedure may declare.
+func (r *Runner) externalFailure(ctx context.Context, job string) (failure.Class, string, error) {
+	pods, err := r.Kube.CoreV1().Pods(r.External.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + job})
+	if err != nil {
+		return "", "", err
+	}
+	for _, p := range pods.Items {
+		for _, s := range p.Status.InitContainerStatuses {
+			t := s.State.Terminated
+			if t == nil || t.ExitCode == 0 || t.Message == "" {
+				continue
+			}
+			var report api.StepReport
+			if json.Unmarshal([]byte(t.Message), &report) == nil && failure.Declarable(report.Class) {
+				return failure.Class(report.Class), fmt.Sprintf("%s failed: %s", s.Name, clip(report.Error)), nil
+			}
+		}
+	}
+	return failure.ToolFailed, "", nil
 }
 
 // errNoReport is an action's Job that left no report to read, now or ever.
