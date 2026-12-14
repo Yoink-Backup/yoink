@@ -407,7 +407,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	}
 	job := &worker.Job{
 		Broker: &broker.Client{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 2 * time.Minute}},
-		HTTP:   &http.Client{Timeout: 30 * time.Minute}, DataSet: *dataSet, Tier: *tier,
+		HTTP:   worker.ObjectClient(), DataSet: *dataSet, Tier: *tier,
 		Interval: *interval, Version: version, Now: time.Now, Log: log, ObjectWorkers: *objectWorkers,
 	}
 	switch args[0] {

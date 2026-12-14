@@ -40,6 +40,9 @@ type Job struct {
 	// UploadAttemptFor is how long one attempt of an upload waits for its answer before it is sent again
 	// (DefaultUploadAttemptFor for 0)
 	UploadAttemptFor time.Duration
+	// ReadSummaryEvery is how often a restore's stream server logs a summary of its chunk reads
+	// (DefaultReadSummaryEvery for 0)
+	ReadSummaryEvery time.Duration
 	Now              func() time.Time
 	Log              *slog.Logger
 }

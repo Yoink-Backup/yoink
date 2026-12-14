@@ -34,7 +34,9 @@ type Download struct {
 	// Size is the download's length in bytes; Digest the file's SHA-256 (sha256:<hex>), empty for a tar.
 	Size   int64
 	Digest string
-	parts  []segment
+	// Decompressed, when set, is told how long each chunk read for the download took to decompress and check.
+	Decompressed func(took time.Duration)
+	parts        []segment
 }
 
 // segment is one stretch of a download: literal bytes (a tar header or padding) or one of the index's files.
@@ -151,7 +153,11 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 				c := x.Chunks[steps[k].chunk]
 				stored, err := read(ctx, x, steps[k].chunk)
 				if err == nil {
+					began := time.Now()
 					stored, err = Decompress(stored, c)
+					if d.Decompressed != nil {
+						d.Decompressed(time.Since(began))
+					}
 				}
 				ch <- result{stored, err}
 			}()

@@ -289,3 +289,27 @@ func TestADownloadsReadsInFlightStayWithinItsBytes(t *testing.T) {
 		t.Fatalf("only %d read ran at once", l.most.Load())
 	}
 }
+
+// A download tells its Decompressed hook how long each chunk it read took to decompress and check, once a chunk.
+func TestADownloadTimesEachChunksDecompression(t *testing.T) {
+	files := map[string][]byte{"dump": randomBytes(9, 6<<20)}
+	archive, checks, stored := chunkedPoint(t, files, []string{"dump"})
+	x := indexOf(t, archive, checks)
+	target, err := FileDownload(x, "dump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var timed atomic.Int64
+	target.Decompressed = func(took time.Duration) {
+		if took < 0 {
+			t.Errorf("a decompression took %v", took)
+		}
+		timed.Add(1)
+	}
+	if got := readRange(t, target, x, readStored(stored), 0, target.Size); !bytes.Equal(got, files["dump"]) {
+		t.Fatal("the whole file did not come back")
+	}
+	if n := timed.Load(); n != int64(len(x.Files[0].Chunks)) {
+		t.Fatalf("timed %d decompressions of %d chunks", n, len(x.Files[0].Chunks))
+	}
+}

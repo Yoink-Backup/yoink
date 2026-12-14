@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -407,6 +409,88 @@ func TestARestoreStreamEndsAtAChunkThatDoesNotMatch(t *testing.T) {
 	whole, _ := io.ReadAll(seeded(4, 12<<20))
 	if !bytes.HasPrefix(whole, read.Bytes()) {
 		t.Fatal("the step read a byte the capture did not write")
+	}
+}
+
+// delayed answers every GET after a delay, as a store far away does.
+type delayed struct {
+	next  http.RoundTripper
+	delay time.Duration
+}
+
+func (d delayed) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet {
+		time.Sleep(d.delay)
+	}
+	return d.next.RoundTrip(req)
+}
+
+// A restore's stream server logs a summary of its chunk reads while it serves a step: the reads, their store's
+// latency as the time to first byte, and the protocol.
+func TestARestoresStreamServerLogsItsChunkReads(t *testing.T) {
+	p := streamPlatform(t)
+	v := newVolume(t, "point", "streams", "records")
+	seal := p.job(t, "web-app-seal")
+	stop := serving(t, func(ctx context.Context) error {
+		return seal.ServeCapture(ctx, worker.StreamInput{Backup: "orders-20261127t1200z", Streams: v.path("streams"), Records: v.path("records")})
+	})
+	artifact, err := capture(t, v.path("streams"), seeded(6, 12<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stop()
+	sealed, err := seal.Seal(t.Context(), worker.SealInput{Backup: "orders-20261127t1200z", Point: v.path("point"), Records: v.path("records"),
+		Catalog: []byte(streamCatalog), Evidence: []procedure.Input{artifact}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.server.Fetchable = restorable{"web-app/orders/" + sealed.Point: true}
+	fetch := p.job(t, "web-app-fetch")
+	const delay = 20 * time.Millisecond
+	fetch.HTTP = &http.Client{Transport: delayed{http.DefaultTransport, delay}}
+	var logged bytes.Buffer // read once the server ended
+	fetch.Log = slog.New(slog.NewJSONHandler(&logged, nil))
+	fetch.ReadSummaryEvery = 10 * time.Millisecond
+	restoring := newVolume(t, "streams")
+	stopServe := serving(t, func(ctx context.Context) error {
+		return fetch.ServeRestore(ctx, sealed.Point, restoring.path("streams"))
+	})
+	s, err := stream.Dir(restoring.path("streams")).Open(t.Context(), stream.Request{Direction: stream.Restore, Path: "/point/objects.tar"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := stream.NewCounter()
+	if _, err := io.Copy(read, s); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if r, ok, err := s.Result(t.Context()); err != nil || !ok || r.Err() != nil || read.Result().Digest != artifact.Digest {
+		t.Fatalf("the restore stream: %+v %v %v", r, ok, err)
+	}
+	if err := stopServe(); err != nil {
+		t.Fatal(err)
+	}
+	var reads float64
+	for line := range strings.Lines(logged.String()) {
+		var entry struct {
+			Msg         string             `json:"msg"`
+			Reads       float64            `json:"reads"`
+			FirstByteMs map[string]float64 `json:"firstByteMs"`
+			Protocols   string             `json:"protocols"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Msg != "a restore's chunk reads" || entry.Reads == 0 {
+			continue
+		}
+		reads += entry.Reads
+		if entry.FirstByteMs["p50"] < float64(delay.Milliseconds()) || !strings.HasPrefix(entry.Protocols, "HTTP/1.1=") {
+			t.Fatalf("a summary: %s", line)
+		}
+	}
+	if reads == 0 {
+		t.Fatalf("the stream server logged no summary of its reads:\n%s", logged.String())
 	}
 }
 

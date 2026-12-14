@@ -1,0 +1,1 @@
+- A restore's stream server logs a summary of its chunk reads once a minute: their rate, the reads in flight, the median and 90th percentile of the grant wait, time to first byte, body, decryption and decompression, the protocols and connections they took, and the time it waited on the steps' pipes.
