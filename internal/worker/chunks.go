@@ -87,23 +87,39 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 	if err := s.drain(); err != nil {
 		return chunked{}, err
 	}
-	// what the run stored itself, its stream server's chunks included, and did not reuse of the newest point or the
-	// checkpoint
-	reused := map[string]bool{}
-	for _, x := range []*repository.ChunkIndex{r.point, r.checkpoint} {
-		if x != nil {
-			for _, c := range x.Chunks {
-				reused[c.ID] = true
+	for _, c := range s.out.index.Chunks {
+		s.out.fileBytes += c.Size
+	}
+	// what the run stored itself: the chunks its stream server uploaded, which each record counts, and those the seal
+	// uploaded; a record of a server that counted nothing has the seal tell them by the earlier indexes (r)
+	counted := true
+	stored := s.uploadedSoFar()
+	for _, a := range adopted {
+		if a.Stored == nil {
+			counted = false
+			break
+		}
+		stored.Chunks += a.Stored.Chunks
+		stored.Bytes += a.Stored.Bytes
+	}
+	if !counted {
+		reused := map[string]bool{}
+		for _, x := range []*repository.ChunkIndex{r.point, r.checkpoint} {
+			if x != nil {
+				for _, c := range x.Chunks {
+					reused[c.ID] = true
+				}
+			}
+		}
+		stored = storedCount{}
+		for _, c := range s.out.index.Chunks {
+			if !reused[c.ID] {
+				stored.Chunks++
+				stored.Bytes += c.StoredSize
 			}
 		}
 	}
-	for _, c := range s.out.index.Chunks {
-		s.out.fileBytes += c.Size
-		if !reused[c.ID] {
-			s.out.stored++
-			s.out.storedBytes += c.StoredSize
-		}
-	}
+	s.out.stored, s.out.storedBytes = stored.Chunks, stored.Bytes
 	return *s.out, nil
 }
 
@@ -200,6 +216,21 @@ type chunkStore struct {
 	wg        sync.WaitGroup
 	mu        sync.Mutex
 	err       error
+	// uploaded are the chunks this store uploaded itself, under mu
+	uploaded storedCount
+}
+
+// storedCount counts chunks a run stored itself: how many, and their plaintext bytes after compression.
+type storedCount struct {
+	Chunks int   `json:"chunks"`
+	Bytes  int64 `json:"bytes"`
+}
+
+// uploadedSoFar are the chunks the store uploaded until now.
+func (s *chunkStore) uploadedSoFar() storedCount {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uploaded
 }
 
 func (s *chunkStore) failure() error {
@@ -311,6 +342,8 @@ func (s *chunkStore) flush() error {
 			n := batch[k].n
 			c.SHA256, c.Size = s.out.index.Chunks[n].SHA256, s.out.index.Chunks[n].Size
 			s.out.index.Chunks[n] = c
+			s.uploaded.Chunks++
+			s.uploaded.Bytes += c.StoredSize
 		}
 	}()
 	return nil

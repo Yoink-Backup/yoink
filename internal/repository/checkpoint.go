@@ -214,6 +214,50 @@ func WriteSubIndex(w io.Writer, x *ChunkIndex, files []ChunkedFile) error {
 	return bw.Flush()
 }
 
+// WriteIndex writes the JSON of x to w, byte for byte what json.Marshal writes for it, a chunk and a file at a time.
+func WriteIndex(w io.Writer, x *ChunkIndex) error {
+	bw := bufio.NewWriter(w)
+	write := func(v any) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			panic(fmt.Sprintf("an index: %v", err))
+		}
+		_, _ = bw.Write(raw)
+	}
+	list := func(name string, n int, item func(i int) any) {
+		_, _ = bw.WriteString(`,"` + name + `":`)
+		if n == 0 && item == nil {
+			_, _ = bw.WriteString("null")
+			return
+		}
+		_ = bw.WriteByte('[')
+		for i := range n {
+			if i > 0 {
+				_ = bw.WriteByte(',')
+			}
+			write(item(i))
+		}
+		_ = bw.WriteByte(']')
+	}
+	_, _ = bw.WriteString(`{"chunker":`)
+	write(x.Chunker)
+	if x.Chunks == nil {
+		list("chunks", 0, nil)
+	} else {
+		list("chunks", len(x.Chunks), func(i int) any { return x.Chunks[i] })
+	}
+	if x.Files == nil {
+		list("files", 0, nil)
+	} else {
+		list("files", len(x.Files), func(i int) any { return x.Files[i] })
+	}
+	if len(x.Directories) > 0 {
+		list("directories", len(x.Directories), func(i int) any { return x.Directories[i] })
+	}
+	_ = bw.WriteByte('}')
+	return bw.Flush()
+}
+
 // storedCopy names a chunk by its stored copy's ID and its SHA-256, sharing the chunk's strings.
 type storedCopy struct{ id, sha256 string }
 

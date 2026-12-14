@@ -55,6 +55,8 @@ type streamRecord struct {
 	Index repository.ChunkIndex `json:"index"`
 	// Directory is a directory artifact's evidence, whose files Index holds; nil for one streamed file.
 	Directory *procedure.Input `json:"directory,omitempty"`
+	// Stored are the chunks the stream server uploaded for this stream; nil in a record of a server that counted none
+	Stored *storedCount `json:"stored,omitempty"`
 }
 
 // ServeCapture serves the capture steps' streams of a Backup until ctx ends, which ends it without failure. A failure
@@ -111,6 +113,7 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 		mu.Lock()
 		defer mu.Unlock()
 		chunks := len(store.out.index.Chunks)
+		before := store.uploadedSoFar()
 		var files []repository.ChunkedFile
 		var dir *procedure.Input
 		var err error
@@ -131,7 +134,9 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 			store.checkpoint(ctx)
 		}
 		if err == nil {
-			err = writeRecord(in.Records, rand.Text()+".json", recordOf(&store.out.index, files, dir))
+			after := store.uploadedSoFar()
+			stored := storedCount{Chunks: after.Chunks - before.Chunks, Bytes: after.Bytes - before.Bytes}
+			err = writeRecord(in.Records, rand.Text()+".json", recordOf(&store.out.index, files, dir, stored))
 		}
 		if err != nil {
 			if store.failure() != nil {
@@ -156,9 +161,9 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 }
 
 // recordOf writes the record of files of the store's index, one streamed file or a directory's: the files and the
-// chunks they name, numbered anew, and dir, the directory's evidence, for a directory. It writes the JSON of a
+// chunks they name, numbered anew, dir, the directory's evidence, for a directory, and the chunks the stream stored. It writes the JSON of a
 // streamRecord a chunk and a file at a time, without holding the record.
-func recordOf(x *repository.ChunkIndex, files []repository.ChunkedFile, dir *procedure.Input) func(io.Writer) error {
+func recordOf(x *repository.ChunkIndex, files []repository.ChunkedFile, dir *procedure.Input, stored storedCount) func(io.Writer) error {
 	return func(w io.Writer) error {
 		if _, err := io.WriteString(w, `{"index":`); err != nil {
 			return err
@@ -175,7 +180,11 @@ func recordOf(x *repository.ChunkIndex, files []repository.ChunkedFile, dir *pro
 				return err
 			}
 		}
-		_, err := io.WriteString(w, "}")
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, `,"stored":`+string(raw)+"}")
 		return err
 	}
 }

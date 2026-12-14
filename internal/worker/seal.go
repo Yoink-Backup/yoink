@@ -140,16 +140,17 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	}
 	// the newest point's chunk index and the checkpoint after it name what this point may reference instead of storing
 	// it again; without them the chunks are only stored again
-	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, directories, adopted, j.reuseFor(ctx, begin.Run), compression)
+	// the earlier indexes for files the seal stores itself, and to count what a stream server that counted nothing stored
+	uncounted := slices.ContainsFunc(adopted, func(r streamRecord) bool { return r.Stored == nil })
+	r := sealReuse(len(files) > 0 || uncounted, func() reuse { return j.reuseFor(ctx, begin.Run) })
+	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, directories, adopted, r, compression)
 	if err != nil {
 		return Sealed{}, err
 	}
-	chunkIndex, err := json.Marshal(stored.index)
+	r = reuse{}
+	index, err := chunkIndexEntry(&stored.index)
 	if err != nil {
 		return Sealed{}, err
-	}
-	if len(chunkIndex) > repository.MaxChunkIndex {
-		return Sealed{}, at("chunks", fmt.Errorf("the chunk index exceeds %d bytes", repository.MaxChunkIndex))
 	}
 	evidence := stored.evidence
 	rawEvidence, err := json.Marshal(evidence)
@@ -159,8 +160,17 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	produce := func(_ context.Context, w io.Writer) error {
 		t := tar.NewWriter(w)
 		// the chunk index right after the catalog, so the next seal reads it from the first parts
-		entries := []archiveEntry{{repository.CatalogName, in.Catalog}, {repository.ChunkIndexEntry, chunkIndex}, {"evidence.json", rawEvidence}}
+		entries := []archiveEntry{{repository.CatalogName, in.Catalog}, {repository.ChunkIndexEntry, nil}, {"evidence.json", rawEvidence}}
 		for _, e := range entries {
+			if e.name == repository.ChunkIndexEntry {
+				if err := t.WriteHeader(header(e.name, index.size)); err != nil {
+					return err
+				}
+				if err := index.write(t); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := t.WriteHeader(header(e.name, int64(len(e.body)))); err != nil {
 				return err
 			}
@@ -186,13 +196,13 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	for name, value := range in.Outputs {
 		m.Checks[repository.OutputCheckPrefix+name] = value
 	}
-	m.Checks[repository.ChunksCheck] = repository.Digest(chunkIndex)
+	m.Checks[repository.ChunksCheck] = index.digest
 	m.Checks["compression"] = compression.String()
 	m.Checks["chunkCount"] = fmt.Sprint(len(stored.index.Chunks))
 	m.Checks["chunksStored"] = fmt.Sprint(stored.stored)
 	m.Checks["chunkBytes"] = fmt.Sprint(stored.fileBytes)
 	m.Checks["storedBytes"] = fmt.Sprint(stored.storedBytes)
-	if m.References, m.ReferencePartCounts, err = references(stored.index.Objects()); err != nil {
+	if m.References, m.ReferencePartCounts, err = chunkReferences(stored.index.Chunks); err != nil {
 		return Sealed{}, at("commit", err)
 	}
 	upload := j.uploader(begin)
@@ -252,4 +262,40 @@ type archiveEntry struct {
 
 func header(name string, size int64) *tar.Header {
 	return &tar.Header{Typeflag: tar.TypeReg, Name: name, Size: size, Mode: 0o644, ModTime: time.Unix(0, 0).UTC(), Format: tar.FormatPAX}
+}
+
+// sealReuse is what a seal may reuse of its data set's earlier runs: read's, the newest point's index and the
+// checkpoint, when it needs them (need: the point holds files the seal stores itself, or a stream record counts no
+// stored chunks), and nothing when every artifact streamed, whose stream server reused what it could and counted what
+// it stored.
+func sealReuse(need bool, read func() reuse) reuse {
+	if !need {
+		return reuse{}
+	}
+	return read()
+}
+
+// indexEntry is the point's chunk index as its archive entry: its size, its digest (repository.Digest) and a write of
+// its bytes.
+type indexEntry struct {
+	size   int64
+	digest string
+	write  func(io.Writer) error
+}
+
+// chunkIndexEntry is the archive entry of x, which may hold at most repository.MaxChunkIndex bytes. It writes x twice
+// a chunk and a file at a time (repository.WriteIndex), once now for its size and digest and once into the archive,
+// so the seal never holds the index's bytes.
+func chunkIndexEntry(x *repository.ChunkIndex) (indexEntry, error) {
+	h := sha256.New()
+	counted := &countingWriter{w: h}
+	if err := repository.WriteIndex(counted, x); err != nil {
+		return indexEntry{}, err
+	}
+	if counted.n > repository.MaxChunkIndex {
+		return indexEntry{}, at("chunks", fmt.Errorf("the chunk index exceeds %d bytes", repository.MaxChunkIndex))
+	}
+	return indexEntry{size: counted.n, digest: fmt.Sprintf("sha256:%x", h.Sum(nil)), write: func(w io.Writer) error {
+		return repository.WriteIndex(w, x)
+	}}, nil
 }

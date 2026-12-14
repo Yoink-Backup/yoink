@@ -1,0 +1,1 @@
+- A seal of streamed artifacts reads no earlier index, counts the chunks its run stored from its stream records and writes the point's chunk index into its archive without holding its bytes, so a point of many chunks fits the seal's memory.
