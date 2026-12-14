@@ -162,3 +162,24 @@ func TestAnExposedCopyAlertsOnItsStretchsStart(t *testing.T) {
 		}
 	}
 }
+
+// coordinator.transferMemory gives the coordinator the transfer workers' memory limit, which it leaves at its default
+// without one, and the platform's alerts warn while a transfer worker nears its limit.
+func TestTheChartGivesTheCoordinatorTheTransferMemoryAndAlertsNearIt(t *testing.T) {
+	argsOf := func(objects []object) []any {
+		return dig(named(t, objects, "Deployment", "yoink-coordinator"), "spec", "template", "spec", "containers", 0, "args").([]any)
+	}
+	if args := argsOf(render(t)); slices.ContainsFunc(args, func(a any) bool { return strings.HasPrefix(a.(string), "--transfer-memory") }) {
+		t.Fatalf("a transfer memory without the value: %v", args)
+	}
+	objects := render(t, "coordinator.transferMemory=3Gi", "metrics.prometheusRules=true")
+	if args := argsOf(objects); !slices.Contains(args, any("--transfer-memory=3Gi")) {
+		t.Fatalf("coordinator args %v", args)
+	}
+	rules := toJSON(t, named(t, objects, "PrometheusRule", "yoink-transfers"))
+	for _, want := range []string{"YoinkTransferMemoryHigh", "container_memory_working_set_bytes", "kube_pod_container_resource_limits", "0.8"} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("the transfer rule lacks %s: %s", want, rules)
+		}
+	}
+}

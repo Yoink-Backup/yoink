@@ -518,6 +518,7 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		// a Restore that writes a store people use checks the whole point before its first step, so it never writes
 		// part of a point found broken; a restore test's private target streams in one pass
 		VerifyArtifacts: requestOf(restore).Mode != api.ModeDrill,
+		Resources:       r.transferResources(),
 		Labels:          map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
 	}.Build()
 	if err != nil {

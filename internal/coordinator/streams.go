@@ -115,7 +115,7 @@ func (r *Runner) captureServer(ctx context.Context, backup *unstructured.Unstruc
 		// the server runs while every capture step may
 		Deadline:      r.StepDeadline * time.Duration(1+len(proc.Actions.Capture)),
 		Labels:        map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): streamStep, "app.kubernetes.io/name": SealAccount},
-		RequiredNodes: nodes, AvoidNodes: avoid,
+		RequiredNodes: nodes, AvoidNodes: avoid, Resources: r.transferResources(),
 	}.Build()
 	if err != nil {
 		return err

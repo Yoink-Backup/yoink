@@ -1,0 +1,1 @@
+- The coordinator's `--transfer-memory` (chart value `coordinator.transferMemory`) sets the memory limit of the seal, stream and fetch workers, and the alert `YoinkTransferMemoryHigh` fires while one's working set is above 80% of it.

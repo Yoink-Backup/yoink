@@ -127,6 +127,10 @@ coordinator:
   # the repository and takes no room here, however large it is
   runVolume: 10Gi
   stepDeadline: 3h
+  # memory limit of the seal, stream and fetch workers' containers (--transfer-memory), which hold their point's chunk
+  # index: about a kilobyte for each chunk of the data set's largest point, beside the upload pipeline's 100 MiB. Raise
+  # it for a data set of many chunks; the alert YoinkTransferMemoryHigh fires when a worker nears it. Empty: 512Mi
+  transferMemory: ""
   # how long a run's stream server and the step Pods beside it may wait for a node: a step that finds no room beside
   # the server moves the server to another node, at most three times, and a run that still cannot be placed fails as
   # Unschedulable. Allow the cluster autoscaler the time it takes to add a node

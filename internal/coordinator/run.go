@@ -108,6 +108,9 @@ type Runner struct {
 	// the server moves or the run fails (server_placement.go); DefaultPlacementDeadline when zero.
 	PlacementDeadline time.Duration
 	StepResources     core.ResourceRequirements
+	// TransferResources bound the seal, stream and fetch workers' containers; the package's TransferResources when
+	// they bound nothing
+	TransferResources core.ResourceRequirements
 	// Isolation is what every target's isolation check tries to reach.
 	Isolation TargetIsolation
 	// APIAudiences are the API server's token audiences, which no grant's token may have: a step signs in to a store,
@@ -1698,7 +1701,7 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	}
 	want, err := SealJob{
 		Namespace: ns, Name: name, Owner: owner(backup), PlatformImage: r.platformImageOf(backup), Broker: r.Broker, DataSet: dataSet, Backup: backup.GetName(),
-		Tier: tier, Interval: every, SealConfigMap: name, RunVolumeClaim: runVolumeName(backup), Deadline: r.StepDeadline,
+		Tier: tier, Interval: every, SealConfigMap: name, RunVolumeClaim: runVolumeName(backup), Deadline: r.StepDeadline, Resources: r.transferResources(),
 		Labels: map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): "seal", "app.kubernetes.io/name": "yoink-seal"},
 	}.Build()
 	if err != nil {
@@ -1876,4 +1879,13 @@ func (r *Runner) tierOf(ctx context.Context, c enrollment.CaptureCatalog) (strin
 	}
 	d, err := api.ParseCadence(every)
 	return tier, d, sealCompression(c.DataSet, c.Procedure, t), err
+}
+
+// transferResources are the bounds of the seal, stream and fetch workers' containers: nil for the package's
+// TransferResources.
+func (r *Runner) transferResources() *core.ResourceRequirements {
+	if len(r.TransferResources.Limits) == 0 && len(r.TransferResources.Requests) == 0 {
+		return nil
+	}
+	return &r.TransferResources
 }
