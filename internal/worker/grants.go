@@ -15,9 +15,9 @@ import (
 
 // partGrants holds the read grants the broker issues for a fetched point's stored objects, a batch at a time: a part
 // without a grant still valid for grantMargin brings the grants of its object and the objects after it, up to
-// broker.MaxObjects parts, in one call. A reader of every object of a set (a restore test) so asks the broker once per
-// batch, not once per object, and each call costs the broker a check of the open Restore and a read of the point's
-// manifest.
+// broker.MaxObjects parts, in one call. A grant goes once its part was read, or once it expired. A reader of every
+// object of a set (a restore test) so asks the broker once per batch, not once per object, and each call costs the
+// broker a check of the open Restore and a read of the point's manifest.
 type partGrants struct {
 	job     *Job
 	point   string
@@ -44,7 +44,10 @@ func (g *partGrants) grant(ctx context.Context, o repository.StoredObject, n int
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	name := o.Parts[n].Name
+	// a grant is taken by the one read it was fetched for: the reads of a restore go through each part once, and a
+	// part read again asks for a grant again, so the grants held are those of the parts ahead, not of every part read
 	if gr, ok := g.grants[name]; ok && valid(gr, g.job.Now()) {
+		delete(g.grants, name)
 		return gr, g.id, nil
 	}
 	req := broker.Objects{DataSet: g.job.DataSet, Point: g.point, Objects: g.batch(o, n)}
@@ -60,7 +63,11 @@ func (g *partGrants) grant(ctx context.Context, o repository.StoredObject, n int
 	if err != nil {
 		return store.Grant{}, nil, err
 	}
+	// the grants of parts ahead that were never read, such as those of a stream that ended early, go once expired
+	now := g.job.Now()
+	maps.DeleteFunc(g.grants, func(_ string, gr store.Grant) bool { return !valid(gr, now) })
 	maps.Copy(g.grants, answer.Grants)
+	delete(g.grants, name)
 	g.id = id
 	return gr, id, nil
 }
