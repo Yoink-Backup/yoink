@@ -186,7 +186,7 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 	// at once as the step starts, by address (no name to resolve, so no failed lookup passes for isolation): the API
 	// server's Service and the node's API server, each line "<target> <exit code> <error output>"
 	probe := `for target in "$KUBERNETES_SERVICE_HOST/$KUBERNETES_SERVICE_PORT" "` + ip + `/6443"; do
-  err=$(timeout 3 bash -c "</dev/tcp/$target" 2>&1); echo "$target $? $err"; done`
+  err=$(timeout 3 bash -c "</dev/tcp/$target" 2>&1); code=$?; echo "$target $code ${err//$'\n'/ }"; done`
 	isolated := func(t *testing.T, network string) {
 		t.Helper()
 		var out, errOut bytes.Buffer
@@ -216,9 +216,9 @@ func TestKubernetesEngineInK3s(t *testing.T) {
 		isolated(t, "engine-e2e-internal")
 	})
 	t.Run("the default network reaches the API server", func(t *testing.T) {
-		var out bytes.Buffer
-		if code, err := k.Run(ctx, step("", probe), nil, &out, &out); err != nil || code != 0 || strings.Count(out.String(), " 0 ") != 2 {
-			t.Fatalf("default network: exit %d %v: %s", code, err, out.String())
+		var out, errOut bytes.Buffer
+		if code, err := k.Run(ctx, step("", probe), nil, &out, &errOut); err != nil || code != 0 || strings.Count(out.String(), " 0 ") != 2 {
+			t.Fatalf("default network: exit %d %v: %s %s", code, err, out.String(), errOut.String())
 		}
 	})
 	t.Run("a service runs until removed and answers its readiness command", func(t *testing.T) {

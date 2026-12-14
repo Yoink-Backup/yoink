@@ -62,6 +62,8 @@ const programUsage = `  version      print the version, the system and the newes
                every file a command reads at start is in the render and fits
   engine-exec  in a container of the kubernetes engine: connect the standard streams to its named pipes and run the
                container's entrypoint (--stdin, --stdout, --stderr <pipe> -- <program> [<argument>...])
+  engine-isolated  in the init container of a kubernetes engine Pod of a restricted network: end once none of the
+               addresses answers (--address <host>:<port>, --kubernetes-service, --node-port <port>, --timeout)
   help         print this text`
 
 const (
@@ -75,6 +77,11 @@ func main() {
 	// anything of its own reaches the container's standard error (internal/replay EngineExec)
 	if len(os.Args) > 1 && os.Args[1] == "engine-exec" {
 		os.Exit(replay.EngineExec(os.Args[2:]))
+	}
+	// the Kubernetes engine's isolation gate, the init container of a Pod of a restricted network
+	// (internal/replay EngineIsolated)
+	if len(os.Args) > 1 && os.Args[1] == "engine-isolated" {
+		os.Exit(replay.EngineIsolated(os.Args[2:]))
 	}
 	// in a container, the garbage collector keeps the heap below the container's memory limit (internal/memlimit)
 	if limit, err := memlimit.Apply(); err != nil {

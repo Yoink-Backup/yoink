@@ -57,7 +57,8 @@ type KubernetesOptions struct {
 //   - A container that joins another (Join) becomes a further container of that one's Pod, which is created once the
 //     engine is next asked about it; its network namespace is the Pod's.
 //   - A network is a NetworkPolicy over the Pods that join it, an alias a headless Service of the alias's name, and the
-//     network "none" a policy that lets nothing in or out. "host" is the namespace's ordinary Pod network, since a
+//     network "none" a policy that lets nothing in or out. A Pod of the network "none" or of an internal network starts
+//     with an init container that ends only once the network isolates it (EngineIsolated). "host" is the namespace's ordinary Pod network, since a
 //     restricted Pod never shares its node's.
 //   - Secrets reach a container's environment from a Secret of its Pod, never through the Pod's spec.
 type Kubernetes struct {
@@ -72,6 +73,8 @@ type Kubernetes struct {
 	owner map[string]string
 	// staged are the files outside the claim already copied into it, by source path
 	staged map[string]string
+	// internal are the networks made internal (CreateNetwork), whose Pods reach nothing outside them
+	internal map[string]bool
 }
 
 // kubePod is a started container's Pod, created on the first request that needs it.
@@ -115,7 +118,7 @@ func NewKubernetes(client kubernetes.Interface, config *rest.Config, o Kubernete
 		o.Poll = time.Second
 	}
 	o.Root = filepath.Clean(o.Root)
-	k := &Kubernetes{o: o, client: client, pods: map[string]*kubePod{}, owner: map[string]string{}, staged: map[string]string{}}
+	k := &Kubernetes{o: o, client: client, pods: map[string]*kubePod{}, owner: map[string]string{}, staged: map[string]string{}, internal: map[string]bool{}}
 	k.Execute = func(ctx context.Context, pod, container string, argv []string) (int, error) {
 		return k.apiExec(ctx, config, pod, container, argv)
 	}
@@ -148,12 +151,22 @@ func (k *Kubernetes) CreateNetwork(ctx context.Context, name string, internal bo
 			Ingress: []networking.NetworkPolicyIngressRule{{From: peers}}, Egress: egress,
 		},
 	}
-	_, err := k.client.NetworkingV1().NetworkPolicies(k.o.Namespace).Create(ctx, policy, metav1.CreateOptions{})
-	return err
+	if _, err := k.client.NetworkingV1().NetworkPolicies(k.o.Namespace).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
+		return err
+	}
+	if internal {
+		k.mu.Lock()
+		k.internal[name] = true
+		k.mu.Unlock()
+	}
+	return nil
 }
 
 // RemoveNetwork implements Engine.
 func (k *Kubernetes) RemoveNetwork(ctx context.Context, name string) error {
+	k.mu.Lock()
+	delete(k.internal, name)
+	k.mu.Unlock()
 	err := k.client.NetworkingV1().NetworkPolicies(k.o.Namespace).Delete(ctx, networkPolicyName(name), metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -250,6 +263,9 @@ func (k *Kubernetes) wait(ctx context.Context, name, container string) (int, err
 				return 0, ctx.Err()
 			}
 			return 0, fmt.Errorf("pod %s: %w", name, err)
+		}
+		if why := isolationFailure(pod); why != "" {
+			return 0, fmt.Errorf("pod %s did not start: %s", name, why)
 		}
 		for _, s := range pod.Status.ContainerStatuses {
 			if s.Name != container {
@@ -395,6 +411,9 @@ func (k *Kubernetes) Running(ctx context.Context, name string) (bool, error) {
 	p, err := k.client.CoreV1().Pods(k.o.Namespace).Get(ctx, pod, metav1.GetOptions{})
 	if err != nil {
 		return false, err
+	}
+	if why := isolationFailure(p); why != "" {
+		return false, fmt.Errorf("pod %s did not start: %s", pod, why)
 	}
 	for _, s := range p.Status.ContainerStatuses {
 		if s.Name == container {
@@ -576,6 +595,16 @@ func (k *Kubernetes) create(ctx context.Context, p *kubePod) error {
 		if err := k.isolate(ctx); err != nil {
 			return err
 		}
+	}
+	k.mu.Lock()
+	restricted := p.network == noNetwork || k.internal[p.network]
+	k.mu.Unlock()
+	if restricted && len(pod.Spec.InitContainers) == 0 {
+		wrapper, err := k.stageFile(executable())
+		if err != nil {
+			return fmt.Errorf("this program for the isolation gate: %w", err)
+		}
+		pod.Spec.InitContainers = []core.Container{isolationGateContainer(pod.Spec.Containers[0], wrapper)}
 	}
 	if len(p.secret) > 0 {
 		secret := &core.Secret{ObjectMeta: metav1.ObjectMeta{Name: pod.Name + "-env", Namespace: k.o.Namespace, Labels: map[string]string{managedBy: "yoink"}}, Data: p.secret}

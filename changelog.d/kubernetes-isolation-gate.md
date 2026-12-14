@@ -1,0 +1,1 @@
+- The kubernetes engine starts a step of the network `none` or of an internal network only once the network isolates it: an init container runs `yoink engine-isolated`, which waits until neither the API server's Service nor the kubelet on the node answers, and fails the step with the reason when one still answers after two minutes.
