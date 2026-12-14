@@ -110,9 +110,9 @@ func TarDownload(x *ChunkIndex) *Download {
 }
 
 // WriteRange writes length bytes of the download from offset to w: literal bytes as they are, a file's bytes from its
-// chunks, which it reads ExpandWorkers ahead of the one it writes, across the download's files, and checks each file
-// whose whole the range covers against its SHA-256. A download of many small files so waits on one read's latency per
-// ExpandWorkers files, not per file.
+// chunks, which it reads ahead of the one it writes across the download's files, as many as ReadAheadChunks and
+// ReadAheadBytes allow, and checks each file whose whole the range covers against its SHA-256. A download from a store
+// of high latency so streams at what many reads in flight carry, not at one read's latency per few chunks.
 func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, read ChunkReader, offset, length int64) (int64, error) {
 	if offset < 0 || length < 0 {
 		return 0, errors.New("a download's range starts and lasts at least at 0")
@@ -129,15 +129,24 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 	}
 	pending := make([]chan result, len(steps))
 	next := 0 // the next step whose chunk no read started for
-	startNext := func() {
+	var inFlight int
+	var inBytes int64
+	// fill starts reads ahead while fewer than ReadAheadChunks are in flight and their plaintext stays within
+	// ReadAheadBytes; one read always runs, however large its chunk
+	fill := func() {
 		for ; next < len(steps); next++ {
 			if steps[next].literal != nil {
 				continue
 			}
+			size := x.Chunks[steps[next].chunk].Size
+			if inFlight >= ReadAheadChunks || (inFlight > 0 && inBytes+size > ReadAheadBytes) {
+				return
+			}
 			k := next
-			next++
 			ch := make(chan result, 1)
 			pending[k] = ch
+			inFlight++
+			inBytes += size
 			go func() {
 				c := x.Chunks[steps[k].chunk]
 				stored, err := read(ctx, x, steps[k].chunk)
@@ -146,12 +155,9 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 				}
 				ch <- result{stored, err}
 			}()
-			return
 		}
 	}
-	for range ExpandWorkers {
-		startNext()
-	}
+	fill()
 	var whole hash.Hash
 	var written int64
 	for k, st := range steps {
@@ -159,10 +165,12 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 		if part == nil {
 			res := <-pending[k]
 			pending[k] = nil
+			inFlight--
+			inBytes -= x.Chunks[st.chunk].Size
 			if res.err != nil {
 				return written, res.err
 			}
-			startNext()
+			fill()
 			part = res.data[st.from:st.to]
 			f := x.Files[st.file]
 			if st.first {

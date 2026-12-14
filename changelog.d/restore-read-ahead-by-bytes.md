@@ -1,0 +1,1 @@
+- A restore reads up to 32 chunks ahead, holding at most 64 MiB of them, instead of four: from a store that answers a read after a quarter of a second it streams tens of MB/s instead of about 16.

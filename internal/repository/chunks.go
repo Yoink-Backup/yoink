@@ -216,7 +216,7 @@ func Decompress(stored []byte, c Chunk) ([]byte, error) {
 	case CompressionNone:
 	case CompressionZstd:
 		decoderSet.Do(func() {
-			decoder, decoderErr = zstd.NewReader(nil, zstd.WithDecoderConcurrency(ExpandWorkers), zstd.WithDecoderMaxMemory(MaxChunk+1), zstd.WithDecoderMaxWindow(MaxChunk+1))
+			decoder, decoderErr = zstd.NewReader(nil, zstd.WithDecoderConcurrency(DecodeWorkers), zstd.WithDecoderMaxMemory(MaxChunk+1), zstd.WithDecoderMaxWindow(MaxChunk+1))
 		})
 		if decoderErr != nil {
 			return nil, decoderErr
@@ -239,10 +239,17 @@ func Decompress(stored []byte, c Chunk) ([]byte, error) {
 // SHA-256; i is the chunk's place in the index.
 type ChunkReader func(ctx context.Context, x *ChunkIndex, i int) ([]byte, error)
 
-// ExpandWorkers is how many chunks Expand reads at once, ahead of the one it writes: each holds at most a largest
-// chunk three times (sealed, compressed, restored), so four stay within a fetch Job's memory while they keep its link
-// busy between requests.
-const ExpandWorkers = 4
+// DecodeWorkers is how many chunks the shared zstd decoder decompresses at once.
+const DecodeWorkers = 4
+
+// A download reads its chunks ahead of the one it writes while fewer than ReadAheadChunks are in flight and their
+// plaintext stays within ReadAheadBytes: an object store that answers a read after a quarter of a second needs a few
+// dozen reads in flight to stream tens of MB/s, and the bytes bound keeps a 512Mi worker safe with the largest chunks
+// (each held about three times: sealed, compressed, restored).
+const (
+	ReadAheadChunks = 32
+	ReadAheadBytes  = 64 << 20
+)
 
 // Expand copies a point archive from r to w as a tar of the point's files: a chunked point's chunk index (checked
 // against the manifest) becomes the files it names, each as point/<path>, read through read, decompressed and checked
@@ -310,7 +317,8 @@ func readChunkIndex(r io.Reader, checks map[string]string) (*ChunkIndex, error) 
 	return &x, nil
 }
 
-// expandFile writes file i of a chunked point, its chunks read ExpandWorkers ahead and written in order.
+// expandFile writes file i of a chunked point, its chunks read ahead (ReadAheadChunks, ReadAheadBytes) and written in
+// order.
 func expandFile(ctx context.Context, out *tar.Writer, x *ChunkIndex, i int, read ChunkReader) error {
 	f := x.Files[i]
 	if err := out.WriteHeader(FileHeader(f)); err != nil {
