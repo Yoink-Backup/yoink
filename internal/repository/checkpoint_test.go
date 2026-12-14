@@ -1,6 +1,7 @@
 package repository_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -84,7 +85,10 @@ func TestACheckpointsSegmentsMergeLaterFilesFirst(t *testing.T) {
 		Files: []repository.ChunkedFile{{Path: "d/x", Size: 3, Digest: "sha256:1", Chunks: []int{0}}, {Path: "d/y", Size: 4, Digest: "sha256:2", Chunks: []int{1}}}}
 	second := &repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{b},
 		Files: []repository.ChunkedFile{{Path: "d/x", Size: 4, Digest: "sha256:3", Chunks: []int{0}}}}
-	merged := repository.MergeCheckpoint([]*repository.ChunkIndex{first, second})
+	merge := repository.NewCheckpointMerge()
+	merge.Add(first)
+	merge.Add(second)
+	merged := merge.Index()
 	if err := merged.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +107,35 @@ func TestACheckpointsSegmentsMergeLaterFilesFirst(t *testing.T) {
 		"a file without its chunk": `{"chunker":"` + repository.ChunkerName + `","chunks":[],"files":[{"path":"d/x","size":3,"digest":"sha256:1","chunks":[0]}]}`} {
 		if _, err := repository.ReadCheckpointSegment([]byte(raw)); err == nil {
 			t.Errorf("%s: read", name)
+		}
+	}
+}
+
+// A sub-index written a chunk and a file at a time is byte for byte the sub-index json.Marshal writes: a chunk two
+// files name once, the files' chunks numbered anew in the order they are first named, and no chunk of another file.
+func TestASubIndexWrittenInPiecesIsTheMarshaledSubIndex(t *testing.T) {
+	chunk := func(id string, size int64) repository.Chunk {
+		return repository.Chunk{SHA256: id, Size: size, Compression: repository.CompressionNone, ID: id,
+			Parts: []repository.ObjectPart{{Name: repository.ObjectPartName(id, 0), VersionID: "v-" + id[:4]}}}
+	}
+	a, b, c := chunk("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 3), chunk("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 4), chunk("cccccccccccccccccccccccccccccccc", 5)
+	x := &repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{a, b, c},
+		Files: []repository.ChunkedFile{
+			{Path: "d/x", Size: 7, Digest: "sha256:1", Chunks: []int{1, 0}},
+			{Path: "d/y", Size: 5, Digest: "sha256:2", Chunks: []int{2}},
+			{Path: "d/<z>", Size: 4, Digest: "sha256:3", Chunks: []int{1}},
+		}}
+	for name, files := range map[string][]repository.ChunkedFile{"all": x.Files, "some": {x.Files[0], x.Files[2]}, "none": {}} {
+		want, err := json.Marshal(repository.SubIndex(x, files))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		if err := repository.WriteSubIndex(&got, x, files); err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != string(want) {
+			t.Errorf("%s:\n%s\n%s", name, got.String(), want)
 		}
 	}
 }

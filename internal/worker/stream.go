@@ -82,7 +82,7 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 	if err != nil {
 		return err
 	}
-	if err := writeRecord(in.Records, streamRunFile, raw); err != nil {
+	if err := writeRecord(in.Records, streamRunFile, recordBytes(raw)); err != nil {
 		return err
 	}
 	reused := j.reuseFor(ctx, begin.Run)
@@ -99,14 +99,11 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 	handle := func(ctx context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
 		rel := strings.TrimPrefix(req.Path, "/point/")
 		if req.Direction == stream.Carryable {
-			raw, err := json.Marshal(dirtar.Listing{Files: store.carryable(rel)})
-			if err == nil {
-				_, err = pipe.Write(raw)
-			}
-			if err != nil {
+			counted := &countingWriter{w: pipe}
+			if err := store.writeCarryable(counted, rel); err != nil {
 				return stream.Result{Error: err.Error()}
 			}
-			return stream.Result{Bytes: int64(len(raw))}
+			return stream.Result{Bytes: counted.n}
 		}
 		if req.Direction != stream.Capture {
 			return stream.Result{Error: "the seal takes a capture step's standard output only"}
@@ -134,7 +131,7 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 			store.checkpoint(ctx)
 		}
 		if err == nil {
-			err = writeRecord(in.Records, rand.Text()+".json", recordOf(store.out.index, files, dir))
+			err = writeRecord(in.Records, rand.Text()+".json", recordOf(&store.out.index, files, dir))
 		}
 		if err != nil {
 			if store.failure() != nil {
@@ -158,27 +155,57 @@ func (j *Job) ServeCapture(ctx context.Context, in StreamInput) error {
 	return errors.Join(err, broken)
 }
 
-// recordOf is the record of files of the store's index, one streamed file or a directory's: the files and the chunks
-// they name, numbered anew, and dir, the directory's evidence, for a directory.
-func recordOf(x repository.ChunkIndex, files []repository.ChunkedFile, dir *procedure.Input) []byte {
-	raw, err := json.Marshal(streamRecord{Index: repository.SubIndex(&x, files), Directory: dir})
-	if err != nil {
-		panic(fmt.Sprintf("a stream record: %v", err))
+// recordOf writes the record of files of the store's index, one streamed file or a directory's: the files and the
+// chunks they name, numbered anew, and dir, the directory's evidence, for a directory. It writes the JSON of a
+// streamRecord a chunk and a file at a time, without holding the record.
+func recordOf(x *repository.ChunkIndex, files []repository.ChunkedFile, dir *procedure.Input) func(io.Writer) error {
+	return func(w io.Writer) error {
+		if _, err := io.WriteString(w, `{"index":`); err != nil {
+			return err
+		}
+		if err := repository.WriteSubIndex(w, x, files); err != nil {
+			return err
+		}
+		if dir != nil {
+			raw, err := json.Marshal(dir)
+			if err != nil {
+				return err
+			}
+			if _, err := io.WriteString(w, `,"directory":`+string(raw)); err != nil {
+				return err
+			}
+		}
+		_, err := io.WriteString(w, "}")
+		return err
 	}
-	return raw
 }
 
-// writeRecord writes a file of the record directory whole: under a temporary name first.
-func writeRecord(dir, name string, body []byte) error {
+// writeRecord writes a file of the record directory whole, as body writes it: under a temporary name first.
+func writeRecord(dir, name string, body func(io.Writer) error) error {
 	tmp := filepath.Join(dir, "."+name+"."+rand.Text())
-	if err := os.WriteFile(tmp, body, 0o640); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+	err = body(f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp, filepath.Join(dir, name))
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// recordBytes writes raw as a record's body.
+func recordBytes(raw []byte) func(io.Writer) error {
+	return func(w io.Writer) error {
+		_, err := w.Write(raw)
 		return err
 	}
-	return nil
 }
 
 // streamRecords are the records of a capture's stream server in dir: the run it began, or none when no capture step

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -160,5 +161,23 @@ func TestACountersResultOfAStepsCaptureCountsTheCanonicalSizeAndCarriedFiles(t *
 	_, _ = bad.Write([]byte("no tar at all, but long enough to be read as one block of something...."))
 	if _, err := bad.Result(); err == nil {
 		t.Error("a stream that is no tar was counted")
+	}
+}
+
+// A listing's digest, which it hashes a file at a time, is the SHA-256 of the sorted listing's JSON as json.Marshal
+// writes it: of no listing, an empty one and one whose paths JSON escapes.
+func TestAListingsDigestIsTheDigestOfItsMarshaledSortedFiles(t *testing.T) {
+	for name, files := range map[string][]File{
+		"none":  nil,
+		"empty": {},
+		"some":  {{Path: "b/<x>&y", Size: 3, Digest: digest("abc")}, {Path: "a", Size: 0, Digest: digest("")}},
+	} {
+		raw, err := json.Marshal(Sorted(files))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := ListingDigest(files), fmt.Sprintf("sha256:%x", sha256.Sum256(raw)); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
 	}
 }

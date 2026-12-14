@@ -38,10 +38,15 @@ type checkpointer struct {
 	last time.Time
 	// pending are the directory files the store holds whole since the last segment, numbered as its index
 	pending []repository.ChunkedFile
-	// resumed are the files of the checkpoint the capture resumed from that the run may reference, until a segment
-	// holds them; nil then
-	resumed *repository.ChunkIndex
+	// resumed is the checkpoint the capture resumed from and resumedFiles its files the run may reference, until
+	// segments hold them; nil then. The store's offer holds the same index, so this holds no copy of it.
+	resumed      *repository.ChunkIndex
+	resumedFiles []repository.ChunkedFile
 }
+
+// segmentChunks bounds the chunks of one segment written at once: well below a segment's size (MaxCheckpointSegment)
+// for chunks of a few hundred bytes of JSON each, so a checkpoint of any size is written, and held, a segment at a time.
+const segmentChunks = 16384
 
 // startCheckpoints makes the store write its capture's checkpoint, starting with the files of resumed, the checkpoint
 // it resumed from, that the run may reference.
@@ -61,8 +66,7 @@ func (s *chunkStore) startCheckpoints(resumed *repository.ChunkIndex) {
 			}
 		}
 		if len(files) > 0 {
-			x := repository.SubIndex(resumed, files)
-			cp.resumed = &x
+			cp.resumed, cp.resumedFiles = resumed, files
 		}
 	}
 	s.checkpoints = cp
@@ -112,11 +116,11 @@ func (s *chunkStore) checkpoint(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointWrite)
 	defer cancel()
 	if cp.resumed != nil {
-		if err := s.writeSegments(ctx, cp.resumed, cp.resumed.Files); err != nil {
+		if err := s.writeSegments(ctx, cp.resumed, cp.resumedFiles); err != nil {
 			s.job.Log.Warn("a checkpoint segment was not written", "dataSet", s.job.DataSet, "run", s.begin.Run, "error", err)
 			return
 		}
-		cp.resumed = nil
+		cp.resumed, cp.resumedFiles = nil, nil
 	}
 	if err := s.writeSegments(ctx, &held, held.Files); err != nil {
 		s.job.Log.Warn("a checkpoint segment was not written", "dataSet", s.job.DataSet, "run", s.begin.Run, "error", err)
@@ -125,9 +129,26 @@ func (s *chunkStore) checkpoint(ctx context.Context) {
 	cp.pending = open
 }
 
-// writeSegments writes files of x as the checkpoint's next segments, as many as they take: a file whose own index is
-// larger than a segment is left out.
+// writeSegments writes files of x as the checkpoint's next segments, as many as they take, each built and held alone:
+// at most segmentChunks chunks and DefaultCheckpointFiles files at once.
 func (s *chunkStore) writeSegments(ctx context.Context, x *repository.ChunkIndex, files []repository.ChunkedFile) error {
+	for len(files) > 0 {
+		n, chunks := 0, 0
+		for n < len(files) && n < DefaultCheckpointFiles && (n == 0 || chunks+len(files[n].Chunks) <= segmentChunks) {
+			chunks += len(files[n].Chunks)
+			n++
+		}
+		if err := s.writeSegment(ctx, x, files[:n]); err != nil {
+			return err
+		}
+		files = files[n:]
+	}
+	return nil
+}
+
+// writeSegment writes files of x as the checkpoint's next segments: one, or halves of them while one is larger than a
+// segment. A file whose own index is larger than a segment is left out.
+func (s *chunkStore) writeSegment(ctx context.Context, x *repository.ChunkIndex, files []repository.ChunkedFile) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -142,10 +163,10 @@ func (s *chunkStore) writeSegments(ctx context.Context, x *repository.ChunkIndex
 			s.job.Log.Warn("a file's chunks exceed a checkpoint segment: the checkpoint leaves it out", "dataSet", s.job.DataSet, "path", files[0].Path)
 			return nil
 		}
-		if err := s.writeSegments(ctx, x, files[:len(files)/2]); err != nil {
+		if err := s.writeSegment(ctx, x, files[:len(files)/2]); err != nil {
 			return err
 		}
-		return s.writeSegments(ctx, x, files[len(files)/2:])
+		return s.writeSegment(ctx, x, files[len(files)/2:])
 	}
 	if cp.next >= repository.MaxCheckpointSegments {
 		s.job.Log.Warn("the checkpoint holds its most segments: it takes no more files", "dataSet", s.job.DataSet, "run", s.begin.Run)

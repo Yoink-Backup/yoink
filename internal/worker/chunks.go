@@ -131,14 +131,14 @@ func (j *Job) newChunkStore(ctx context.Context, begin broker.BeginAnswer, recip
 	}
 	out := &chunked{index: repository.ChunkIndex{Chunker: repository.ChunkerName, Chunks: []repository.Chunk{}, Files: []repository.ChunkedFile{}}}
 	s := &chunkStore{job: j, begin: begin, recipients: recipients, compression: compression, runStart: runStart,
-		held: map[string]repository.Chunk{}, offer: map[string]offered{}, place: map[string]int{}, out: out}
+		held: map[string]*repository.Chunk{}, offer: map[string]offered{}, place: map[string]int{}, out: out}
 	// the checkpoint's after the point's: of a file both hold, the checkpoint's is the newer
 	for _, x := range []*repository.ChunkIndex{r.point, r.checkpoint} {
 		if x == nil || x.Chunker != repository.ChunkerName {
 			continue
 		}
-		for _, c := range x.Chunks {
-			if c.Object().Reusable(runStart) {
+		for i := range x.Chunks {
+			if c := &x.Chunks[i]; c.Object().Reusable(runStart) {
 				s.held[c.SHA256] = c
 			}
 		}
@@ -182,7 +182,8 @@ type chunkStore struct {
 	recipients  []age.Recipient
 	compression repository.Compression
 	runStart    time.Time
-	held        map[string]repository.Chunk
+	// held are the stored chunks the run may reference, by SHA-256: each in the index that holds it, not a copy
+	held map[string]*repository.Chunk
 	// offer are the files a directory's capture may carry, by path: of the newest point or the checkpoint after it
 	offer map[string]offered
 	// checkpoints writes a capture's checkpoint (checkpoint.go); nil for a seal's store
@@ -230,9 +231,10 @@ func (s *chunkStore) file(r io.Reader, rel string) (repository.ChunkedFile, erro
 			file.Chunks = append(file.Chunks, n)
 			continue
 		}
-		h, held := s.held[key]
-		if !held {
-			h = repository.Chunk{SHA256: key, Size: int64(len(data))}
+		h := repository.Chunk{SHA256: key, Size: int64(len(data))}
+		stored, held := s.held[key]
+		if held {
+			h = *stored
 		}
 		n := s.add(h)
 		s.place[key] = n

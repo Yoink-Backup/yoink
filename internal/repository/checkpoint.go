@@ -1,9 +1,11 @@
 package repository
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 
@@ -91,44 +93,137 @@ func ReadCheckpointSegment(plain []byte) (*ChunkIndex, error) {
 	return &x, nil
 }
 
-// MergeCheckpoint joins a checkpoint's segments in the order they were written into one index: a file written again
-// later is the later one's, and every chunk is named once.
-func MergeCheckpoint(segments []*ChunkIndex) *ChunkIndex {
-	type at struct{ segment, file int }
-	latest := map[string]at{}
-	for i, x := range segments {
-		for k, f := range x.Files {
-			latest[f.Path] = at{i, k}
-		}
-	}
-	out := &ChunkIndex{Chunker: ChunkerName, Chunks: []Chunk{}, Files: []ChunkedFile{}}
-	place := map[string]int{}
-	for i, x := range segments {
-		var files []ChunkedFile
-		for k, f := range x.Files {
-			if latest[f.Path] == (at{i, k}) {
-				files = append(files, f)
+// CheckpointMerge joins a checkpoint's segments into one index one at a time, in the order they were written, and
+// holds no segment once it added it: a reader of a checkpoint of many segments holds the merged index and one segment,
+// not every segment and their merge.
+type CheckpointMerge struct {
+	out ChunkIndex
+	// place is each chunk's position in out.Chunks by its stored copy, file each file's in out.Files by its path
+	place map[storedCopy]int
+	file  map[string]int
+}
+
+// NewCheckpointMerge is an empty merge.
+func NewCheckpointMerge() *CheckpointMerge {
+	return &CheckpointMerge{out: ChunkIndex{Chunker: ChunkerName, Chunks: []Chunk{}, Files: []ChunkedFile{}}, place: map[storedCopy]int{}, file: map[string]int{}}
+}
+
+// Add adds the segment written next: each of its files replaces one of the same path an earlier segment held.
+func (m *CheckpointMerge) Add(x *ChunkIndex) {
+	for _, f := range x.Files {
+		g := ChunkedFile{Path: f.Path, Size: f.Size, Digest: f.Digest, Chunks: make([]int, 0, len(f.Chunks))}
+		for _, n := range f.Chunks {
+			c := x.Chunks[n]
+			key := storedCopy{c.ID, c.SHA256}
+			k, ok := m.place[key]
+			if !ok {
+				k = len(m.out.Chunks)
+				m.place[key] = k
+				m.out.Chunks = append(m.out.Chunks, c)
 			}
+			g.Chunks = append(g.Chunks, k)
 		}
-		out.add(x, files, place)
+		if i, ok := m.file[f.Path]; ok {
+			m.out.Files[i] = g
+			continue
+		}
+		m.file[f.Path] = len(m.out.Files)
+		m.out.Files = append(m.out.Files, g)
 	}
-	return out
+}
+
+// Index is the merged index, without the chunks that only files written again later named. The merge takes no
+// segment after it.
+func (m *CheckpointMerge) Index() *ChunkIndex {
+	m.place, m.file = nil, nil
+	used := make([]bool, len(m.out.Chunks))
+	for _, f := range m.out.Files {
+		for _, n := range f.Chunks {
+			used[n] = true
+		}
+	}
+	// compact in place: each kept chunk moves to its new position, which is never after its old one
+	moved := make([]int, len(m.out.Chunks))
+	kept := 0
+	for i, c := range m.out.Chunks {
+		if used[i] {
+			moved[i] = kept
+			m.out.Chunks[kept] = c
+			kept++
+		}
+	}
+	clear(m.out.Chunks[kept:])
+	m.out.Chunks = m.out.Chunks[:kept]
+	for _, f := range m.out.Files {
+		for k, n := range f.Chunks {
+			f.Chunks[k] = moved[n]
+		}
+	}
+	return &m.out
 }
 
 // SubIndex is the index of files of x: the files and the chunks they name, numbered anew.
 func SubIndex(x *ChunkIndex, files []ChunkedFile) ChunkIndex {
 	out := ChunkIndex{Chunker: x.Chunker, Chunks: []Chunk{}, Files: []ChunkedFile{}}
-	out.add(x, files, map[string]int{})
+	out.add(x, files, map[storedCopy]int{})
 	return out
 }
 
+// WriteSubIndex writes the JSON of SubIndex(x, files) to w, byte for byte what json.Marshal writes for it, a chunk and
+// a file at a time: it holds the new numbering of the chunks, not the index.
+func WriteSubIndex(w io.Writer, x *ChunkIndex, files []ChunkedFile) error {
+	bw := bufio.NewWriter(w)
+	place := map[storedCopy]int{}
+	write := func(v any) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			panic(fmt.Sprintf("an index: %v", err))
+		}
+		_, _ = bw.Write(raw)
+	}
+	_, _ = bw.WriteString(`{"chunker":`)
+	write(x.Chunker)
+	_, _ = bw.WriteString(`,"chunks":[`)
+	for _, f := range files {
+		for _, n := range f.Chunks {
+			c := x.Chunks[n]
+			key := storedCopy{c.ID, c.SHA256}
+			if _, ok := place[key]; ok {
+				continue
+			}
+			if len(place) > 0 {
+				_ = bw.WriteByte(',')
+			}
+			place[key] = len(place)
+			write(c)
+		}
+	}
+	_, _ = bw.WriteString(`],"files":[`)
+	for i, f := range files {
+		g := ChunkedFile{Path: f.Path, Size: f.Size, Digest: f.Digest, Chunks: make([]int, 0, len(f.Chunks))}
+		for _, n := range f.Chunks {
+			c := x.Chunks[n]
+			g.Chunks = append(g.Chunks, place[storedCopy{c.ID, c.SHA256}])
+		}
+		if i > 0 {
+			_ = bw.WriteByte(',')
+		}
+		write(g)
+	}
+	_, _ = bw.WriteString(`]}`)
+	return bw.Flush()
+}
+
+// storedCopy names a chunk by its stored copy's ID and its SHA-256, sharing the chunk's strings.
+type storedCopy struct{ id, sha256 string }
+
 // add adds files of x to the index with their chunks, each chunk once by its stored copy's ID and SHA-256 (place).
-func (out *ChunkIndex) add(x *ChunkIndex, files []ChunkedFile, place map[string]int) {
+func (out *ChunkIndex) add(x *ChunkIndex, files []ChunkedFile, place map[storedCopy]int) {
 	for _, f := range files {
 		g := ChunkedFile{Path: f.Path, Size: f.Size, Digest: f.Digest, Chunks: make([]int, 0, len(f.Chunks))}
 		for _, n := range f.Chunks {
 			c := x.Chunks[n]
-			key := c.ID + "/" + c.SHA256
+			key := storedCopy{c.ID, c.SHA256}
 			k, ok := place[key]
 			if !ok {
 				k = len(out.Chunks)
