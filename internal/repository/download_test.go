@@ -237,6 +237,9 @@ func TestADownloadStreamsFastFromAStoreOfHighLatency(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reads 128 MiB with 250 ms a read")
 	}
+	if raceDetector {
+		t.Skip("the race detector slows the chunks' decryption tenfold: a throughput measured under it says nothing")
+	}
 	files := map[string][]byte{}
 	var names []string
 	for i := range 128 {
