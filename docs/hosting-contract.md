@@ -189,7 +189,7 @@ the coordinator runs each ExternalPointPolicy's list Job there ([reference](refe
 
 A restore test restores into a throwaway target: the Pods of the procedure's recovery services, such as an empty
 PostgreSQL server. The target runs restored data, credentials included, so it must reach nothing for as long as it
-exists. Restores into a store your app uses (`beside`, `into`, `recover`, a switchover's data steps) are not isolated.
+exists. Restores into a store your app uses (`beside`, `into`, `recover`) are not isolated.
 The [security model](security-model.md#restore-targets) has the detail.
 
 You need a network plugin that enforces one of these, set with `networkPolicy.provider`:

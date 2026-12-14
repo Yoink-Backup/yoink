@@ -1,1 +1,0 @@
-- Switchover records explain when access or an archive outage prevents a recovery point lookup and keep the recorded ID visible.

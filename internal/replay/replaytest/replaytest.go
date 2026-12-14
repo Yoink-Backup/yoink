@@ -1,7 +1,6 @@
 // Package replaytest builds what the offline program's tests need from a procedure's declarations: declarations as a
 // cluster holds them, the catalog a capture freezes, the static step program, a sealed point in a repository, and the
-// lab of an end-to-end test (kit.go). The replay's tests (internal/replay), the recipes' (procedures/...) and the
-// switchover's end-to-end tests (procedures/switchover/e2e) share it.
+// lab of an end-to-end test (kit.go). The replay's tests (internal/replay) and the recipes' (procedures/...) share it.
 package replaytest
 
 import (

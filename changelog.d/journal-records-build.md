@@ -1,1 +1,0 @@
-- A switchover's journal records the Yoink! build of the run's commands (`builds`), and `switchover status` prints them; a command of another build than the last says so.

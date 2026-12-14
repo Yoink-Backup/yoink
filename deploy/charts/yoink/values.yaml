@@ -155,27 +155,6 @@ coordinator:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}
 
-# A fresh switchover's target: the namespaces of its data map whose writers are held until its data step restored their
-# stores (docs/how-to/switchover/hold-writers.md): there only Yoink! creates or changes workloads (the
-# policy yoink-restore-hold). Empty, as a cluster normally runs, it holds none.
-switchover:
-  holdNamespaces: []
-  # The store servers that the held namespaces' DataSets declare (spec.storeServers), each
-  # <namespace>/<data set>/<Kind>/<name>: they start while their namespace is held, so that a Restore into finds its
-  # store serving, when they also carry the label yoink-backup.org/store-server naming their data set. Every other
-  # workload stays held.
-  holdStoreServers: []
-  # The data sets, each <namespace>/<data set>, whose store servers wait for the switchover's data step: their Pods
-  # start only once the data step restored the pairs that the data set's pair comes after (the data map's after) and
-  # released them in the namespace's annotation yoink-backup.org/store-servers-released. Their workloads and
-  # ReplicaSets are admitted, so that their controllers keep trying to start the Pods.
-  holdWaitingDataSets: []
-  # Whether this cluster is a drill target: a cluster a switchover drill builds and fills from another cluster's points,
-  # and whose held stores a rerun of the drill (yoink --offline switchover rerun) may reset. Set it only on a cluster
-  # that serves nobody. It renders the ConfigMap yoink-drill-target, naming the cluster, which a rerun requires, and lets
-  # the coordinator replace what a store of a held namespace holds (a Restore's spec.import.replace).
-  drillTarget: false
-
 # External points: recovery points someone else makes, such as a provider's snapshots, which the platform lists,
 # and never counts as a backup. namespace is the platform's namespace for them, which this chart creates: the
 # ExternalPointPolicies' list Jobs run there with the policies' credentials (Secrets the hosting puts there, with a
@@ -351,7 +330,7 @@ recoveryBundle:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 1Gi}
 
-# The recipes: procedures and switchover actions this chart ships as a starting point to customise, examples of the
+# The recipes: procedures this chart ships as a starting point to customise, examples of the
 # procedure catalog below (docs/recipes.md). Each recipes/<name>.yaml of the chart is entries of procedureCatalog,
 # installed unless its enabled is false; a recipe that uses another's entries requires it, and the chart fails when
 # that one is disabled. Nothing of the platform relies on any recipe.
@@ -361,16 +340,9 @@ recipes:
   opentofu-states: {enabled: true}
   kubernetes-api: {enabled: true}
   cluster-state: {enabled: true}
-  switchover-kubernetes: {enabled: true}
-  switchover-argo-cd: {enabled: true}
-  switchover-crossplane: {enabled: true}
-  switchover-dns: {enabled: true}
-  switchover-flux: {enabled: true}
-  switchover-git: {enabled: true}
-  switchover-opentofu: {enabled: true}
 
 # The procedure catalog: the administrator's runtimes, procedures, grants, binding formats, recovery services, target
-# profiles, enrollment policies and switchover actions, each a map from name to its complete spec (internal/api). The
+# profiles and enrollment policies, each a map from name to its complete spec (internal/api). The
 # enabled recipes' entries come first; an entry here of a recipe's entry's name changes that entry key by key (a map
 # merges into the recipe's, any other value replaces it), such as a procedure's subjectTypes, and an entry of another
 # name is added.
@@ -382,7 +354,6 @@ procedureCatalog:
   sharedBindingFormats: {}
   sharedRecoveryServices: {}
   enrollmentPolicies: {}
-  switchoverActions: {}
   # the annotation by which an app's operators choose the tier of a namespace or of one target: the target's over its
   # namespace's over the policy's tierAssignment
   tierAnnotation: yoink-backup.org/tier

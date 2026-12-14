@@ -9,7 +9,6 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupprocedures,singular=backupprocedure
-// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ReplacementsVerified"
 // +kubebuilder:subresource:status
 type BackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -40,7 +39,6 @@ type BackupProcedureList struct {
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupprocedures,singular=clusterbackupprocedure
-// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ReplacementsVerified"
 // +kubebuilder:subresource:status
 type ClusterBackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -149,8 +147,8 @@ type BackupProcedureSpec struct {
 	IntoBindings map[string]BackupProcedureIntoBindingsValue `json:"intoBindings,omitempty"`
 	// The output of a restore or verify step that says how many objects the restore wrote. When a restore of this
 	// procedure ends with it at "0", the platform says so instead of a plain success: an in-cluster Restore's outcome
-	// reason is RestoredNothing, a replay's outcome is RestoredNothing, and a switchover step that ran it records it, so
-	// a restore that took nothing of its point is never mistaken for a full one.
+	// reason is RestoredNothing, and so is a replay's outcome, so a restore that took nothing of its point is never
+	// mistaken for a full one.
 	// +optional
 	RestoredCount *BackupProcedureRestoredCount `json:"restoredCount,omitempty"`
 	// How a Restore in mode recover restores a chosen point into the data set's own subject, overwriting what it holds:
@@ -165,8 +163,8 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	RecoverBindings map[string]BackupProcedureCaptureBindingsValue `json:"recoverBindings,omitempty"`
-	// Lists of arguments, by name, that a step's exec expands as $(parameters.<name>[*]); a switchover's procedure step
-	// may set them.
+	// Lists of arguments, by name, that a step's exec expands as $(parameters.<name>[*]); a replay's --set sets
+	// one for its run.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Parameters map[string]BackupProcedureParametersValue `json:"parameters,omitempty"`
@@ -580,7 +578,7 @@ type ProcedureActions struct {
 	Capture []ProcedureStep `json:"capture,omitempty"`
 	// Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at
 	// /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with
-	// the offline replay's --action <name>, or a switchover plan's procedure step names it.
+	// the offline replay's --action <name>.
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=16
 	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(k) <= 63)`,message=`An action's name is a DNS label.`
@@ -610,8 +608,7 @@ type ProcedureActions struct {
 	Inspect []ProcedureInspectStep `json:"inspect,omitempty"`
 	// The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target
 	// store through intoBindings. They read the Restore's $(restore.namespace) and $(restore.name), which a Restore made
-	// anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote, and
-	// $(restore.replace), true when the Restore replaces what the store holds (spec.import.replace) and false otherwise.
+	// anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic

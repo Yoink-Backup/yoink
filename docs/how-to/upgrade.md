@@ -40,8 +40,7 @@ about a backup in a newer format and goes on.
    and that no new `CRDSchemaDiffers` Event appears on a CRD. While the rollout is halfway, both are normal
    ([the CRDs](../reference/crds.md#what-the-coordinator-checks-at-start)).
 
-6. Replace the workstation program with the new build's. A switchover runs with the yoink of the clusters' release
-   ([cluster switchover](../switchover.md)).
+6. Replace the workstation program with the new build's.
 
 ## If it fails
 

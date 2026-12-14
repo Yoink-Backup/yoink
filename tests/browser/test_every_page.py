@@ -1,5 +1,5 @@
 """Every page the console links to renders: a crawl from the overview follows each link of each page (every list, data
-set, tab, form, run, point and switchover of the fixtures) and fails on any page the console could not build. A template
+set, tab, form, run and point of the fixtures) and fails on any page the console could not build. A template
 fails only when it executes with the data that trips it, such as a typed value passed to a function that takes a string,
 so the fixtures hold every optional field: conditions of each status, failures, empty and long lists."""
 
@@ -79,7 +79,6 @@ def test_every_linked_page_renders(console: Console, token: str) -> None:
         "/datasets/",
         "/runs/",
         "/points/",
-        "/switchovers/",
         "?tab=events",
         "?tab=runs",
         "?tab=points",

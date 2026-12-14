@@ -9,12 +9,10 @@ package clusterstate_test
 import (
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +21,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/replay/replaytest"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/switchover"
 	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -149,55 +146,14 @@ func TestAClusterStatePointReplaysIntoAThrowawayAPIServerWithItsEtcd(t *testing.
 		t.Fatalf("classify: %+v", classified)
 	}
 
-	// the same point as a switchover's: classified in the plan's review, then restored and verified by the run's
-	// procedure steps into the source's API server, which the run holds with its Lease
-	plan := replaytest.WriteFile(t, l.Dir, "switchover.yaml", fmt.Sprintf(switchoverPlan, l.Network, l.Network))
+	// the same point replayed into an existing target, the source's own API server, in adopt mode: its restore leaves
+	// the objects it finds as they are, and its verify finds every one of them
 	keys := replaytest.WriteFile(t, l.Dir, "source.keys", "server=https://source:6443\ntoken="+token+"\nca.crt=@source-credentials/tls.crt\n")
-	engineName := filepath.Base(l.Engine.Program)
-	code, out = rp.Offline(t, "switchover", "plan", "--plan", plan, "--plan", manifests, "--point", tarPath, "--catalog", manifests, "--worker", l.Worker, "--engine", engineName)
-	if code != 0 || !strings.Contains(out, "object classes (classify):") || !strings.Contains(out, "carried") {
-		t.Fatalf("switchover plan: exit %d\n%s", code, out)
-	}
-	run := filepath.Join(l.Dir, "switchover-run")
-	if err := os.Mkdir(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	code, out = rp.Offline(t, "switchover", "run", "--plan", plan, "--plan", manifests, "--in", run, "--until", "precheck", "--bind", "api="+keys,
-		"--point", "yoink/cluster-state="+tarPath, "--catalog", manifests, "--worker", l.Worker, "--engine", engineName, "--lease-namespace", "default")
+	code, out = rp.Offline(t, "replay", tarPath, "--in", t.TempDir(), "--catalog", manifests, "--worker", l.Worker, "--engine", filepath.Base(l.Engine.Program),
+		"--bind", "targetWriter="+keys, "--network", l.Network)
 	t.Log(out)
-	if code != 0 || !strings.Contains(out, ": Stopped") {
-		t.Fatalf("switchover run: exit %d", code)
-	}
-	j, err := switchover.ReadJournal(run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if j.Phases[1].Steps[0].State != switchover.Succeeded || j.Phases[2].Steps[0].Outputs["outcome"] != replay.Succeeded {
-		t.Fatalf("journal %+v", j.Phases)
+	report = replaytest.ReadReport(t, out)
+	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "existing" || replaytest.Phases(report)["restore"] != 1 || replaytest.Phases(report)["verify"] != 1 {
+		t.Fatalf("replay into the source: exit %d, %+v", code, report)
 	}
 }
-
-// switchoverPlan restores the cluster-state point into the cluster it came from and verifies it, in adopt mode; its
-// steps reach the API server on the lab's network.
-const switchoverPlan = `
-apiVersion: backup.yoink-backup.org/v1alpha2
-kind: SwitchoverPlan
-metadata: {name: replay-e2e}
-spec:
-  mode: adopt
-  source: {cluster: region-a-cluster, apiBinding: api}
-  target: {cluster: region-a-cluster, apiBinding: api}
-  repositories: [{site: a, bucket: region-a/unused}]
-  bindings: [{name: api, formatRef: kubernetes-api}]
-  objects:
-    dataSet: yoink/cluster-state
-    parameters: {policy: policy, mode: mode, unmatched: unmatched, run: run}
-    check: {action: classify, report: classify.json}
-    policy: [/procedure/policy-base.json, /procedure/policy-crossplane.json]
-    unmatched: carry
-  phases:
-    restore:
-      steps: [{name: objects, type: procedure, dataSet: yoink/cluster-state, action: restore, bind: {targetWriter: api}, network: %s}]
-    precheck:
-      steps: [{name: verified, type: procedure, dataSet: yoink/cluster-state, action: verify, bind: {targetWriter: api}, network: %s}]
-`

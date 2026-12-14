@@ -42,7 +42,7 @@ the target profile's recovery services, which reach nothing.
 ## Recipes
 
 The chart installs the [recipes](recipes.md#recipes-in-this-repository) by default: procedures for PostgreSQL, object
-sets, cluster state and OpenTofu states, and the actions of the tools a [switchover](switchover.md) drives. A recipe
+sets, cluster state and OpenTofu states, and the binding format of a Kubernetes API. A recipe
 is a starting point, not a part of the program: [Change a recipe](how-to/change-a-recipe.md) describes how to change
 one in your values, copy it or opt out of it.
 

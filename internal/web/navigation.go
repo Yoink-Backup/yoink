@@ -58,12 +58,11 @@ func (p place) Prefix() string {
 type section struct{ Key, Label, Path string }
 
 // sections are the console's sections in menu order. Only sections that exist are listed.
-var sections = []section{{"overview", overview, "/"}, {"datasets", "Data sets", "/datasets"}, {"runs", "Runs", "/runs"}, {"points", "Recovery points", "/points"},
-	{"switchovers", "Switchovers", "/switchovers"}}
+var sections = []section{{"overview", overview, "/"}, {"datasets", "Data sets", "/datasets"}, {"runs", "Runs", "/runs"}, {"points", "Recovery points", "/points"}}
 
 // namesCluster says whether a section's list always names its cluster in its query: a single cluster's is the fleet
 // listing of its one cluster.
-func namesCluster(key string) bool { return key == "runs" || key == "points" || key == "switchovers" }
+func namesCluster(key string) bool { return key == "runs" || key == "points" }
 
 // overview names the console's start page in the main menu, its heading and the title alike.
 const overview = "Overview"

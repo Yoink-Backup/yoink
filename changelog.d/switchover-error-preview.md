@@ -1,1 +1,0 @@
-- The switchover list and outcome banner preview each failed step’s error and link to the step with the full recorded message.

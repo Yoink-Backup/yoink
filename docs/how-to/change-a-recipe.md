@@ -59,7 +59,7 @@ Choose by what you need:
     ```yaml
     recipes:
       object-sets: {enabled: false}
-      switchover-dns: {enabled: false}
+      opentofu-states: {enabled: false}
     ```
 
 3. Install or upgrade the release with your values ([install](install.md), [upgrade](upgrade.md)). A correct result is a rendering without

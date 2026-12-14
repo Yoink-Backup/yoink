@@ -1094,7 +1094,7 @@ def fresh_document(**fresh: Any) -> dict[str, Any]:
     return doc(
         classes=[{"name": "carried", "match": [{"resource": "core/secrets", "namespace": "app", "name": "db"}]}],
         fresh={"restore": ["carried"], **fresh},
-        stamp={"label": "yoink-backup.org/switchover"},
+        stamp={"label": "yoink-backup.org/restore-run"},
     )
 
 
@@ -1154,11 +1154,11 @@ def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_c
         secret = tstore.objects["", "secrets", "moved", "db"]
         assert secret["data"] == {"endpoint": "aHR0cHM6Ly9uZXcuZXhhbXBsZS5jb20=", "password": "c2VjcmV0", "keystore": "//8="}
         assert secret["metadata"]["annotations"] == {"restored": "yes"}
-        assert secret["metadata"]["labels"] == {"yoink-backup.org/switchover": "sw-1"}
+        assert secret["metadata"]["labels"] == {"yoink-backup.org/restore-run": "sw-1"}
         assert ("", "secrets", "app", "db") not in tstore.objects
         assert tstore.objects["", "namespaces", "", "moved"]["metadata"]["labels"] == {
             cs.NAME_LABEL: "moved",
-            "yoink-backup.org/switchover": "sw-1",
+            "yoink-backup.org/restore-run": "sw-1",
         }
         # verify checks the objects as the restore changed them
         report_file = tmp_path / "report.json"
@@ -1261,7 +1261,7 @@ WAVES = doc(
     adopt={
         "dormant": {"workloads": "all", "except": [{"namespace": "kube-system"}]},
         "release": [
-            {"name": "stores", "pause": ["managed"], "gate": "observed"},
+            {"name": "stores", "pause": ["managed"]},
             {"name": "side-effects", "dormant": [{"namespace": "dns"}]},
             {"name": "apps", "dormant": "rest"},
             {"name": "config-management", "hold": "all"},
@@ -1381,7 +1381,7 @@ def test_a_freeze_holds_the_manager_first_and_a_release_returns_every_object_byt
 
 def test_a_freeze_of_an_unknown_wave_changes_nothing_and_fails(tmp_path: Path) -> None:
     """A misspelt wave would filter out every change: the freeze refuses it before it changes anything, as a release
-    does, so that a switchover never goes on with the source still acting."""
+    does, so that nothing goes on with the cluster still acting."""
     for url, store in serve(Store(LIVE_RESOURCES)):
         live_cluster(store)
         before = snapshot(store)
@@ -1563,7 +1563,7 @@ def test_provider_sql_objects_share_no_external_name_between_two_clusters(server
 def test_reconcile_brings_the_target_up_to_a_newer_point_and_touches_only_what_the_run_stamped(server: tuple[str, Store]) -> None:
     url, store = server
     seed(store)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "sw-3"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "sw-3"]
     store.add("", "configmaps", {"metadata": meta("freeze", "app"), "data": {"k": "v"}})
     first = capture(url)
     for turl, tstore in serve(Store(RESOURCES)):
@@ -1612,7 +1612,7 @@ def test_a_credentials_token_is_read_again_and_a_renewed_one_waited_for(
     (binding / "token").write_text(TOKEN)
     api = cs.connect(cs.command_line().parse_args(["capture", "--credentials", str(binding)]), {})
     assert "groups" in api.get("/apis")
-    # the switchover renewed the token of a binding that expires; the API server takes only the new one
+    # the replay renewed the token of a binding that expires; the API server takes only the new one
     monkeypatch.setattr(cs, "RENEWAL_POLL", 0.01)
     monkeypatch.setattr(sys.modules[__name__], "TOKEN", "renewed-token")
     with pytest.raises(cs.APIError, match="401"):
@@ -1625,7 +1625,7 @@ def test_a_credentials_token_is_read_again_and_a_renewed_one_waited_for(
 
 
 def test_policy_files_and_inline_documents_merge_in_the_order_given(tmp_path: Path) -> None:
-    """A switchover plan lists its documents in order, and the first matching rule decides: an inline document given
+    """The policy options list their documents in order, and the first matching rule decides: an inline document given
     before a file comes before it."""
     first = doc(classes=[{"name": "identity", "match": [{"resource": "core/secrets"}]}])
     later = tmp_path / "later.json"
@@ -1639,7 +1639,7 @@ def test_policy_files_and_inline_documents_merge_in_the_order_given(tmp_path: Pa
 
 
 def test_policy_options_take_the_procedures_parameters_as_values(tmp_path: Path) -> None:
-    """The procedure puts the options before its parameters' values, which a switchover plan sets as values alone: one
+    """The procedure puts the options before its parameters' values, which a replay's --set sets as values alone: one
     --policy takes every file after it, in order, and --run-id without a value (an empty parameter) is no run."""
     files = []
     for name, cls in (("a.json", "identity"), ("b.json", "carried")):
@@ -1655,7 +1655,7 @@ def test_policy_options_take_the_procedures_parameters_as_values(tmp_path: Path)
 def test_namespace_reconcile_prunes_only_inside_selected_namespaces(server: tuple[str, Store]) -> None:
     url, store = server
     seed(store)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "scoped"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "scoped"]
     store.add("", "configmaps", {"metadata": meta("obsolete", "app")})
     first = capture(url)
     del store.objects["", "configmaps", "app", "obsolete"]
@@ -1683,7 +1683,7 @@ def test_reconcile_preserves_an_object_changed_after_the_cleanup_scan(
     url, store = server
     seed(store)
     point = capture(url)
-    label = "yoink-backup.org/switchover"
+    label = "yoink-backup.org/restore-run"
     stamp = ["--policy-json", json.dumps(doc(stamp={"label": label})), "--run-id", "scan"]
     key = ("", "configmaps", "app", "obsolete")
     store.add("", "configmaps", {"metadata": meta("obsolete", "app", labels={label: "scan"})})
@@ -1709,7 +1709,7 @@ def test_reconcile_preserves_an_object_changed_after_the_cleanup_scan(
 def test_reconcile_removes_the_last_deployment_but_preserves_foreign_and_excluded_resources(server: tuple[str, Store]) -> None:
     url, source = server
     seed(source)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "last"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "last"]
     source.add("apps", "deployments", {"metadata": meta("operator-managed", "app")})
     first = capture(url)
     deployment = ("apps", "deployments", "app", "web")
@@ -1733,7 +1733,7 @@ def test_reconcile_defers_cleanup_if_a_transform_cannot_determine_the_desired_ob
     url, store = server
     seed(store)
     point = capture(url)
-    label = "yoink-backup.org/switchover"
+    label = "yoink-backup.org/restore-run"
     key = ("apps", "deployments", "app", "obsolete")
     store.add("apps", "deployments", {"metadata": meta("obsolete", "app", labels={label: "partial"})})
     broken = fresh_document(transforms=[{"match": {"name": "db"}, "patch": [{"op": "remove", "path": "/data/missing"}]}])
@@ -1754,7 +1754,7 @@ def test_reconcile_refuses_unmatched_objects_before_creating_or_deleting_anythin
     args = ["--policy-json", json.dumps(fresh_document()), "--mode", "fresh", "--unmatched", "fail", "--run-id", "strict"]
     for turl, target in serve(Store(RESOURCES)):
         target.add("", "namespaces", {"metadata": meta("other")})
-        target.add("", "configmaps", {"metadata": meta("obsolete", "other", labels={"yoink-backup.org/switchover": "strict"})})
+        target.add("", "configmaps", {"metadata": meta("obsolete", "other", labels={"yoink-backup.org/restore-run": "strict"})})
         before = copy.deepcopy(target.objects)
         with pytest.raises(SystemExit, match=r"unmatched objects.*core/configmaps other/settings"):
             cs.main(["reconcile", "--server", turl, "--qps", "0", *args], io.BytesIO(point), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
@@ -1767,7 +1767,7 @@ def test_verify_and_reconcile_compare_all_configmap_and_secret_data(server: tupl
     bucket = ("example.org", "buckets", "app", "data")
     source.objects[bucket]["data"] = {"user": "captured"}
     point = capture(url)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "payload"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "payload"]
     for turl, target in serve(Store(RESOURCES)):
         report = restore(turl, point, *stamp)
         config = target.objects["", "configmaps", "other", "settings"]
@@ -1803,7 +1803,7 @@ def test_reconcile_repairs_owner_references_using_target_uids(server: tuple[str,
         {"apiVersion": "v1", "kind": "Secret", "name": "db", "uid": source.objects[secret]["metadata"]["uid"]}
     )
     point = capture(url)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "owners"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "owners"]
     for turl, target in serve(Store(RESOURCES)):
         report = restore(turl, point, *stamp)
         assert not report["failed"]
@@ -1849,7 +1849,7 @@ def test_reconcile_resizes_a_claim_without_changing_its_target_volume_binding(se
     first = capture(url)
     source.objects[claim]["spec"]["resources"]["requests"]["storage"] = "2Gi"
     second = capture(url)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "claims"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "claims"]
     for turl, target in serve(Store(RESOURCES)):
         assert not restore(turl, first, *stamp)["failed"]
         live = target.objects[claim]
@@ -1875,7 +1875,7 @@ def test_reconcile_preserves_controller_finalizers_when_replacing_content(
     key = ("", "configmaps", "other", "settings")
     source.objects[key]["metadata"]["finalizers"] = ["example.org/source-cleanup"]
     point = capture(url)
-    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "finalizers"]
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/restore-run"})), "--run-id", "finalizers"]
     for turl, target in serve(Store(RESOURCES)):
         assert not restore(turl, point, *stamp)["failed"]
         obj = target.objects[key]
@@ -1925,7 +1925,7 @@ def test_reconcile_preserves_target_metadata_and_applies_the_points_policy(serve
         updated = target.objects[key]
         assert updated["data"] == source.objects[key]["data"]
         assert updated["metadata"]["labels"] == {
-            "yoink-backup.org/switchover": "metadata",
+            "yoink-backup.org/restore-run": "metadata",
             "environment": "recovered",
             "watch": "active",
         }

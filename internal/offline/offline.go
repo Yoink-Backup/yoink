@@ -47,28 +47,6 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                                                              run a restored point's restore and verify steps (or --action) here, each in
                                                              its runtime's image (podman or docker), into the target
                                                              profile's services or an existing target; report.json records it
-  --offline switchover plan --plan <file>... [--json] [--bind <binding>=<dir>]... [--point <cluster-state point>.tar]
-                   [--identity <file>] [--catalog <declarations>] [--worker <Linux yoink>] [--engine podman|docker]
-                                                             the review document of a cluster switchover: its steps, confirmations,
-                                                             bindings and every problem that keeps it from running
-  --offline switchover run|rollback|retire|discard --plan <file>... --in <private dir> [--until <phase>] [--bind <binding>=<dir>]...
-                   [--confirm <phase>.<step>=<phrase>]... [--resolve <phase>.<step>=done|redo] [--bundle <OCI layout>]...
-                   [--engine podman|docker] [--worker <Linux yoink>] [--catalog <declarations>] [--identity <file>]
-                   [--point <namespace>/<data set>=<point>.tar]... [--lease-namespace <ns>] [--lease-duration <duration>]
-                   [--accept-plan-change] [--keep-going]
-                                                             run the plan's phases (resuming the run in --in), take back what ran, remove the source or discard the target
-  --offline switchover abandon --plan <file>... --in <run dir> [--bind <binding>=<dir>]... [--lease-namespace <ns>] [--leave-effects]
-                                                             give up a run that cannot go on: give back its leases and close it
-  --offline switchover release-lease --plan <file>... --in <run dir> [--bind <binding>=<dir>]... [--lease-namespace <ns>]
-  --offline switchover release-lease --run <run ID> --bind <binding>=<dir>... [--lease-namespace <ns>]
-                                                             give back a run's leases and leave the run open; --run for a run
-                                                             whose directory is gone, in the clusters of the API bindings given
-  --offline switchover rerun --plan <file>... --in <run dir> [--until <phase>] [--bind <binding>=<dir>]... [--confirm rerun=<phrase>]...
-                   [--engine podman|docker] [--worker <Linux yoink>] [--catalog <declarations>] [--identity <file>]
-                   [--lease-namespace <ns>] [--lease-duration <duration>] [--accept-plan-change] [--keep-going]
-                                                             repeat a fresh run's phases after provision on the drill target it built: undo
-                                                             the last attempt's actions, reset the held stores, restore them again
-  --offline switchover status --in <run dir> [--json]        the run's journal
 
   --offline plan-retention <namespace>/<data set> --cluster <cluster> --dataset-uid <uid> --cutoff <RFC3339>
                            --tier <tier> --catalog <Kubernetes List.json> --journal <sealed-points.json>
@@ -211,8 +189,6 @@ func Main(ctx context.Context, args []string, e *Env) int {
 		err = e.restore(ctx, args[1:])
 	case "replay":
 		err = e.replayPoint(ctx, args[1:])
-	case "switchover":
-		err = e.switchoverCommand(ctx, args[1:])
 	default:
 		fmt.Fprintf(e.Err, "yoink: %q does not work offline\n%s\n", args[0], Usage)
 		return 2

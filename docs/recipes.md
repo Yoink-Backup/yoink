@@ -1,7 +1,7 @@
 # Recipes
 
-A recipe is a set of ready-made [procedure](procedures.md) declarations for one kind of store or one tool a switchover
-drives, shipped with the chart as an example of the procedure mechanism. This page lists the recipes of this
+A recipe is a set of ready-made [procedure](procedures.md) declarations for one kind of store or one tool,
+shipped with the chart as an example of the procedure mechanism. This page lists the recipes of this
 repository and states how the chart installs them and merges your values over them. Platform admins consult it when
 they choose, change or replace a recipe; [Change a recipe](how-to/change-a-recipe.md) has the steps.
 
@@ -26,16 +26,6 @@ them exactly as it reads the ones you write, so a recipe has no standing that yo
 | [`opentofu-states`](../procedures/opentofu-states/README.md) | The procedure `opentofu-states-v1`: the OpenTofu states a GitLab project keeps, restored into an isolated PostgreSQL server | `postgres` | [opentofu-states.yaml](../deploy/charts/yoink/recipes/opentofu-states.yaml) |
 | [`kubernetes-api`](../procedures/kubernetes-api/README.md) | The binding format `kubernetes-api`, through which a step signs in to a Kubernetes API server | | [kubernetes-api.yaml](../deploy/charts/yoink/recipes/kubernetes-api.yaml) |
 | [`cluster-state`](../procedures/cluster-state/README.md) | The procedure `cluster-state-v1`: every Kubernetes object of the cluster as one point, tested in a throwaway API server | `kubernetes-api` | [cluster-state.yaml](../deploy/charts/yoink/recipes/cluster-state.yaml) |
-| [`switchover-kubernetes`](../procedures/switchover/kubernetes/README.md) | The switchover actions `wait-rollouts`, `wait-condition`, `apply-manifest` and `smoke-http` | `kubernetes-api` | [switchover-kubernetes.yaml](../deploy/charts/yoink/recipes/switchover-kubernetes.yaml) |
-| [`switchover-argo-cd`](../procedures/switchover/argo-cd/README.md) | The switchover actions `argo-await-synced`, `argo-sync`, `argo-diff-gate` and `argo-register-cluster` | `kubernetes-api` | [switchover-argo-cd.yaml](../deploy/charts/yoink/recipes/switchover-argo-cd.yaml) |
-| [`switchover-crossplane`](../procedures/switchover/crossplane/README.md) | The switchover actions `crossplane-await-ready`, `crossplane-external-names` and `crossplane-observe-check` | `kubernetes-api` | [switchover-crossplane.yaml](../deploy/charts/yoink/recipes/switchover-crossplane.yaml) |
-| [`switchover-flux`](../procedures/switchover/flux/README.md) | The switchover actions `flux-await-ready` and `flux-diff-gate` | `kubernetes-api` | [switchover-flux.yaml](../deploy/charts/yoink/recipes/switchover-flux.yaml) |
-| [`switchover-git`](../procedures/switchover/git/README.md) | The switchover action `git-commit-and-wait` and the binding format `git-https` | `kubernetes-api` | [switchover-git.yaml](../deploy/charts/yoink/recipes/switchover-git.yaml) |
-| [`switchover-dns`](../procedures/switchover/dns/README.md) | The switchover actions `dns-await` and `dns-alias` and the binding format `dns-tsig` | | [switchover-dns.yaml](../deploy/charts/yoink/recipes/switchover-dns.yaml) |
-| [`switchover-opentofu`](../procedures/switchover/opentofu/README.md) | The switchover actions `tofu-plan`, `tofu-destroy-plan` and `tofu-apply-plan` and the binding formats `opentofu-environment` and `opentofu-plan` | | [switchover-opentofu.yaml](../deploy/charts/yoink/recipes/switchover-opentofu.yaml) |
-
-The [switchover actions](../procedures/switchover/README.md) page describes the conventions the switchover recipes
-share.
 
 ## How the chart installs them
 
@@ -57,7 +47,6 @@ The chart:
 | `sharedRecoveryServices` | [ClusterRecoveryService](resources/clusterrecoveryservice.v1alpha2.md) |
 | `sharedTargetProfiles` | [ClusterRecoveryTargetProfile](resources/clusterrecoverytargetprofile.v1alpha2.md) |
 | `enrollmentPolicies` | [BackupEnrollmentPolicy](resources/backupenrollmentpolicy.v1alpha2.md) |
-| `switchoverActions` | [SwitchoverAction](resources/switchoveraction.v1alpha2.md) |
 
 A recipe that names a kind of store your hosting does not have, such as the placeholder `stores.example.com/v1
 PostgreSQLDatabase`, is installed all the same.
@@ -87,4 +76,3 @@ and target profile its restore runs. The table of recipes above names each recip
 - [Procedures](procedures.md): why a procedure is data and what it declares.
 - [Write a procedure](write-a-procedure.md): a procedure built piece by piece, from the recipe `postgres`.
 - [Chart values](../deploy/charts/yoink/values.yaml): the keys `recipes` and `procedureCatalog`.
-- [How a switchover works](switchover.md): the plans that name the switchover recipes' actions.

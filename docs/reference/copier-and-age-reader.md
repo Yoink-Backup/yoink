@@ -324,12 +324,8 @@ A namespace labelled `yoink-backup.org/hold` (any value) is held:
 - A person's Backup or Restore is not held.
 - Scheduled runs start again with the next slot once the label is gone.
 
-The label is meant for a namespace whose writers something else holds, such as a restore whose data step has not
-restored their stores yet, so that no run's Pods meet that hold and fail.
-
-The namespaces of a switchover's restore hold (the chart's `switchover.holdNamespaces`, listed in the ConfigMap
-`yoink-restore-hold` of the platform's namespace) are held the same way without a label, until the release takes them
-off the list.
+The label is meant for a namespace whose writers something else holds, so that no run's Pods meet that hold and
+fail.
 
 ## The subject's readiness
 

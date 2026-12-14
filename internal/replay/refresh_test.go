@@ -106,9 +106,8 @@ func (r *tokenEngine) Run(ctx context.Context, c replay.Container, stdin io.Read
 	return r.fakeEngine.Run(ctx, c, stdin, stdout, stderr)
 }
 
-// A Kubernetes API binding given as a kubeconfig, as `switchover run --bind` takes it, reaches the replay's steps as
-// a switchover's do: the static keys server, ca.crt, a token valid now and expires, never the kubeconfig, and the
-// token renewed in the step's files while the step runs.
+// A Kubernetes API binding given as a kubeconfig reaches the replay's steps as the static keys server, ca.crt, a token
+// valid now and expires, never the kubeconfig, and the token renewed in the step's files while the step runs.
 func TestAKubeconfigBindingReachesTheStepsAsARenewedToken(t *testing.T) {
 	f := newFixture(t, func(objs []*unstructured.Unstructured) {
 		for _, o := range objs {

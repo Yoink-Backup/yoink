@@ -12,7 +12,6 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=restores,singular=restore
-// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=Succeeded"
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Data set",type=string,JSONPath=`.spec.dataSetRef.name`
 // +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.mode`
@@ -154,12 +153,6 @@ type RestoreImport struct {
 	// +kubebuilder:validation:MaxLength=71
 	// +required
 	Point string `json:"point,omitempty"`
-	// Whether the restore replaces what the DataSet's own store holds instead of requiring it empty: the procedure's
-	// into steps read it as $(restore.replace) and empty the store first, each in its own way. The coordinator takes it
-	// only in a cluster its chart declares a drill target (switchover.drillTarget) and only in a namespace the restore
-	// hold keeps (switchover.holdNamespaces); a switchover's rerun sets it.
-	// +optional
-	Replace bool `json:"replace,omitempty"`
 }
 
 // Original source and requester recorded by admission. Required on new procedure requests.

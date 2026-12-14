@@ -25,8 +25,8 @@ func commandReference() string {
 This page lists every command of ` + "`yoink`" + ` with its arguments, as ` + "`yoink help`" + ` prints them; run a command with ` + "`-h`" + `
 for its options. Exit codes: 0 done (a warning included), 1 a step failed, 2 usage error. What the commands do is
 explained in the how-to guides: [the guides' index](../operations.md) for the commands against a cluster,
-[restore without the cluster](../how-to/restore-without-the-cluster.md) and
-[how a switchover works](../switchover.md) for the offline ones, and the other reference pages for the platform's own.
+[restore without the cluster](../how-to/restore-without-the-cluster.md) for the offline ones, and the other reference
+pages for the platform's own.
 
 <!-- Generated from the program's usage text by cmd/yoink/commands_test.go: YOINK_UPDATE_COMMANDS=1 go test -run TestTheCommandReferenceIsTheHelp ./cmd/yoink -->
 `)

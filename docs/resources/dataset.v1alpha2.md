@@ -54,9 +54,6 @@ The data set's subject and procedure, the further objects its steps bind and its
 | `spec.source.objectPrefix.expectedEvery` | string | How often a new object is expected: the data set's interval, which its age is judged against. Required. |
 | `spec.source.objectPrefix.prefix` | string | The prefix the objects lie under. It may name the time's parts in UTC: %Y the year, %m the month, %d the day, %H the hour, and %% a percent sign. The reader lists the prefix of the current time and, where that holds no object, the one of the period before (the hour, day, month or year, whichever is the finest part named). Required. |
 | `spec.source.objectPrefix.siteRef` | string | The BackupSite whose key the reader lists the bucket with, and the location the data set's series carry. Required. |
-| `spec.storeServers` | list of object | The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds their namespace, so that a Restore into finds the store serving: each one's pod template carries the label yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's switchover.holdStoreServers). Every other workload of a held namespace stays held. |
-| `spec.storeServers[].kind` | string | Deployment or StatefulSet. Required. One of `Deployment`, `StatefulSet`. |
-| `spec.storeServers[].name` | string | The workload's name. Required. |
 | `spec.subjectRef` | object | The object the data set backs up, of a kind the procedure's subjectTypes names, in the DataSet's namespace. |
 | `spec.subjectRef.apiVersion` | string | The object's API group and version, such as apps/v1. Required. |
 | `spec.subjectRef.kind` | string | The object's kind. Required. |

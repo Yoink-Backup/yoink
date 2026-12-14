@@ -1,1 +1,0 @@
-- Printed switchover reports include each step’s attempts, outputs and confirmations even when its details are folded on screen.

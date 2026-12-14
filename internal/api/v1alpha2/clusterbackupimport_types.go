@@ -3,7 +3,7 @@ package v1alpha2
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // The right, for at most a day, to restore named data sets of another cluster's repositories into stores of this
-// cluster: a person creates it with their own identity when this cluster succeeds the other in a switchover. It names
+// cluster: a person creates it with their own identity when this cluster takes over the other's data. It names
 // the other cluster's repositories, a Secret of the platform's namespace with a reader credential for them, a Secret
 // with the decryption keys of the mapped namespaces only, and each pair of the other cluster's data set and this
 // cluster's data set it may restore into. A Restore into a data set's store names it (spec.import); the broker serves
@@ -12,7 +12,6 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupimports,singular=clusterbackupimport
-// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=Ready"
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Source",type=string,JSONPath=`.spec.sourceCluster`
 // +kubebuilder:printcolumn:name="Expires",type=string,JSONPath=`.spec.expires`

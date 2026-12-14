@@ -2,25 +2,34 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
+import sys
 import urllib.error
 import urllib.request
 from email.message import Message
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from kube_fake import load_script
-
 if TYPE_CHECKING:
-    from pathlib import Path
     from types import ModuleType
 
+SCRIPT = Path(__file__).resolve().parents[1] / "procedures/cluster-state/cluster_state.py"
 
-@pytest.fixture(params=["procedures/switchover/kubernetes/kube.py", "procedures/cluster-state/cluster_state.py"])
-def reader(request: pytest.FixtureRequest) -> ModuleType:
-    return load_script(request.param, "credential_renewal_" + request.param.split("/")[-1].removesuffix(".py"))
+
+@pytest.fixture
+def reader() -> ModuleType:
+    """cluster_state.py as a module, as python3 runs it."""
+    spec = importlib.util.spec_from_file_location("credential_renewal_cluster_state", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.mark.parametrize(

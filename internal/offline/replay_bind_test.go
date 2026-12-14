@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// replay --bind takes a binding in the forms switchover run --bind takes: a directory of key files (the static
-// form, or a kubeconfig), or a file of KEY=value lines, a key named twice refused.
-func TestReplayBindingsTakeTheFormsOfASwitchoversBindings(t *testing.T) {
+// replay --bind takes a binding as a directory of key files (the static form, or a kubeconfig), or a file of KEY=value
+// lines, a key named twice refused.
+func TestReplayBindingsTakeADirectoryOrAFileOfKeys(t *testing.T) {
 	static, kubeconfig, lines := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "keys")
 	for path, content := range map[string]string{
 		filepath.Join(static, "server"): "https://api.example.com:6443", filepath.Join(static, "token"): "t",

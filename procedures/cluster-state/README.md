@@ -38,7 +38,7 @@ Every step runs `cluster_state.py` in the upstream Python image, pinned by diges
 | extra action | `freeze`, `release` | Stop a live cluster's controllers from acting, and take that back ([Freeze and release](#freeze-and-release)) |
 | extra action | `compare`, `reconcile` | Compare external names with a live cluster's, and bring a restored cluster up to a newer point ([Compare and reconcile](#compare-and-reconcile)) |
 
-A person replays the extra actions, or a switchover plan names them.
+A person replays the extra actions.
 
 ### The restore test
 
@@ -150,8 +150,8 @@ The recipe file declares these entries of `procedureCatalog`:
 
 ## Adapt it to your hosting
 
-Start with the procedure's parameters. Your values change their defaults key by key. A replay (`--set`) or a
-switchover plan's `procedure` step (`set`) sets them for one run.
+Start with the procedure's parameters. Your values change their defaults key by key. A replay (`--set`) sets
+them for one run.
 
 | Parameter | Recipe's value | What it holds |
 | --- | --- | --- |
@@ -167,9 +167,8 @@ switchover plan's `procedure` step (`set`) sets them for one run.
 | `expect` | `[--expect, disjoint]` | What `compare` expects of the external names |
 
 `policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy <file>...`,
-`--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to them without naming the
-script's options ([The `objects` settings](../../docs/reference/switchover-plans.md#the-objects-settings)). The others hold the options with
-their values.
+`--mode`, `--unmatched`, `--run-id`), so that a replay's `--set` gives them without naming the script's options. The
+others hold the options with their values.
 
 The runtime carries each document of [`policies/`](./policies) as `/procedure/policy-<name>.json`: `argo-cd`, `base`,
 `cert-manager`, `crossplane`, `external-secrets`, `flux`, `helm` and `kubernetes`. Add the documents of the tools
@@ -403,7 +402,7 @@ field for them instead.
 | DaemonSet | Its Pods kept off every node (the node label `yoink-backup.org/dormant`) |
 | A workload a controller owns | Left to its owner, which is dormant itself |
 
-**Release waves.** Each wave of `adopt.release` names what it releases, and a `gate` the switchover checks after it:
+**Release waves.** Each wave of `adopt.release` names what it releases:
 
 | Key of a wave | Releases |
 | --- | --- |
@@ -475,4 +474,4 @@ are all declared, derived, bound or the cluster's identity. Then:
 | --- | --- |
 | The restore, on its error output | `0 objects restored: every object of the point was declared 1694, derived 1444, … under mode fresh; mode fresh restores only carried objects` |
 | Verify | `verified nothing: the restore restored 0 objects` |
-| The Restore, the replay or the switchover step | Ends with the reason `RestoredNothing` instead of a plain success |
+| The Restore or the replay | Ends with the reason `RestoredNothing` instead of a plain success |

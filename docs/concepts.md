@@ -224,7 +224,7 @@ A **restore test** is a Restore in mode `drill`. The coordinator schedules resto
 | Part | What it adds |
 | --- | --- |
 | **Restore admission** (`yoink restore-admission`) | A webhook that checks every new Restore: the person must be allowed to update the store the DataSet protects. The webhook stamps the data set's identity onto the Restore |
-| `spec.restoredCount` of a procedure | Names the step output that counts what the restore wrote. A restore whose count is 0 succeeds with the reason `RestoredNothing` instead of `Verified`, in a Restore's status, a replay's report and a switchover's step, so a restore that took nothing of its point is never mistaken for a full one |
+| `spec.restoredCount` of a procedure | Names the step output that counts what the restore wrote. A restore whose count is 0 succeeds with the reason `RestoredNothing` instead of `Verified`, in a Restore's status and a replay's report, so a restore that took nothing of its point is never mistaken for a full one |
 
 ## Reading the history
 

@@ -17,7 +17,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
-	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
 // pairs is a repeatable name=value flag.
@@ -209,17 +208,72 @@ func copyBlob(bundle string, f runtimebundle.BundleFile, dir string) (stepWorker
 	return stepWorker{path: dst.Name(), temporary: true}, nil
 }
 
-// bindingKeys are the keys of the --bind bindings, in the forms switchover run --bind takes (switchover.ReadKeys): a
-// directory of key files, the static form or a kubeconfig, or a file of KEY=value lines (KEY=@<file> for a value
-// that is a file's contents).
+// bindingKeys are the keys of the --bind bindings (readKeys): a directory of key files, the static form or a
+// kubeconfig, or a file of KEY=value lines (KEY=@<file> for a value that is a file's contents).
 func bindingKeys(binds pairs) (map[string]map[string]string, error) {
 	out := map[string]map[string]string{}
 	for name, path := range binds {
-		keys, err := switchover.ReadKeys(path)
+		keys, err := readKeys(path)
 		if err != nil {
 			return nil, fmt.Errorf("--bind %s: %w", name, err)
 		}
 		out[name] = keys
+	}
+	return out, nil
+}
+
+// readKeys are a binding's keys: the files of a directory, or a file of KEY=value lines (KEY=@<file> for a value that
+// is a file's contents, relative to it).
+func readKeys(path string) (map[string]string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	if info.IsDir() {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(path, entry.Name()))
+			if err != nil {
+				return nil, err
+			}
+			out[entry.Name()] = string(data)
+		}
+		return out, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	for i, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || k == "" {
+			return nil, fmt.Errorf("%s, line %d is no KEY=value", path, i+1)
+		}
+		if _, taken := out[k]; taken {
+			return nil, fmt.Errorf("%s, line %d names %s again", path, i+1, k)
+		}
+		if file, ok := strings.CutPrefix(v, "@"); ok {
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(filepath.Dir(path), file)
+			}
+			content, err := os.ReadFile(file)
+			if err != nil {
+				return nil, err
+			}
+			v = string(content)
+		}
+		out[k] = v
 	}
 	return out, nil
 }

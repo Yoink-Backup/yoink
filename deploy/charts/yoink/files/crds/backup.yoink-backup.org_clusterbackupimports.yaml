@@ -3,7 +3,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    backup.yoink-backup.org/condition-types: Ready
     controller-gen.kubebuilder.io/version: v0.23.0
   name: clusterbackupimports.backup.yoink-backup.org
 spec:
@@ -33,7 +32,7 @@ spec:
       openAPIV3Schema:
         description: |-
           The right, for at most a day, to restore named data sets of another cluster's repositories into stores of this
-          cluster: a person creates it with their own identity when this cluster succeeds the other in a switchover. It names
+          cluster: a person creates it with their own identity when this cluster takes over the other's data. It names
           the other cluster's repositories, a Secret of the platform's namespace with a reader credential for them, a Secret
           with the decryption keys of the mapped namespaces only, and each pair of the other cluster's data set and this
           cluster's data set it may restore into. A Restore into a data set's store names it (spec.import); the broker serves

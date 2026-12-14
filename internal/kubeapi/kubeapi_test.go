@@ -191,7 +191,7 @@ func TestAPluginNeverGetsTheTerminal(t *testing.T) {
 		t.Fatalf("the plugin got %s and read %q", info, read)
 	}
 	always := map[string]string{KubeconfigKey: strings.Replace(srv.InteractiveKubeconfig(t, time.Minute, t.TempDir()), "interactiveMode: IfAvailable", "interactiveMode: Always", 1)}
-	if _, err := StepKeys(context.Background(), always); err == nil || !strings.Contains(err.Error(), "needs the terminal, which a switchover's prompts use") {
+	if _, err := StepKeys(context.Background(), always); err == nil || !strings.Contains(err.Error(), "needs the terminal, which the program's own output uses") {
 		t.Fatalf("a plugin that always needs the terminal: %v", err)
 	}
 }

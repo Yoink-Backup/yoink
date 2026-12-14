@@ -510,6 +510,17 @@ func isPointNotFound(err error) bool {
 	return isObjectNotFound(err) && errors.As(err, &status) && status.Status().Details.Kind == archive.RecoveryPointResource
 }
 
+// isObjectNotFound tells an object the cluster does not hold from a kind it does not serve, which answers NotFound
+// too: the API server names the missing object in the details.
+func isObjectNotFound(err error) bool {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details != nil && details.Name != ""
+}
+
 // pointGroup is the points of one data set in a list, newest first: one that exists links its page, one that no longer
 // exists the list of its points.
 type pointGroup struct {

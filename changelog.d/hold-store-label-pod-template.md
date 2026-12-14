@@ -1,1 +1,0 @@
-- The restore hold reads a store server's label `yoink-backup.org/store-server` from its pod template (a Pod's from its own labels), which every chart lets its user set, instead of the workload's own metadata.

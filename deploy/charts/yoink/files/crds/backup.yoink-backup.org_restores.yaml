@@ -3,7 +3,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    backup.yoink-backup.org/condition-types: Succeeded
     controller-gen.kubebuilder.io/version: v0.23.0
   name: restores.backup.yoink-backup.org
 spec:
@@ -246,13 +245,6 @@ spec:
                     maxLength: 71
                     pattern: ^sha256:[0-9a-f]{64}$
                     type: string
-                  replace:
-                    description: |-
-                      Whether the restore replaces what the DataSet's own store holds instead of requiring it empty: the procedure's
-                      into steps read it as $(restore.replace) and empty the store first, each in its own way. The coordinator takes it
-                      only in a cluster its chart declares a drill target (switchover.drillTarget) and only in a namespace the restore
-                      hold keeps (switchover.holdNamespaces); a switchover's rerun sets it.
-                    type: boolean
                 required:
                 - dataSet
                 - name

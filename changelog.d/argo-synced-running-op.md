@@ -1,1 +1,0 @@
-- The switchover action `argo-await-synced` with `--fail-on outOfSync` waits for an OutOfSync Application whose sync runs, a rollout in progress, instead of failing on it as drift.

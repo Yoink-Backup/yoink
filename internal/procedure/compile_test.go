@@ -134,7 +134,7 @@ func TestAStepOfADirectoryArtifactKnowsItIsOne(t *testing.T) {
 }
 
 // An into step reads the Restore that runs it as $(restore.namespace) and $(restore.name), which stay the same when a
-// person or a switchover makes a failed Restore anew, so a step can recognise what an earlier attempt of the same
+// person makes a failed Restore anew, so a step can recognise what an earlier attempt of the same
 // request wrote; no step of another phase reads them.
 func TestAnIntoStepReadsTheRestoresNamespaceAndName(t *testing.T) {
 	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)

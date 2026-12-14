@@ -96,8 +96,8 @@ and the command must name every binding of the profile.
 
 | Flag | For | Value |
 | --- | --- | --- |
-| `--bind <binding>=<file>` | A connection binding | A file of the binding's keys as `KEY=value` lines, with `KEY=@<file>` for a value of several lines such as a certificate, or a directory with one file per key: the forms `switchover run --bind` takes. The keys are those its binding format maps to variables, never the variables themselves |
-| `--bind <binding>=<file>` | A Kubernetes API binding (`kubernetes-api`) | The file may be a kubeconfig with an exec plugin, which the steps receive as a token valid now and renewed while they run ([cluster switchover](../switchover.md), "API bindings") |
+| `--bind <binding>=<file>` | A connection binding | A file of the binding's keys as `KEY=value` lines, with `KEY=@<file>` for a value of several lines such as a certificate, or a directory with one file per key. The keys are those its binding format maps to variables, never the variables themselves |
+| `--bind <binding>=<file>` | A Kubernetes API binding (`kubernetes-api`) | The file may be a kubeconfig with an exec plugin, which the steps receive as a token valid now and renewed while they run ([the binding format `kubernetes-api`](../../procedures/kubernetes-api/README.md)) |
 | `--value <binding>=<value>` | A scalar binding | The value |
 | `--network <name>` | | The engine network that reaches the endpoint |
 

@@ -76,8 +76,6 @@ retention. The console sends no credentials to Grafana.
 | A run | `/clusters/<cluster>/namespaces/<namespace>/runs/<name>`, `#step-<n>` opens one step |
 | Recovery points | `/points`, `?dataset=<name>` with a namespace for one data set's |
 | A recovery point | `/clusters/<cluster>/namespaces/<namespace>/datasets/<name>/points/<run>` |
-| Switchovers | `/switchovers`, `?cluster=<cluster>` for one cluster's |
-| A switchover | `/clusters/<cluster>/switchovers/<run ID>`, `#step-<phase>.<step>` for one step |
 
 Every filter is part of the page's URL, so a copied link shows its receiver the same scope, rows, order and choices.
 All times are UTC. Links from earlier versions (`/clusters/<cluster>/datasets`, `/restores`, `/runs/detail?…`) still
@@ -144,25 +142,11 @@ DataSet of that name protects the store the point was taken of. Otherwise it say
 and its DataSet comes back), another store, a DataSet that is not registered, or a point that records no store or no
 ID.
 
-### Switchovers
-
-**Switchovers** shows the record each [switchover](../switchover.md) run writes into its target cluster, its source
-cluster or both, while it runs and when a command ends ([The run's record](../switchover.md#the-runs-record)).
-Switchovers are cluster-scoped, so the namespace does not narrow the list.
-
-- **The list** shows each run once, newest first: its outcome, the step it is at while it runs or the steps that
-  failed, its clusters, and how long it took or has run so far. A run whose source and target both hold a copy shows
-  the copy written last and names both clusters.
-- **A run's page** shows every phase and step. While the run runs, it names the step the run is at, how long each
-  step ran or has run so far, and the time an action step may take. A record that says `Running` but that the run has
-  not written for two minutes shows as `Silent`: the command that ran it may have ended without a word, and
-  `switchover status` reads its journal.
-
 ## Live updates
 
 Every page updates from one server-sent event stream (`GET /events`) scoped like the page. For the stream the console
 watches the DataSets, Restores, Backups and the Jobs of their steps in that scope, with the person's token, from the
-versions the page was read at. The Switchovers pages also watch the Switchover records (`follow=switchovers`).
+versions the page was read at.
 
 - Without the stream for 5 s the scope bar says "Live updates interrupted · retrying" and relative times stop
   counting. On reconnect the page's script fetches the page again.
@@ -270,7 +254,6 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 | Events of a run or a data set | `list` on `events` in that namespace (`SelfSubjectAccessReview`); anyone else reads one sentence saying that the steps or the data set's status carry the same facts |
 | Recovery points | `list` on the archive API's `recoverypoints` |
 | A point's files as a download | `get` on `recoverypoints/download` in its namespace |
-| Switchovers | `list` on `switchovers` (or `get` on one) |
 | Sizes and quotas | Nothing further: they come from the DataSets' `status.storage` |
 
 Operators with namespace-only access can open a known namespace from the access prompt. Where a right is missing, an

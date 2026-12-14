@@ -32,7 +32,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-// Format is the binding format of a Kubernetes API, which a switchover plan's API bindings have.
+// Format is the binding format of a Kubernetes API.
 const Format = "kubernetes-api"
 
 // The keys of a binding of the format kubernetes-api.
@@ -387,15 +387,15 @@ type execCredential struct {
 }
 
 // run runs the plugin as client-go runs it, its arguments and environment and KUBERNETES_EXEC_INFO, but never on the
-// terminal: the program takes tokens while a step runs or a confirmation waits for the person's answer, so a plugin
-// that read the terminal would take that answer, and its prompts would interleave with the program's. It runs as not
+// terminal: the program takes tokens while a step runs, so a plugin that read the terminal would interleave its prompts
+// with the program's output. It runs as not
 // interactive with no standard input, and its standard error, such as a sign-in URL, on the program's, each line
 // marked as the plugin's. A plugin whose kubeconfig says it always needs the terminal is refused.
 func (c *credential) run(ctx context.Context) (string, time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, pluginTimeout)
 	defer cancel()
 	if c.exec.InteractiveMode == clientcmdapi.AlwaysExecInteractiveMode {
-		return "", time.Time{}, fmt.Errorf("the exec plugin %s needs the terminal, which a switchover's prompts use: "+
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s needs the terminal, which the program's own output uses: "+
 			"set its interactiveMode to IfAvailable or Never and have it sign in without the terminal (a browser or a device code), "+
 			"or give the binding as a token", c.exec.Command)
 	}
