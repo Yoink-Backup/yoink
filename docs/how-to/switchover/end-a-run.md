@@ -23,6 +23,7 @@ was retired, discarded, rolled back or abandoned does not run again.
 | `switchover retire` | The plan's `retire` steps, which remove the source, behind their own confirmation | After the run succeeded and was not rolled back; in `adopt` mode only once the run froze the source, so the source cannot act on what the target took over while the source is removed |
 | `switchover discard` | A `fresh` plan's `discard` steps, which remove the target instead, behind their own confirmation; the source was never touched | `fresh` mode, until the source is retired |
 | `switchover abandon` | No step: it gives back the run's Leases and closes the run | A run that cannot go on |
+| `switchover release-lease` | No step: it gives back the run's Leases and leaves the run open | A run that stops for now, or whose directory is gone |
 
 Each command takes the options of `switchover run`
 ([Commands](../../reference/switchover-plans.md#commands)).
@@ -116,6 +117,35 @@ rollback would run, which neither `run` nor `rollback` takes, and `discard` take
 4. Check with `switchover status --in <private dir>` that the run shows as `Abandoned`. `run`, `rollback`, `retire`
    and `discard` refuse the run from then on.
 
+## Give back a run's Leases
+
+A run's Leases expire 15 minutes after the last renewal of its last command (by default) ([What a run checks on the clusters](../../switchover.md#what-a-run-checks-on-the-clusters)).
+Give them back at once when another run must start sooner, or when the run's Leases come from a release before Leases
+expired, which never expire.
+
+- With the run's directory, give back every Lease its journal records. The run stays open, and its next command takes
+  the Leases again:
+
+    ```shell
+    yoink --offline switchover release-lease --plan <plan>.yaml --plan <actions>.yaml --in <private dir> \
+      --bind <binding>=<directory of key files>...
+    ```
+
+- Without it, as when the directory was deleted, give the run's ID and the API binding of each cluster:
+
+    ```shell
+    yoink --offline switchover release-lease --run <run ID> \
+      --bind <source binding>=<directory of key files> --bind <target binding>=<directory of key files>
+    ```
+
+    Each line names what it found: `gave back the Lease … of <holder>, renewed <time>`, `left the Lease … alone: <holder>
+    holds it`, or `no Lease`. A Lease another run holds stays. The run's ID is in the refusal of the next run
+    (`another switchover holds this cluster: <run ID> <person>`) and in the run's record.
+
+!!! warning
+    `--run` gives back the Lease even while a command of that run still runs elsewhere. That command then stops
+    before its next step, because its renewal finds the Lease gone. Use `--run` only for a run you know has ended.
+
 ## If it fails
 
 | What you see | Cause | Fix |
@@ -126,6 +156,8 @@ rollback would run, which neither `run` nor `rollback` takes, and `discard` take
 | `rollback` or `discard` says the run retired its source | Nothing is left to go back to | None: the target is all there is |
 | `discard` fails on a target that does not answer | No `goneWhen` check, or the check did not exit 0 | Wait until the target answers, or give the step a check that proves the cluster gone |
 | `abandon` keeps the run open and names a Lease it cannot give back | The cluster refuses, or its keys are not given | Run `abandon` again once it can, with `--bind` for that cluster |
+| A new run is refused: `another switchover holds this cluster` | Another run's Lease, renewed within its duration, or one without a duration | Wait until that run ends, or, once you know it has ended, give back its Lease with `release-lease` |
+| A command stops: `the run no longer holds the cluster's switchover Lease` | Another run took the Lease over after this command could not renew it for its duration, or a person gave it back | Find out which run holds the cluster now; resume this run only after that one ended |
 | `rollback` refuses a changed plan | The plan changed in a step whose undo the rollback would run | Roll back with the plan the run ran |
 
 ## Related

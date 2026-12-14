@@ -74,6 +74,10 @@ func drillTargetNames(cm map[string]any, namespace, cluster string) error {
 // attempt's actions through their undo, newest first, then takes reset, whose reset steps put the held stores back,
 // and the phases after it.
 func (e *Engine) Rerun(ctx context.Context) error {
+	return e.guarded(ctx, e.rerun)
+}
+
+func (e *Engine) rerun(ctx context.Context) error {
 	j := e.Journal
 	if err := rerunRefusal(e.o.Bundle, j); err != nil {
 		return err
@@ -99,7 +103,7 @@ func (e *Engine) Rerun(ctx context.Context) error {
 		return err
 	}
 	fmt.Fprintf(e.o.Out, "run %s: attempt %d on the target %s\n", j.ID, j.attempt(), spec.Target.Cluster)
-	return e.Run(ctx)
+	return e.run(ctx)
 }
 
 // RerunConfirmation is the confirmation point of a rerun, which --confirm gives ahead as rerun=<phrase>.

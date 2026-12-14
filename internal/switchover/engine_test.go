@@ -687,16 +687,18 @@ type leaseLog struct {
 	refusing bool
 }
 
-func (l *leaseLog) Take(_ context.Context, binding, _, _ string) error {
+func (l *leaseLog) Take(_ context.Context, binding, _, _ string) (string, error) {
 	if l.refusing {
-		return errors.New("read: connection reset by peer")
+		return "", errors.New("read: connection reset by peer")
 	}
 	if l.gone[binding] {
-		return errors.New("tls: failed to verify certificate")
+		return "", errors.New("tls: failed to verify certificate")
 	}
 	l.taken = append(l.taken, binding)
-	return nil
+	return "", nil
 }
+
+func (l *leaseLog) Renew(context.Context, string, string) error { return nil }
 
 func (l *leaseLog) Release(_ context.Context, binding, _ string) error {
 	if l.gone[binding] {

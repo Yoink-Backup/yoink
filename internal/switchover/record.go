@@ -165,9 +165,12 @@ func (e *Engine) noteRecord(now bool) {
 	}, now)
 }
 
-// Close writes what the run's record still waits for and stops writing it, waiting at most for the timeout: a
-// command calls it when it ends.
+// Close writes what the run's record still waits for and stops writing it, waiting at most for the timeout, and stops
+// renewing the run's leases: a command calls it when it ends.
 func (e *Engine) Close(timeout time.Duration) {
+	if e.beat != nil {
+		e.beat.close()
+	}
 	if e.live != nil {
 		e.live.close(timeout)
 	}

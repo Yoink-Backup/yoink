@@ -8,10 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,10 +23,10 @@ import (
 )
 
 // switchoverCommand runs one switchover command (internal/switchover): plan, run, rerun, status, rollback, retire,
-// discard or abandon.
+// discard, abandon or release-lease.
 func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usageError{errors.New("switchover needs a command: plan, run, rerun, status, rollback, retire, discard or abandon")}
+		return usageError{errors.New("switchover needs a command: plan, run, rerun, status, rollback, retire, discard, abandon or release-lease")}
 	}
 	switch args[0] {
 	case "plan":
@@ -33,6 +35,8 @@ func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 		return e.switchoverRun(ctx, args[0], args[1:])
 	case "status":
 		return e.switchoverStatus(args[1:])
+	case switchover.ReleaseLeaseCommand:
+		return e.switchoverReleaseLease(ctx, args[1:])
 	}
 	return usageError{fmt.Errorf("switchover has no command %q", args[0])}
 }
@@ -109,6 +113,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	engine := fs.String("engine", "", "podman, docker or kubernetes (the Pods of a namespace, for a program in a Pod: YOINK_ENGINE_CLAIM, YOINK_ENGINE_ROOT, YOINK_ENGINE_NODE); by default podman, else docker, on PATH")
 	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in steps the run has not done; for rollback and discard also in steps that completed and in failed actions with an undo")
 	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease that holds each cluster for the run; empty takes none")
+	leaseDuration := fs.Duration("lease-duration", switchover.DefaultLeaseDuration, "how long a Lease holds a cluster after the run's last renewal, which it renews every minute while a command runs; another run takes over a Lease not renewed for that long")
 	points := pairs{}
 	fs.Var(points, "point", "<namespace>/<data set>=<point>.tar: a point restored before (--offline restore), taken instead of fetching it (repeatable)")
 	identity := fs.String("identity", "", "a file with the escrowed key the points are fetched with; without it and --master the key is asked for")
@@ -127,6 +132,9 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	}
 	if *identity != "" && *master != "" {
 		return usageError{errors.New("choose either --identity or --master")}
+	}
+	if err := checkLeaseDuration(*leaseDuration); err != nil {
+		return err
 	}
 	b, err := switchover.Load(plans)
 	if err != nil {
@@ -168,7 +176,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	}
 	o.Procedures = steps
 	if *leaseNamespace != "" {
-		o.Leases = switchover.KubernetesLease{Namespace: *leaseNamespace, Now: now}
+		o.Leases = switchover.KubernetesLease{Namespace: *leaseNamespace, Duration: *leaseDuration, Now: now}
 	}
 	run, err := switchover.Open(o)
 	if err != nil {
@@ -202,6 +210,92 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	}
 	printFailures(e.Out, run.Failures())
 	return err
+}
+
+// checkLeaseDuration refuses a lease duration that does not span MinLeaseRenewals renewals, which would let another
+// run take over the Lease of a live run whose renewals failed a few times.
+func checkLeaseDuration(d time.Duration) error {
+	if least := switchover.MinLeaseRenewals * switchover.DefaultLeaseRenewEvery; d < least {
+		return usageError{fmt.Errorf("--lease-duration %s is below %s, %d renewals of a live run", d, least, switchover.MinLeaseRenewals)}
+	}
+	return nil
+}
+
+// switchoverReleaseLease gives back a run's leases without ending the run: with --in, those the run's journal records
+// (switchover.ReleaseLeases); with --run, for a run whose directory is gone, the Lease in each cluster given with
+// --bind that the run holds. A Lease another run holds is left alone and named.
+func (e *Env) switchoverReleaseLease(ctx context.Context, args []string) error {
+	fs := flagset.New("switchover release-lease", flag.ContinueOnError)
+	fs.SetOutput(e.Err)
+	var plans stringList
+	fs.Var(&plans, "plan", "with --in: a file of the run's plan, its actions, runtimes and binding formats (repeatable)")
+	in := fs.String("in", "", "the run's directory: give back every lease its journal records")
+	run := fs.String("run", "", "the ID of a run whose directory is gone: give back its Lease in each cluster given with --bind")
+	binds := pairs{}
+	fs.Var(binds, "bind", "<binding>=<directory of key files>: with --in a binding of the plan, with --run the API binding of a cluster (repeatable)")
+	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*in == "") == (*run == "") {
+		return usageError{errors.New("switchover release-lease needs either --plan <file> and --in <run directory>, or --run <run ID> and --bind <binding>=<directory>")}
+	}
+	now := e.Now
+	if now == nil {
+		now = time.Now
+	}
+	leases := switchover.KubernetesLease{Namespace: *leaseNamespace, Now: now}
+	if *run == "" {
+		if len(plans) == 0 {
+			return usageError{errors.New("switchover release-lease --in needs the run's --plan <file>")}
+		}
+		b, err := switchover.Load(plans)
+		if err != nil {
+			return err
+		}
+		r, err := switchover.Open(switchover.Options{
+			Bundle: b, Dir: *in, Build: e.Version, Bind: binds, Out: e.Out, Err: e.Err, Now: now, Command: switchover.ReleaseLeaseCommand, Leases: leases,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(e.Out, "run %s of the plan %s in %s\n", r.Journal.ID, b.Plan.Name, *in)
+		return r.ReleaseLeases(ctx)
+	}
+	if len(binds) == 0 {
+		return usageError{errors.New("switchover release-lease --run needs the clusters' API bindings: --bind <binding>=<directory>")}
+	}
+	var failed []string
+	for _, name := range slices.Sorted(maps.Keys(binds)) {
+		if err := releaseRunLease(ctx, e.Out, leases, name, binds[name], *run); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", name, err))
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("the leases of the run %s stay in the clusters of %s", *run, strings.Join(failed, "; "))
+	}
+	return nil
+}
+
+// releaseRunLease gives back the Lease in the cluster of one API binding if the run holds it, and says what it found.
+func releaseRunLease(ctx context.Context, out io.Writer, leases switchover.KubernetesLease, name, dir, run string) error {
+	held, err := leases.Held(ctx, dir)
+	switch {
+	case err != nil:
+		return err
+	case held == nil:
+		fmt.Fprintf(out, "%s: no Lease %s/%s\n", name, leases.Namespace, switchover.LeaseName)
+		return nil
+	case held.Run != run:
+		fmt.Fprintf(out, "%s: left the Lease %s/%s alone: %s holds it\n", name, leases.Namespace, switchover.LeaseName, held.Identity)
+		return nil
+	}
+	if err := leases.Release(ctx, dir, run); err != nil {
+		return err
+	}
+	renewed := "never renewed"
+	if !held.Renewed.IsZero() {
+		renewed = "renewed " + held.Renewed.UTC().Format(time.RFC3339)
+	}
+	fmt.Fprintf(out, "%s: gave back the Lease %s/%s of %s, %s\n", name, leases.Namespace, switchover.LeaseName, held.Identity, renewed)
+	return nil
 }
 
 // printFailures names every step the journal records as failed, with its error and its log.
