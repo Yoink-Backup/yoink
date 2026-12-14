@@ -32,11 +32,12 @@ as one archive and restored in dependency order into an empty API server.
       reads a newer archive from standard input and brings a cluster restored from an older one up to it, touching
       only objects that carry the policy's stamp with --run-id: a missing object is created, a changed one replaced
       with the point's content, and one the point no longer holds deleted. Writes a JSON report to standard output.
-  verify --report <file> [--expect-cold] [--stamp-check] [policy options]
+  verify --report <file> [--expect-cold] [--stamp-check] [--expect-classified] [policy options]
       reads the archive from standard input and checks that every object the report says the restore created exists with
       the archive's content (labels, annotations, data and spec; what the API server defaults may be added); with
-      --expect-cold that every restored object is paused, held and dormant as the policy wants, and with --stamp-check
-      that every created object keeps its stamp and no other field manager wrote it.
+      --expect-cold that every restored object is paused, held and dormant as the policy wants, with --stamp-check
+      that every created object keeps its stamp and no other field manager wrote it, and with --expect-classified that
+      a rule of the policy classes every object of the point; it names each object no rule classes on a line of its own.
   unpause [policy options]
       reads the archive from standard input and takes back what an adopt restore changed on the point's objects:
       pauses, holds and dormant workloads, set back to the values the objects record (FROZEN_KEY).
@@ -708,10 +709,11 @@ def owner_key(ref: dict[str, Any]) -> tuple[str, str]:
 @dataclass
 class Selector:
     """Which objects a rule means: every key given must match. resource is <group>/<resource> (core for the core
-    group), kind is <Kind> or <group>/<Kind>, owner is <group>/<Kind> of an owner reference; resource, namespace and
-    name are glob patterns; label and annotation are a key or key=value (or a list of them, each of which must hold);
-    field is <path>=<value>; ownerCategory is a category of an owner's kind; coveredByDataSet (true or false) whether a
-    DataSet of the point covers the object (mark_covered). A namespace pattern never matches a cluster-scoped object."""
+    group), kind is <Kind> or <group>/<Kind>, owner is <group>/<Kind> of an owner reference; resource, namespace,
+    name and owner are glob patterns (owner "*" matches any owner); label and annotation are a key or key=value (or a
+    list of them, each of which must hold); field is <path>=<value>; ownerCategory is a category of an owner's kind;
+    coveredByDataSet (true or false) whether a DataSet of the point covers the object (mark_covered). A namespace
+    pattern never matches a cluster-scoped object."""
 
     spec: dict[str, Any]
 
@@ -739,8 +741,9 @@ class Selector:
             "annotation": lambda v: all(has_pair(meta.get("annotations") or {}, x) for x in as_list(v)),
             "field": lambda v: self.field(item.obj, str(v)),
             "owner": lambda v: any(
-                "/".join(owner_key(o)).removeprefix("/") in (str(v), str(v).removeprefix(CORE + "/"))
+                fnmatch.fnmatchcase("/".join(owner_key(o)).removeprefix("/"), p)
                 for o in meta.get("ownerReferences") or []
+                for p in {str(v), str(v).removeprefix(CORE + "/")}
             ),
             "ownerCategory": lambda v: any(str(v) in categories.get(owner_key(o), []) for o in meta.get("ownerReferences") or []),
             "coveredByDataSet": lambda v: item.covered is v,
@@ -2266,6 +2269,7 @@ def command_line() -> argparse.ArgumentParser:
             command.add_argument("--report", required=True)
             command.add_argument("--expect-cold", action="store_true")
             command.add_argument("--stamp-check", action="store_true")
+            command.add_argument("--expect-classified", action="store_true")
         if name == "freeze":
             command.add_argument("--record", required=True)
             command.add_argument("--only", action="append", default=[])
@@ -2354,10 +2358,17 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
     elif args.command == "verify":
         report = json.loads(Path(args.report).read_text(encoding="utf-8"))
         # the objects as the restore transformed them, which the report names
-        selected = Selection.of(items, policy, args.mode, args.unmatched).items
-        problems = verify(api, selected, report, guards, expect_cold=args.expect_cold, stamp_check=args.stamp_check)
+        selection = Selection.of(items, policy, args.mode, args.unmatched)
+        problems = verify(api, selection.items, report, guards, expect_cold=args.expect_cold, stamp_check=args.stamp_check)
         if problems:
             raise SystemExit("; ".join(problems[:50]))
+        if args.expect_classified and (unmatched := selection.unmatched()):
+            # every one, one per line, so that each gets its rule
+            for ref in unmatched:
+                print(f"unmatched: {ref}", file=sys.stderr)
+            raise SystemExit(
+                f"{len(unmatched)} unmatched objects, which no rule of the policy classes: {', '.join(unmatched[:50])}"
+            )
         # what the restore restored: the objects it created and those it found existing, as its own count
         created = len(report.get("created", []))
         existing = len(report.get("existing", []))

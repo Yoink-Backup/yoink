@@ -1,0 +1,1 @@
+- The cluster state's policy selector `owner` takes a glob pattern, so that one rule classes what any controller owns (`"owner": "*"`).

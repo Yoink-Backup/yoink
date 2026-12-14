@@ -163,7 +163,7 @@ switchover plan's `procedure` step (`set`) sets them for one run.
 | `run` | `[]` | The run's ID, which the policy's stamp label carries on every object a restore creates |
 | `only` | `[]` | What a freeze changes (`--only <wave>`); everything when empty |
 | `waves` | `[]` | What a release takes back (`--wave <name>`); everything when empty |
-| `checks` | `[]` | The verify's further checks (`--expect-cold`, `--stamp-check`) |
+| `checks` | `[]` | The verify's further checks (`--expect-cold`, `--stamp-check`, `--expect-classified`) |
 | `expect` | `[--expect, disjoint]` | What `compare` expects of the external names |
 
 `policy`, `mode`, `unmatched` and `run` hold plain values: the steps put the options before them (`--policy <file>...`,
@@ -315,6 +315,11 @@ An object takes the class of the first rule that matches, in document order. An 
 `--unmatched fail` stops restore and reconcile before either writes anything and reports the unmatched objects, `skip`
 leaves them out and `carry` (the default) takes them.
 
+To keep a restore carrying what nobody classed yet while its restore tests find it, put `--expect-classified` into
+the parameter `checks`: the verify then fails when a rule classes no object of the point, and names each such object
+on its own line of its error output (`unmatched: <group>/<resource> <namespace>/<name>`), so that a rule for it can be
+written. A person's replay of a real restore can leave the check out with `--set 'checks=[]'`.
+
 A policy can classify transient records already present in an older point as `ephemeral`. Fresh and adopt restores
 omit that class by default and count it in the restore report. A mode can explicitly include it in its restore list.
 Capture exclusions still control which objects are written to new points.
@@ -362,7 +367,7 @@ A selector matches when every key it names matches:
 | `category` | A category of the object's resource, as the point's index records it |
 | `label`, `annotation` | A key, or `key=value`; a list where each must hold |
 | `field` | `<path>=<value>`, the path's names separated by dots |
-| `owner` | `<group>/<Kind>` of an owner reference |
+| `owner` | `<group>/<Kind>` of an owner reference, a glob pattern: `*` matches an object with any owner |
 | `ownerCategory` | A category of an owner's kind |
 | `coveredByDataSet` | `true` or `false`: whether a DataSet of the point covers the object, as its subject or as a claim of a subject StatefulSet's `volumeClaimTemplates`, so that its data set restores the data |
 
