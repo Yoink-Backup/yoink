@@ -1,0 +1,1 @@
+- The cluster state's verify takes `--expect-classified`, which fails a restore test whose point holds an object no policy rule classes and names each one.

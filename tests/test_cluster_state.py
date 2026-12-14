@@ -2102,3 +2102,55 @@ def test_private_restore_service_is_omitted_from_new_and_historical_points(
         restore(target, historical, *PAUSE)
         assert ("", "services", "app", "target") not in restored.objects
         assert ("", "services", "app", "application") in restored.objects
+
+
+def test_an_owner_selector_is_a_glob_pattern() -> None:
+    """A rule can class every object a controller owns, whichever kind owns it, without listing the kinds."""
+    policy = cs.Policy.load(
+        [
+            doc(
+                classes=[
+                    {"name": "binding", "match": [{"owner": "example.org/*"}]},
+                    {"name": "derived", "match": [{"owner": "*"}]},
+                    {"name": "carried", "match": [{"resource": "*"}]},
+                ]
+            )
+        ]
+    )
+
+    def owned_by(api_version: str, kind: str) -> Any:
+        refs = [{"apiVersion": api_version, "kind": kind, "name": "o", "uid": "u"}]
+        return item("", "configmaps", "ConfigMap", {"metadata": {"name": kind, "namespace": "app", "ownerReferences": refs}})
+
+    loose = item("", "configmaps", "ConfigMap", {"metadata": {"name": "loose", "namespace": "app"}})
+    assert policy.classify(owned_by("example.org/v1", "Bucket"), {}) == "binding"
+    assert policy.classify(owned_by("v1", "Pod"), {}) == "derived"
+    assert policy.classify(owned_by("apps/v1", "Deployment"), {}) == "derived"
+    assert policy.classify(loose, {}) == "carried"
+    # an exact owner matches as before
+    exact = cs.Policy.load([doc(classes=[{"name": "derived", "match": [{"owner": "core/Pod"}]}])])
+    assert exact.classify(owned_by("v1", "Pod"), {}) == "derived"
+    assert exact.classify(owned_by("apps/v1", "Deployment"), {}) == cs.UNMATCHED
+
+
+def test_verify_expect_classified_names_every_object_no_policy_rule_classes(
+    server: tuple[str, Store], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A restore carries the objects no rule classes; a restore test with --expect-classified fails on them and names
+    each one, so that a rule for it is written before a real restore needs one."""
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    policy = [*fresh_policy(tmp_path), "--mode", "fresh"]
+    for turl, _ in serve(Store(RESOURCES)):
+        report = restore(turl, archive, *policy)
+        assert "core/configmaps other/settings" in report["created"]
+        verify(turl, archive, report, tmp_path, *policy)
+        capsys.readouterr()
+        with pytest.raises(SystemExit, match=r"unmatched objects, which no rule of the policy classes"):
+            verify(turl, archive, report, tmp_path, *policy, "--expect-classified")
+        named = capsys.readouterr().err.splitlines()
+        assert "unmatched: core/configmaps other/settings" in named
+        assert "unmatched: core/namespaces other" in named
+        every = ["--policy-json", json.dumps(doc(classes=[{"name": "carried", "match": [{"resource": "*"}]}]))]
+        verify(turl, archive, report, tmp_path, *policy, *every, "--expect-classified")
