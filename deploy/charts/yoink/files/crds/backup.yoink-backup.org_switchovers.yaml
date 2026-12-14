@@ -31,9 +31,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Switchover is the record of one switchover run, which the run writes into its target cluster when it ends: its
-          phases and steps as they ran, who confirmed what, and its outcome, without any output marked secret. The console
-          lists it as it lists restores.
+          Switchover is the record of one switchover run, which the run writes while it runs and when it ends into its
+          target cluster, its source cluster or both (the plan's records): its phases and steps as they run, who confirmed
+          what, and its outcome, without any output marked secret. The console lists it as it lists restores.
         properties:
           apiVersion:
             description: |-
@@ -70,6 +70,10 @@ spec:
                 description: |-
                   How the run ended or stands: Running, Succeeded, Failed, Interrupted, Stopped (it ended at an earlier phase,
                   --until), RolledBack, Discarded, Abandoned, or Retired once its retire succeeded.
+                maxLength: 32
+                type: string
+              phase:
+                description: The phase the run is in, or the last one it took.
                 maxLength: 32
                 type: string
               phases:
@@ -123,6 +127,11 @@ spec:
                               type: object
                             maxItems: 4
                             type: array
+                          ended:
+                            description: When the step's latest attempt ended; unset
+                              while it runs.
+                            format: date-time
+                            type: string
                           error:
                             description: Why the step failed.
                             maxLength: 4096
@@ -138,10 +147,18 @@ spec:
                             description: Its plain outputs.
                             maxProperties: 16
                             type: object
+                          started:
+                            description: When the step's latest attempt started.
+                            format: date-time
+                            type: string
                           state:
                             description: How the step ended or stands, such as Succeeded,
                               Failed, Skipped, Undone or Interrupted.
                             maxLength: 32
+                            type: string
+                          timeout:
+                            description: 'How long the step may run before the run
+                              stops it: an action step''s timeout.'
                             type: string
                           type:
                             description: 'The step''s type: action, procedure, data,
@@ -175,6 +192,13 @@ spec:
                 description: The points the run took, by data set.
                 maxProperties: 256
                 type: object
+              recordedIn:
+                description: 'The cluster of the run this copy lies in: source or
+                  target. Both copies carry the same run.'
+                enum:
+                - source
+                - target
+                type: string
               runBy:
                 description: The person who ran it, as the workstation names them.
                 maxLength: 256
@@ -192,9 +216,21 @@ spec:
                 description: When the run started.
                 format: date-time
                 type: string
+              step:
+                description: The step that runs, or the last one the run reached,
+                  as <phase>.<step>.
+                maxLength: 97
+                type: string
               target:
                 description: The target cluster, as the plan names it.
                 maxLength: 63
+                type: string
+              updated:
+                description: |-
+                  When the run wrote this copy of its record. While a command of the run goes on, it writes the record on every
+                  change of a state and at least every 30 seconds, so a Running record whose time lies far back belongs to a
+                  command that no longer runs.
+                format: date-time
                 type: string
             required:
             - mode

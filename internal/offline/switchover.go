@@ -189,6 +189,8 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	default:
 		err = run.Run(ctx)
 	}
+	// the record's last copies go out, also after a signal: a console shows how the command left the run
+	run.Close(30 * time.Second)
 	fmt.Fprintf(e.Out, "run %s: %s\n", run.Journal.ID, run.Journal.Outcome)
 	// a step that succeeded with a reason to note, such as a restore that restored nothing, is named again at the end
 	for _, p := range run.Journal.Phases {

@@ -486,16 +486,6 @@ func apiKeys(t *testing.T) string {
 	return dir
 }
 
-type records struct{ written []*v1alpha2.Switchover }
-
-func (r *records) Write(_ context.Context, keys map[string]string, s *v1alpha2.Switchover) error {
-	if keys["server"] != "https://target.example.com" {
-		return errors.New("the record goes to another cluster")
-	}
-	r.written = append(r.written, s)
-	return nil
-}
-
 const retirePhases = `
     retire:
       steps:
@@ -505,7 +495,7 @@ const retirePhases = `
         - {name: remove-target, type: action, actionRef: touch, with: {what: discarded}, bind: {api: targetApi}}
 `
 
-// A run that ended writes its record into the target; retire and discard are commands of their own, each behind a
+// A run that ended has its record in the target; retire and discard are commands of their own, each behind a
 // built-in confirmation, retire only after the run succeeded and discard never after the source was retired.
 func TestRetireAndDiscardEndARunAndTheTargetGetsItsRecord(t *testing.T) {
 	plan := enginePlan + retirePhases
@@ -515,20 +505,24 @@ func TestRetireAndDiscardEndARunAndTheTargetGetsItsRecord(t *testing.T) {
 	if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Retire(context.Background()); err == nil || !strings.Contains(err.Error(), "has not succeeded") {
 		t.Fatalf("a retire before the run ended: %v", err)
 	}
-	if err := open(t, b, dir, f, p, given).Run(context.Background()); err != nil {
+	run := open(t, b, dir, f, p, given)
+	if err := run.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.written) != 1 || rec.written[0].Spec.Outcome != Succeeded || len(rec.written[0].Spec.Phases) != 5 || rec.written[0].Spec.RunBy != "a person" {
-		t.Fatalf("records %+v", rec.written)
+	run.Close(5 * time.Second)
+	if last := rec.last(t, RecordsTarget); last.Spec.Outcome != Succeeded || len(last.Spec.Phases) != 5 || last.Spec.RunBy != "a person" {
+		t.Fatalf("record %+v", last)
 	}
-	if c := rec.written[0].Spec.Phases[1].Steps[0].Confirmations; len(c) != 1 || c[0].By != "a person" {
+	if c := rec.last(t, RecordsTarget).Spec.Phases[1].Steps[0].Confirmations; len(c) != 1 || c[0].By != "a person" {
 		t.Fatalf("the record's confirmation %+v", c)
 	}
 	asked := len(p.asked)
-	if err := open(t, b, dir, f, p, given).Retire(context.Background()); err != nil {
+	retire := open(t, b, dir, f, p, given)
+	if err := retire.Retire(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.asked) != asked+1 || f.called("act retired") != 1 || rec.written[1].Spec.Outcome != "Retired" {
+	retire.Close(5 * time.Second)
+	if len(p.asked) != asked+1 || f.called("act retired") != 1 || rec.last(t, RecordsTarget).Spec.Outcome != "Retired" {
 		t.Fatalf("retire: asked %v, calls %v", p.asked, f.calls)
 	}
 	if err := open(t, b, dir, f, p, given).Discard(context.Background()); err == nil || !strings.Contains(err.Error(), "retired its source") {

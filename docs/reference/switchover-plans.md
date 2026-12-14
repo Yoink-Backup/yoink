@@ -475,6 +475,26 @@ The review reads a `CustomResourceDefinition` among the `--plan` files, else the
 | `RolledBack`, `Discarded`, `Abandoned` | run | Closed by that command; the run does not run again |
 | `Retired` | record | The run retired its source |
 
+### The run's record
+
+The run writes its journal, without what only the workstation needs, as a `Switchover` into the clusters the plan's
+`records` names ([The run's record](../switchover.md#the-runs-record)):
+
+| `records` | Where the record goes |
+| --- | --- |
+| `both` (default) | The target and the source, each once the run has its API binding |
+| `target` | The target only; the plan needs `target.apiBinding` |
+| `source` | The source only; the plan needs `source.apiBinding` |
+
+| Field of the record | What it holds |
+| --- | --- |
+| `phase`, `step` | The phase and the step (`<phase>.<step>`) the run is at, or reached last |
+| `updated` | When the run wrote this copy: on every change of a state, and every 20 to 30 seconds while a command goes on and nothing changes |
+| `recordedIn` | `source` or `target`: the cluster this copy lies in |
+| `started`, `ended`, of a step | The start and end of the step's latest attempt |
+| `timeout`, of a step | How long an action step may run |
+
+
 ### What a resumed run does with a step
 
 | The step | On resume |

@@ -20,7 +20,7 @@ resources, so the program knows none of the tools the steps drive.
 | --- | --- |
 | `SwitchoverPlan` | One switchover: mode, source, target, repositories, bindings, object policy, data mapping and the steps of each phase |
 | `SwitchoverAction` | One reusable step: a runtime, a command, its parameters, the bindings it needs, its outputs, and optionally `check` and `undo` |
-| `Switchover` | The record of one run, which the run writes into the target when it succeeds, is rolled back or retires its source: the run's phases and steps, who confirmed what, and the outcome |
+| `Switchover` | The record of one run, which the run writes while it runs and when a command ends, into the target, the source or both: the run's phases and steps with their times, who confirmed what, and the outcome |
 
 The program reads the plan and the actions from files (a rendered chart, the output of `kubectl get -o yaml`, a
 directory of manifests); applying them to a cluster only has its API server validate them.
@@ -144,10 +144,26 @@ such as a policy that missed objects, and resume or roll back the same run. A ch
 refused, because a resume and a rollback act on what the run recorded
 ([A changed plan](reference/switchover-plans.md#a-changed-plan)).
 
-When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
-ID, into the target with the target's API binding, so the target's console lists it under
-[**Switchovers**](reference/web-status-and-api.md). A target without the kind gets no record; the journal stays the
-run's record.
+## The run's record
+
+The journal lies on the workstation that runs the switchover, where nobody else sees it. So the run also writes its
+record, a `Switchover` named after the run's ID, into the clusters, where the console shows it under
+[**Switchovers**](reference/web-status-and-api.md#switchovers):
+
+- **While it runs.** The run writes the record whenever a state changes: a step starts or ends, a phase ends, a person
+  confirms, the run ends. While nothing changes, it writes the record again every 20 to 30 seconds. The record holds the phase and the step the run is at, each step's state, its start and end, the time an action step
+  may take (its `timeout`) and the reason of a failure. A record that says `Running` but that the run has not written
+  for minutes belongs to a command that ended without a word, such as a stopped program.
+- **Into the source and the target.** The plan's `records` says where: `target`, `source` or `both`, the default.
+  Each copy goes through that cluster's API binding, and a cluster whose binding the run does not have, or not yet,
+  gets none: a target gets its copy once the step that provides its binding has run. The source's copy keeps the run's
+  history after a `discard` removes the target, as after a drill. A console that shows both clusters lists the run
+  once, from the copy written last.
+- **Never in the way.** A copy that cannot be written, because the cluster does not answer, refuses the write or does
+  not serve the kind, never fails or slows the run. The run says why once, and tries again with its next write. The
+  journal stays the run's full record.
+
+The record holds no output marked secret, as the journal holds none.
 
 The journal also records each Yoink! build that ran the run's commands. A hosting that deploys the target's platform
 from a pin can hold the target on that build while the run lasts.

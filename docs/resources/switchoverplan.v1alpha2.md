@@ -371,6 +371,7 @@ The switchover: its mode, its source and target clusters, the repositories of th
 | `spec.phases.verify.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.verify.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.verify.steps[].with` | map of any | The action's parameters. |
+| `spec.records` | string | Where the run writes its Switchover record while it runs and when it ends: into the target, into the source, or into both (the default). Each copy goes through that cluster's API binding; a cluster whose binding the run does not have, or not yet, gets none. A copy in the source keeps the run's history after its target is removed. One of `target`, `source`, `both`. |
 | `spec.repositories` | list of object | Where the source's points lie, as an offline restore takes them. Required. |
 | `spec.repositories[].bucket` | string | &lt;region&gt;/&lt;bucket&gt; of the points. Required. |
 | `spec.repositories[].endpoint` | string | The store's base URL. |
