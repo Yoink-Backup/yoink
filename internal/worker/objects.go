@@ -39,7 +39,7 @@ func (j *Job) read(ctx context.Context, g store.Grant, m *partRead) ([]byte, err
 		return nil, fmt.Errorf("object storage answered %d", resp.StatusCode)
 	}
 	answered := time.Now()
-	data, err := store.ReadLimited(resp.Body, repository.PartSize+1<<20)
+	data, err := store.ReadResponse(resp, repository.PartSize+1<<20)
 	if m != nil && err == nil {
 		m.body, m.proto, m.bytes = time.Since(answered), resp.Proto, int64(len(data))
 	}

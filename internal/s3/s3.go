@@ -347,7 +347,7 @@ func (c *Client) GetIfMatch(ctx context.Context, bucket, key, tag string, limit 
 	if resp.StatusCode/100 != 2 {
 		return nil, errorOf("GetObject", bucket, "get "+key, resp)
 	}
-	return store.ReadLimited(resp.Body, limit)
+	return store.ReadResponse(resp, limit)
 }
 
 // Head reads an object's metadata: its headers, among them its lock.

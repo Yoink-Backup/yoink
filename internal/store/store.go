@@ -355,6 +355,29 @@ func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// ReadResponse reads an answer's body of at most limit bytes: one of a known length (Content-Length) into one buffer of
+// that length, which a buffer that grew by doubling allocated and cleared about twice, and fails on a body longer or
+// shorter than announced; one of unknown length as ReadLimited does, and so one of length 0, which a RoundTripper that
+// builds its own answer leaves unset.
+func ReadResponse(resp *http.Response, limit int64) ([]byte, error) {
+	n := resp.ContentLength
+	if n <= 0 {
+		return ReadLimited(resp.Body, limit)
+	}
+	if n > limit {
+		return nil, fmt.Errorf("the object is larger than %d bytes", limit)
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(resp.Body, data); err != nil {
+		return nil, err
+	}
+	var more [1]byte
+	if k, _ := io.ReadFull(resp.Body, more[:]); k > 0 {
+		return nil, fmt.Errorf("the object is longer than its announced %d bytes", n)
+	}
+	return data, nil
+}
+
 // Send performs a grant with body: the holder's side of a grant, which needs no key.
 func Send(ctx context.Context, client *http.Client, g Grant, body []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, g.Method, g.URL, bytes.NewReader(body))

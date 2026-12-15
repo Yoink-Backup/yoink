@@ -295,7 +295,7 @@ func (b *Bucket) Get(ctx context.Context, key, version, tag string, limit int64)
 	if resp.StatusCode/100 != 2 {
 		return nil, errorOf("get "+key, resp)
 	}
-	return store.ReadLimited(resp.Body, limit)
+	return store.ReadResponse(resp, limit)
 }
 
 // GetRange reads length bytes of an object (a generation of it) from offset, fewer at its end, in a request of its own.
@@ -312,7 +312,7 @@ func (b *Bucket) GetRange(ctx context.Context, key, version string, offset, leng
 	if resp.StatusCode != http.StatusPartialContent {
 		return nil, errorOf("get "+key, resp)
 	}
-	return store.ReadLimited(resp.Body, length)
+	return store.ReadResponse(resp, length)
 }
 
 // OpenChecked streams an object's live generation with its length; the XML API keeps no SHA-256 of it, so the checksum
@@ -510,7 +510,7 @@ func (b *Bucket) list(ctx context.Context, query url.Values, page func(listResul
 			resp.Body.Close()
 			return err
 		}
-		body, err := store.ReadLimited(resp.Body, 64<<20)
+		body, err := store.ReadResponse(resp, 64<<20)
 		resp.Body.Close()
 		if err != nil {
 			return err

@@ -91,7 +91,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, out
 		return (unreached(err) || repeatable[path]) && ctx.Err() == nil, fmt.Errorf("the broker: %w", err)
 	}
 	defer resp.Body.Close()
-	data, err := store.ReadLimited(resp.Body, limit)
+	data, err := store.ReadResponse(resp, limit)
 	if err != nil {
 		return false, fmt.Errorf("the broker's answer: %w", err)
 	}

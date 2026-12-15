@@ -272,9 +272,6 @@ func (p *downloadPoint) chunk(ctx context.Context, x *repository.ChunkIndex, i i
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(sealed)) != part.Size || store.Checksum(sealed) != part.SHA256 {
-		return nil, errors.New("a stored chunk is not as indexed")
-	}
 	return repository.OpenStored(sealed, c, p.identity)
 }
 

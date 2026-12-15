@@ -188,6 +188,9 @@ func serveOne(ctx context.Context, dir, id string, h Handler) {
 		f, err = openPipe(met, filepath.Join(dir, id+".pipe"), flag)
 		cancel()
 	}
+	if err == nil {
+		growPipe(f)
+	}
 	if err != nil {
 		// the step that asked may be gone; a result tells one that is not
 		_ = writeResult(dir, id, Result{Error: err.Error()})
@@ -273,3 +276,20 @@ func openPipe(ctx context.Context, name string, flag int) (*os.File, error) {
 }
 
 var _ Endpoint = Dir("")
+
+// PipeBuffer is the buffer a stream server asks of each stream's pipe: a chunk of the repository is about 1 MiB, and
+// the kernel's default of 64 KiB had the server and the step take turns at every 64 KiB, a write and a wakeup each.
+const PipeBuffer = 1 << 20
+
+// fSetPipeSize is Linux's fcntl F_SETPIPE_SZ, which package syscall does not name.
+const fSetPipeSize = 1031
+
+// growPipe asks the kernel for a pipe buffer of PipeBuffer bytes; a pipe keeps its buffer where the kernel refuses,
+// e.g. over /proc/sys/fs/pipe-max-size, which only slows the stream.
+func growPipe(f *os.File) {
+	if c, err := f.SyscallConn(); err == nil {
+		_ = c.Control(func(fd uintptr) {
+			_, _, _ = syscall.Syscall(syscall.SYS_FCNTL, fd, fSetPipeSize, PipeBuffer)
+		})
+	}
+}

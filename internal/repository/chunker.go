@@ -78,16 +78,18 @@ func (c *Chunker) Next() ([]byte, error) {
 	return chunk, nil
 }
 
-// fill reads until a whole largest chunk lies in the buffer or the stream ends.
+// fill reads until a whole largest chunk lies in the buffer or the stream ends. It moves the unread bytes to the
+// buffer's start only once a largest chunk no longer fits behind them, about once per largest chunk read: moving them
+// before every chunk moved most of a largest chunk per chunk, seven times the stream at the average chunk.
 func (c *Chunker) fill() error {
 	if c.end-c.start >= MaxChunk || c.eof {
 		return nil
 	}
-	if c.start > 0 {
+	if c.start > len(c.buf)-MaxChunk {
 		c.end = copy(c.buf, c.buf[c.start:c.end])
 		c.start = 0
 	}
-	for c.end < MaxChunk && !c.eof {
+	for c.end-c.start < MaxChunk && !c.eof {
 		n, err := c.r.Read(c.buf[c.end:])
 		c.end += n
 		switch {

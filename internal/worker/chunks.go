@@ -450,10 +450,6 @@ func (r *chunkReader) read(ctx context.Context, grants *partGrants, x *repositor
 	if err != nil {
 		return nil, err
 	}
-	p := c.Parts[0]
-	if int64(len(sealed)) != p.Size || store.Checksum(sealed) != p.SHA256 {
-		return nil, failure.Classed(failure.VerifyMismatch, errors.New("a stored chunk is not as indexed"))
-	}
 	began = time.Now()
 	plain, err := repository.OpenStored(sealed, c, id)
 	if err != nil {

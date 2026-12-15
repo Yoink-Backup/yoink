@@ -266,3 +266,49 @@ func TestExpandPassesAPointSealedBeforeChunkingWhole(t *testing.T) {
 		t.Fatal("a point whose manifest names a chunk index expanded without one")
 	}
 }
+
+// pipeReads reads r in reads of at most n bytes, as a pipe of an n-byte buffer answers.
+type pipeReads struct {
+	r io.Reader
+	n int
+}
+
+func (p pipeReads) Read(b []byte) (int, error) { return p.r.Read(b[:min(len(b), p.n)]) }
+
+// The boundaries depend on the bytes alone, not on how the reads of the stream fall: a capture's pipe answers reads of
+// its buffer's size, a file's whole reads.
+func TestTheChunksDoNotDependOnTheReadSizes(t *testing.T) {
+	data := randomBytes(5, 40<<20)
+	want := chunks(t, data, []byte("key"))
+	for _, n := range []int{4 << 10, 64 << 10, 1 << 20, 3<<20 + 7} {
+		c := NewChunker(pipeReads{bytes.NewReader(data), n}, []byte("key"))
+		for i := 0; ; i++ {
+			chunk, err := c.Next()
+			if errors.Is(err, io.EOF) {
+				if i != len(want) {
+					t.Fatalf("reads of %d bytes: %d chunks, want %d", n, i, len(want))
+				}
+				break
+			}
+			if err != nil || i >= len(want) || !bytes.Equal(chunk, want[i]) {
+				t.Fatalf("reads of %d bytes: chunk %d differs (%v)", n, i, err)
+			}
+		}
+	}
+}
+
+// BenchmarkChunking cuts a stream read as a capture's pipe answers it, in reads of 1 MiB. Its MB/s are of the stream.
+func BenchmarkChunking(b *testing.B) {
+	data := randomBytes(6, 64<<20)
+	b.SetBytes(int64(len(data)))
+	for b.Loop() {
+		c := NewChunker(pipeReads{bytes.NewReader(data), 1 << 20}, []byte("key"))
+		for {
+			if _, err := c.Next(); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}
