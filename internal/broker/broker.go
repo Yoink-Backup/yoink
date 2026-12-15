@@ -107,6 +107,8 @@ type Server struct {
 	downloadBytes *metrics.Family
 	refused       *metrics.Family
 	verdicts      verdicts
+	// points keeps the references of the points /v1/objects was asked about last (pointrefs.go)
+	points pointRefsCache
 }
 
 // Register adds the broker's metrics to a registry.

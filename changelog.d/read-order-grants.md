@@ -1,0 +1,1 @@
+- A restore asks the broker for its chunks' read grants in the order it reads them and asks for the next batch before the current one runs out, without holding back other reads during the call, and the broker reads a point's manifest once for a fetch's many grant requests, so a directory restore no longer waits seconds for its grants.

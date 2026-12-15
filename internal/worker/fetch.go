@@ -72,17 +72,24 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 			return Fetched{}, err
 		}
 	}
-	chunks := &chunkReader{job: j, point: in.Point}
+	// the fetch reads the files it writes or checks one after the other, each file's chunks in its order
+	var order []int
+	for _, f := range x.Files {
+		if !procedure.IsStreamed(streamed, "/point/"+f.Path) || in.VerifyArtifacts {
+			order = append(order, f.Chunks...)
+		}
+	}
+	read := (&chunkReader{job: j, point: in.Point}).reader(ctx, x, order)
 	for _, f := range x.Files {
 		if procedure.IsStreamed(streamed, "/point/"+f.Path) {
 			if in.VerifyArtifacts {
-				if err := verifyArtifact(ctx, x, f, chunks.read); err != nil {
+				if err := verifyArtifact(ctx, x, f, read); err != nil {
 					return Fetched{}, fmt.Errorf("%s: %w", f.Path, err)
 				}
 			}
 			continue
 		}
-		if err := writePointFile(ctx, dir, x, f, chunks.read); err != nil {
+		if err := writePointFile(ctx, dir, x, f, read); err != nil {
 			return Fetched{}, fmt.Errorf("%s: %w", f.Path, err)
 		}
 	}

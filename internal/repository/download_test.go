@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -311,5 +314,54 @@ func TestADownloadTimesEachChunksDecompression(t *testing.T) {
 	}
 	if n := timed.Load(); n != int64(len(x.Files[0].Chunks)) {
 		t.Fatalf("timed %d decompressions of %d chunks", n, len(x.Files[0].Chunks))
+	}
+}
+
+// A download names the chunks it reads in the order it reads them: a directory's in its files' path order, whatever
+// the index's order, and a range's those that hold its bytes only.
+func TestADownloadNamesItsChunksInTheOrderItReadsThem(t *testing.T) {
+	files := map[string][]byte{}
+	var names []string
+	for i := range 12 {
+		name := "repository/" + strconv.Itoa(100+i)
+		files[name] = randomBytes(uint64(i+1), 4096)
+		names = append([]string{name}, names...) // chunked in the reverse of the path order
+	}
+	archive, checks, stored := chunkedPoint(t, files, names)
+	x := indexOf(t, archive, checks)
+	target, err := DirectoryDownload(x, "repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []int
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		for _, f := range x.Files {
+			if f.Path == name {
+				want = append(want, f.Chunks...)
+			}
+		}
+	}
+	if got := target.Chunks(x, 0, target.Size); !slices.Equal(got, want) || slices.IsSorted(got) {
+		t.Fatalf("the directory's download reads chunks %v, want %v in its files' path order", got, want)
+	}
+	var mu sync.Mutex
+	read := map[int]int{}
+	counted := func(ctx context.Context, x *ChunkIndex, i int) ([]byte, error) {
+		mu.Lock()
+		read[i]++
+		mu.Unlock()
+		return readStored(stored)(ctx, x, i)
+	}
+	offset, length := target.Size/3, target.Size/4
+	readRange(t, target, x, counted, offset, length)
+	named := map[int]int{}
+	for _, i := range target.Chunks(x, offset, length) {
+		named[i]++
+	}
+	if !maps.Equal(named, read) || len(named) == 0 || len(named) == len(want) {
+		t.Fatalf("a range read chunks %v, its download names %v", read, named)
+	}
+	if got := target.Chunks(x, target.Size, 10); got != nil {
+		t.Fatalf("a range past the end names chunks %v", got)
 	}
 }

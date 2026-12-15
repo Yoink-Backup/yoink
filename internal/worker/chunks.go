@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"filippo.io/age"
@@ -395,26 +396,45 @@ func (s *chunkStore) storeBatch(batch []pendingChunk) ([]repository.Chunk, error
 	return chunks, nil
 }
 
-// chunkReader reads a fetched point's chunks with read grants the broker issues for the point, a batch at a time
-// (partGrants), renewed before they expire.
+// chunkReader reads a fetched point's chunks with read grants the broker issues for the point, a batch at a time in the
+// order each download reads them (partGrants), renewed before they expire.
 type chunkReader struct {
 	job   *Job
 	point string
-	once  sync.Once
-	reads *partGrants
 	// stats, when set, counts each read (readstats.go)
 	stats *readStats
+	// grantWaits counts the reads that waited for a broker call for their grant
+	grantWaits atomic.Int64
 }
 
-// read is a repository.ChunkReader.
-func (r *chunkReader) read(ctx context.Context, x *repository.ChunkIndex, i int) ([]byte, error) {
+// write writes download d of the point's index x to w, each chunk checked, with the grants of its chunks asked for in
+// the order it reads them.
+func (r *chunkReader) write(ctx context.Context, w io.Writer, x *repository.ChunkIndex, d *repository.Download) (int64, error) {
+	return d.WriteRange(ctx, w, x, r.reader(ctx, x, d.Chunks(x, 0, d.Size)), 0, d.Size)
+}
+
+// reader reads the index x's chunks with grants asked for in order, the order in which it reads them, until ctx ends.
+func (r *chunkReader) reader(ctx context.Context, x *repository.ChunkIndex, order []int) repository.ChunkReader {
+	objects := make([]repository.StoredObject, len(order))
+	for k, i := range order {
+		objects[k] = x.Chunks[i].Object()
+	}
+	grants := r.job.newPartGrants(ctx, r.point, objects)
+	grants.waits = &r.grantWaits
+	return func(ctx context.Context, x *repository.ChunkIndex, i int) ([]byte, error) {
+		return r.read(ctx, grants, x, i)
+	}
+}
+
+// read reads chunk i of the index x with its grant from grants.
+func (r *chunkReader) read(ctx context.Context, grants *partGrants, x *repository.ChunkIndex, i int) ([]byte, error) {
 	c := x.Chunks[i]
 	var m *partRead
 	if r.stats != nil {
 		m = &partRead{}
 	}
 	began := time.Now()
-	g, id, err := r.grant(ctx, x, i)
+	g, id, err := grants.grant(ctx, c.Object(), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -444,10 +464,4 @@ func (r *chunkReader) read(ctx context.Context, x *repository.ChunkIndex, i int)
 		r.stats.read(*m)
 	}
 	return plain, nil
-}
-
-// grant is chunk i's grant and the identity that opens it, from the point's batches of grants in the index's order.
-func (r *chunkReader) grant(ctx context.Context, x *repository.ChunkIndex, i int) (store.Grant, *age.X25519Identity, error) {
-	r.once.Do(func() { r.reads = r.job.newPartGrants(r.point, x.Objects()) })
-	return r.reads.grant(ctx, x.Chunks[i].Object(), 0)
 }
