@@ -508,10 +508,12 @@ var (
 	}
 	// TransferResources bound the platform's seal, stream and fetch workers, which stream a point between the run
 	// volume and the broker, unless the coordinator names others (Runner.TransferResources): each holds its point's chunk
-	// index, so a data set of many chunks needs more memory.
+	// index, so a data set of many chunks needs more memory, and a restore stream's server spends about 10 ms of CPU on
+	// each MB it serves, so its CPU limit bounds the stream's rate: about 100 MB/s at one CPU, as much as a step's
+	// default.
 	TransferResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("512Mi")},
 	}
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{

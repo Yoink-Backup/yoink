@@ -57,6 +57,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
 	transferMemory := fs.String("transfer-memory", "", "memory limit of the seal, stream and fetch workers' containers, a quantity such as 2Gi, at least their request; "+
 		"each holds its point's chunk index, and its Go soft limit is nine tenths of this. Empty: "+coordinator.TransferResources.Limits.Memory().String())
+	transferCPU := fs.String("transfer-cpu", "", "CPU limit of the seal, stream and fetch workers' containers, a quantity such as 2 or 1500m, at least their request; "+
+		"a restore stream's server spends about 10 ms of CPU on each MB it serves, so its limit bounds the stream's rate. Empty: "+coordinator.TransferResources.Limits.Cpu().String())
 	placement := fs.Duration("placement-deadline", coordinator.DefaultPlacementDeadline, "how long a run's stream server and the step Pods beside it may stay unschedulable before the server moves or the run fails")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
@@ -75,7 +77,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || *placement <= 0 || fs.NArg() != 0 {
 		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
 	}
-	transfer, err := TransferResources(*transferMemory)
+	transfer, err := TransferResources(*transferMemory, *transferCPU)
 	if err != nil {
 		return err
 	}
@@ -527,20 +529,26 @@ func tokenClaims(file string) (jwtClaims, error) {
 	return claims, json.Unmarshal(payload, &claims)
 }
 
-// TransferResources are the seal, stream and fetch workers' bounds with the memory limit memory (--transfer-memory):
-// coordinator.TransferResources when it is empty. A limit below the workers' memory request is refused.
-func TransferResources(memory string) (core.ResourceRequirements, error) {
+// TransferResources are the seal, stream and fetch workers' bounds with the memory limit memory (--transfer-memory)
+// and the CPU limit cpu (--transfer-cpu): coordinator.TransferResources' for one that is empty. A limit below the
+// workers' request is refused.
+func TransferResources(memory, cpu string) (core.ResourceRequirements, error) {
 	out := *coordinator.TransferResources.DeepCopy()
-	if memory == "" {
-		return out, nil
+	for _, l := range []struct {
+		flag, value string
+		name        core.ResourceName
+	}{{"--transfer-memory", memory, core.ResourceMemory}, {"--transfer-cpu", cpu, core.ResourceCPU}} {
+		if l.value == "" {
+			continue
+		}
+		limit, err := resource.ParseQuantity(l.value)
+		if err != nil {
+			return core.ResourceRequirements{}, fmt.Errorf("%s: %w", l.flag, err)
+		}
+		if request := out.Requests[l.name]; limit.Cmp(request) < 0 {
+			return core.ResourceRequirements{}, fmt.Errorf("%s %s is below the workers' %s request %s", l.flag, l.value, l.name, request.String())
+		}
+		out.Limits[l.name] = limit
 	}
-	limit, err := resource.ParseQuantity(memory)
-	if err != nil {
-		return core.ResourceRequirements{}, fmt.Errorf("--transfer-memory: %w", err)
-	}
-	if limit.Cmp(*out.Requests.Memory()) < 0 {
-		return core.ResourceRequirements{}, fmt.Errorf("--transfer-memory %s is below the workers' memory request %s", memory, out.Requests.Memory())
-	}
-	out.Limits[core.ResourceMemory] = limit
 	return out, nil
 }
