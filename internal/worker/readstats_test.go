@@ -348,7 +348,8 @@ func TestARestoresReadsAheadAreConcurrentThroughTheWorkersClient(t *testing.T) {
 	for _, protocol := range []string{"h2", "http/1.1"} {
 		t.Run(protocol, func(t *testing.T) {
 			const chunks = 4 * repository.ReadAheadChunks
-			p := newReadPoint(t, chunks, 16<<10, 100*time.Millisecond, protocol)
+			// each read takes long enough that every read ahead starts before the first ends, also on a loaded runner
+			p := newReadPoint(t, chunks, 16<<10, time.Second, protocol)
 			stats := newReadStats(time.Now())
 			p.serve(t, p.job(t, objectClient(t, p.objs.Server), nil), stats, io.Discard)
 			sum := stats.take(time.Now())
