@@ -191,6 +191,19 @@ func checkReadBack(t *testing.T, p *platform, point string, bodies map[string][]
 	stopServe := serving(t, func(ctx context.Context) error {
 		return fetch.ServeRestore(ctx, point, restoring.path("streams"))
 	})
+	// the listing a restore step's runner asks first: each file's path, size and SHA-256 as the point records them
+	l, err := stream.Dir(restoring.path("streams")).Open(t.Context(), stream.Request{Direction: stream.Listing, Path: "/point/repository", Directory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed dirtar.Listing
+	if err := json.NewDecoder(l).Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	if lr, ok, err := l.Result(t.Context()); err != nil || !ok || lr.Err() != nil {
+		t.Fatalf("the listing stream: %+v %v %v", lr, ok, err)
+	}
 	s, err := stream.Dir(restoring.path("streams")).Open(t.Context(), stream.Request{Direction: stream.Restore, Path: "/point/repository", Directory: true})
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +231,9 @@ func checkReadBack(t *testing.T, p *platform, point string, bodies map[string][]
 	}
 	if !bytes.Equal(got.Bytes(), want.Bytes()) || r.Bytes != int64(want.Len()) || r.Digest != dirtar.ListingDigest(files) {
 		t.Fatalf("the read-back differs: %d bytes, want %d; result %+v", got.Len(), want.Len(), r)
+	}
+	if fmt.Sprint(listed.Files) != fmt.Sprint(files) {
+		t.Fatalf("the fetch listed %v, want %v", listed.Files, files)
 	}
 }
 

@@ -1,0 +1,1 @@
+- A step that reads a directory artifact gets the listing of its files (each file's path, size and SHA-256) in the read-only file `YOINK_STDIN_LISTING` names, which its runner checked against the point's record before the program starts, so a program may compare its own record of a file's SHA-256 with it instead of hashing the file again.

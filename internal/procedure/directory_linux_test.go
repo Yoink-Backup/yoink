@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,6 +64,30 @@ func directoryFixture(command string) {
 		if strings.Join(names, ",") != "index.json=body of index.json,objects/b=body of objects/b" {
 			os.Exit(24)
 		}
+	case "listed-act":
+		// trusts the listing YOINK_STDIN_LISTING names for its files' SHA-256 instead of hashing them, reads its input to
+		// its end, then acts on it
+		path := os.Getenv("YOINK_STDIN_LISTING")
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm()&0o222 != 0 {
+			os.Exit(25)
+		}
+		raw, _ := os.ReadFile(path)
+		var listed dirtar.Listing
+		if json.Unmarshal(raw, &listed) != nil || len(listed.Files) != 2 || listed.Files[0].Path != "index.json" {
+			os.Exit(26)
+		}
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			os.Exit(18)
+		}
+		if err := os.WriteFile("acted", nil, 0o600); err != nil {
+			os.Exit(16)
+		}
+	case "unlisted":
+		if _, ok := os.LookupEnv("YOINK_STDIN_LISTING"); ok {
+			os.Exit(27)
+		}
+		_, _ = io.Copy(io.Discard, os.Stdin)
 	default:
 		os.Exit(13)
 	}
@@ -161,6 +186,9 @@ func TestARestoreStepReadsADirectoryAsItsReadBackCheckedAgainstTheListing(t *tes
 	}
 	var asked stream.Request
 	fetch := serveStreams(t, func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		if req.Direction == stream.Listing {
+			return serveListing(pipe, files)
+		}
 		asked = req
 		_, _ = pipe.Write(readBack.Bytes())
 		return stream.Result{Bytes: int64(readBack.Len()), Digest: dirtar.ListingDigest(files)}
@@ -176,5 +204,119 @@ func TestARestoreStepReadsADirectoryAsItsReadBackCheckedAgainstTheListing(t *tes
 	s.Stdin.Digest = dirtar.ListingDigest(files[:1])
 	if err := runStep(t.Context(), s, digest([]byte("fixture")), fetch, t.TempDir(), t.TempDir()); failure.ClassOf(err) != failure.VerifyMismatch {
 		t.Fatalf("another listing was taken: %v (%q)", err, failure.ClassOf(err))
+	}
+}
+
+func serveListing(pipe io.Writer, files []dirtar.File) stream.Result {
+	raw, _ := json.Marshal(dirtar.Listing{Files: files})
+	_, _ = pipe.Write(raw)
+	return stream.Result{Bytes: int64(len(raw)), Digest: digest(raw)}
+}
+
+func readBackOf(t *testing.T, bodies map[string]string) ([]dirtar.File, []byte) {
+	t.Helper()
+	var files []dirtar.File
+	for path, body := range bodies {
+		files = append(files, dirtar.File{Path: path, Size: int64(len(body)), Digest: digest([]byte(body))})
+	}
+	files = dirtar.Sorted(files)
+	var readBack bytes.Buffer
+	if err := dirtar.Write(&readBack, files, func(f dirtar.File, w io.Writer) error { _, err := io.WriteString(w, bodies[f.Path]); return err }); err != nil {
+		t.Fatal(err)
+	}
+	return files, readBack.Bytes()
+}
+
+// A step that reads a directory artifact gets the listing of its files, path, size and SHA-256, in the read-only file
+// YOINK_STDIN_LISTING names, once the runner checked it against the point's record: a program may compare its own
+// index with it instead of hashing every file again, since the runner checks every byte it hands on against it.
+func TestARestoreStepOfADirectoryGetsItsCheckedListing(t *testing.T) {
+	files, readBack := readBackOf(t, map[string]string{"index.json": "body of index.json", "objects/b": "body of objects/b"})
+	var asked []stream.Request
+	fetch := serveStreams(t, func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		asked = append(asked, req)
+		if req.Direction == stream.Listing {
+			return serveListing(pipe, files)
+		}
+		_, _ = pipe.Write(readBack)
+		return stream.Result{Bytes: int64(len(readBack)), Digest: dirtar.ListingDigest(files)}
+	})
+	s := dirStep("restore", "listed-act")
+	s.Stdin = &Input{Path: "/point/repository", Bytes: dirtar.Size(files), Digest: dirtar.ListingDigest(files), Directory: true}
+	work := t.TempDir()
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), fetch, work, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || asked[0] != (stream.Request{Direction: stream.Listing, Path: "/point/repository", Directory: true}) || asked[1].Direction != stream.Restore {
+		t.Errorf("the step asked %+v", asked)
+	}
+	if left, _ := os.ReadDir(work); len(left) != 1 || left[0].Name() != "acted" {
+		t.Errorf("/work holds %v", left)
+	}
+}
+
+// A listing that is not the point's record fails the step before its program starts.
+func TestARestoreStepOfADirectoryWhoseListingDiffersFromItsRecordFails(t *testing.T) {
+	files, readBack := readBackOf(t, map[string]string{"index.json": "body of index.json", "objects/b": "body of objects/b"})
+	other := slices.Clone(files)
+	other[1].Digest = digest([]byte("another body"))
+	fetch := serveStreams(t, func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		if req.Direction == stream.Listing {
+			return serveListing(pipe, other)
+		}
+		_, _ = pipe.Write(readBack)
+		return stream.Result{Bytes: int64(len(readBack)), Digest: dirtar.ListingDigest(files)}
+	})
+	s := dirStep("restore", "listed-act")
+	s.Stdin = &Input{Path: "/point/repository", Bytes: dirtar.Size(files), Digest: dirtar.ListingDigest(files), Directory: true}
+	work := t.TempDir()
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), fetch, work, t.TempDir()); failure.ClassOf(err) != failure.VerifyMismatch {
+		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+	}
+	if left, _ := os.ReadDir(work); len(left) != 0 {
+		t.Errorf("/work holds %v", left)
+	}
+}
+
+// A byte that changes between the fetch's server and the step, after the server checked it, still fails the step
+// before a program that trusts the listing acts on its input: the runner checks every byte it hands on.
+func TestACorruptedByteOfADirectoryFailsAProgramThatTrustsTheListing(t *testing.T) {
+	files, readBack := readBackOf(t, map[string]string{"index.json": "body of index.json", "objects/b": "body of objects/b"})
+	at := bytes.Index(readBack, []byte("body of objects/b"))
+	corrupted := bytes.Clone(readBack)
+	corrupted[at] ^= 1
+	fetch := serveStreams(t, func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		if req.Direction == stream.Listing {
+			return serveListing(pipe, files)
+		}
+		// the server checked its bytes and reports them whole; one changed on the way
+		_, _ = pipe.Write(corrupted)
+		return stream.Result{Bytes: int64(len(readBack)), Digest: dirtar.ListingDigest(files)}
+	})
+	s := dirStep("restore", "listed-act")
+	s.Stdin = &Input{Path: "/point/repository", Bytes: dirtar.Size(files), Digest: dirtar.ListingDigest(files), Directory: true}
+	work := t.TempDir()
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), fetch, work, t.TempDir()); failure.ClassOf(err) != failure.VerifyMismatch {
+		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+	}
+	if _, err := os.Stat(filepath.Join(work, "acted")); !os.IsNotExist(err) {
+		t.Fatal("the program acted on a corrupted input")
+	}
+}
+
+// A step that reads one file gets no listing.
+func TestARestoreStepOfAFileGetsNoListing(t *testing.T) {
+	body := []byte("one file")
+	fetch := serveStreams(t, func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		if req.Direction != stream.Restore {
+			return stream.Result{Error: "asked " + req.Direction}
+		}
+		_, _ = pipe.Write(body)
+		return stream.Result{Bytes: int64(len(body)), Digest: digest(body)}
+	})
+	s := dirStep("restore", "unlisted")
+	s.Stdin = &Input{Path: "/point/dump", Bytes: int64(len(body)), Digest: digest(body)}
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), fetch, t.TempDir(), t.TempDir()); err != nil {
+		t.Fatal(err)
 	}
 }
