@@ -135,6 +135,9 @@ coordinator:
   # bounds limits.cpu and so admits no container without one. A restore stream's server spends about 10 ms of CPU on
   # each MB it serves, so a limit bounds a restore's rate: about 100 MB/s for each CPU. Empty: no CPU limit
   transferCPU: ""
+  # CPU request of the seal, stream and fetch workers' containers (--transfer-cpu-request): what the scheduler reserves
+  # for each. A large restore's stream server uses about a core while it serves. Empty: 100m
+  transferCPURequest: ""
   # how long a run's stream server and the step Pods beside it may wait for a node: a step that finds no room beside
   # the server moves the server to another node, at most three times, and a run that still cannot be placed fails as
   # Unschedulable. Allow the cluster autoscaler the time it takes to add a node

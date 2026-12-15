@@ -177,6 +177,20 @@ func TestTheChartGivesTheCoordinatorTheTransferCPU(t *testing.T) {
 	}
 }
 
+// coordinator.transferCPURequest gives the coordinator the transfer workers' CPU request, which it leaves at its default
+// without one.
+func TestTheChartGivesTheCoordinatorTheTransferCPURequest(t *testing.T) {
+	argsOf := func(objects []object) []any {
+		return dig(named(t, objects, "Deployment", "yoink-coordinator"), "spec", "template", "spec", "containers", 0, "args").([]any)
+	}
+	if args := argsOf(render(t)); slices.ContainsFunc(args, func(a any) bool { return strings.HasPrefix(a.(string), "--transfer-cpu-request") }) {
+		t.Fatalf("a transfer CPU request without the value: %v", args)
+	}
+	if args := argsOf(render(t, "coordinator.transferCPURequest=1")); !slices.Contains(args, any("--transfer-cpu-request=1")) {
+		t.Fatalf("coordinator args %v", args)
+	}
+}
+
 // coordinator.transferMemory gives the coordinator the transfer workers' memory limit, which it leaves at its default
 // without one, and the platform's alerts warn while a transfer worker nears its limit.
 func TestTheChartGivesTheCoordinatorTheTransferMemoryAndAlertsNearIt(t *testing.T) {
