@@ -1,0 +1,1 @@
+- The coordinator's `--transfer-cpu-request` (chart value `coordinator.transferCPURequest`) sets the CPU request of the seal, stream and fetch workers, 100m by default, so the scheduler places a large restore's stream server, which uses about a core, where that CPU is free.

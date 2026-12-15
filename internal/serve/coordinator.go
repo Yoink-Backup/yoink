@@ -60,6 +60,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	transferCPU := fs.String("transfer-cpu", "", "CPU limit of the seal, stream and fetch workers' containers, a quantity such as 2 or 1500m, at least their request, "+
 		"for a namespace whose ResourceQuota bounds limits.cpu; a restore stream's server spends about 10 ms of CPU on each MB it serves, so the limit bounds the stream's rate. "+
 		"Empty: no CPU limit")
+	transferCPURequest := fs.String("transfer-cpu-request", "", "CPU request of the seal, stream and fetch workers' containers, a positive quantity such as 1 or 500m: "+
+		"the scheduler places a worker where this much CPU is free, and a large restore's stream server uses about a core. Empty: "+coordinator.TransferResources.Requests.Cpu().String())
 	placement := fs.Duration("placement-deadline", coordinator.DefaultPlacementDeadline, "how long a run's stream server and the step Pods beside it may stay unschedulable before the server moves or the run fails")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
@@ -78,7 +80,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || *placement <= 0 || fs.NArg() != 0 {
 		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
 	}
-	transfer, err := TransferResources(*transferMemory, *transferCPU)
+	transfer, err := TransferResources(*transferMemory, *transferCPU, *transferCPURequest)
 	if err != nil {
 		return err
 	}
@@ -530,11 +532,22 @@ func tokenClaims(file string) (jwtClaims, error) {
 	return claims, json.Unmarshal(payload, &claims)
 }
 
-// TransferResources are the seal, stream and fetch workers' sizes with the memory limit memory (--transfer-memory)
-// and the CPU limit cpu (--transfer-cpu): coordinator.TransferResources' memory limit for an empty memory, and no CPU
-// limit for an empty cpu. A limit below the workers' request is refused.
-func TransferResources(memory, cpu string) (core.ResourceRequirements, error) {
+// TransferResources are the seal, stream and fetch workers' sizes with the memory limit memory (--transfer-memory),
+// the CPU limit cpu (--transfer-cpu) and the CPU request cpuRequest (--transfer-cpu-request):
+// coordinator.TransferResources' memory limit and CPU request for an empty memory or cpuRequest, and no CPU limit for an
+// empty cpu. A request that is no positive quantity, and a limit below the workers' request, are refused.
+func TransferResources(memory, cpu, cpuRequest string) (core.ResourceRequirements, error) {
 	out := *coordinator.TransferResources.DeepCopy()
+	if cpuRequest != "" {
+		request, err := resource.ParseQuantity(cpuRequest)
+		if err != nil {
+			return core.ResourceRequirements{}, fmt.Errorf("--transfer-cpu-request: %w", err)
+		}
+		if request.Sign() <= 0 {
+			return core.ResourceRequirements{}, fmt.Errorf("--transfer-cpu-request %s is no positive quantity", cpuRequest)
+		}
+		out.Requests[core.ResourceCPU] = request
+	}
 	for _, l := range []struct {
 		flag, value string
 		name        core.ResourceName

@@ -239,6 +239,9 @@ spec:
             {{- with .transferCPU }}
             - {{ printf "--transfer-cpu=%s" (toString .) | quote }}
             {{- end }}
+            {{- with .transferCPURequest }}
+            - {{ printf "--transfer-cpu-request=%s" (toString .) | quote }}
+            {{- end }}
             - {{ printf "--placement-deadline=%s" .placementDeadline | quote }}
             - {{ printf "--every=%s" .every | quote }}
             - --listen=:9090
