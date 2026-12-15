@@ -137,6 +137,9 @@ type BeginAnswer struct {
 	Recipients []string `json:"recipients"`
 	PartSize   int      `json:"partSize"`
 	ChunkKey   []byte   `json:"chunkKey"`
+	// Checksums are the algorithms the run's backend verifies an upload's body against (store.Capabilities): an upload
+	// carries those (store.SumsFor). A broker that names none has an upload carry every one.
+	Checksums []string `json:"checksums,omitempty"`
 }
 
 // Upload asks for the grant of one object of a run.
@@ -372,10 +375,15 @@ func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAn
 		}
 		run = in.Run
 	}
+	st, err := s.writer(s.Config.BackupBucket)
+	if err != nil {
+		return BeginAnswer{}, err
+	}
 	s.Log.Info("begin", "dataSet", d.String(), "run", run)
 	return BeginAnswer{
 		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,
 		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey,
+		Checksums: st.Capabilities().Checksums,
 	}, nil
 }
 

@@ -1,0 +1,1 @@
+- A seal and a capture's stream server compute an MD5 of an upload only for a backend that verifies one (Azure Blob Storage, Google Cloud Storage): the broker's begin answer names the checksums its backend verifies, and an upload carries every checksum when it names none.

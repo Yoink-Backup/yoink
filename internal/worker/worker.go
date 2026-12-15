@@ -68,7 +68,7 @@ func at(name string, err error) error {
 // uploader uploads the objects of the run begin began, each with its own grants.
 func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, []byte) error {
 	return func(ctx context.Context, name string, body []byte) error {
-		sums := store.SumsOf(body)
+		sums := store.SumsFor(body, begin.Checksums)
 		_, err := j.upload(ctx, j.grants(begin, broker.UploadObject{Name: name, SHA256: sums.SHA256, MD5: sums.MD5}), begin.Run, name, body)
 		return err
 	}

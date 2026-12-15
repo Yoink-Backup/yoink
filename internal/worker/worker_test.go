@@ -55,6 +55,8 @@ type platform struct {
 	grants  []store.Grant
 	grantMu sync.Mutex
 	calls   map[string]int // the broker's requests by path, under grantMu
+	// uploads and uploadMD5s count the objects the workers asked upload grants for, and those of them with an MD5
+	uploads, uploadMD5s int
 }
 
 func start(t *testing.T) *platform {
@@ -98,6 +100,25 @@ func start(t *testing.T) *platform {
 	handler := p.server.Handler(reg)
 	// record every grant the broker answers with, to check what it signs
 	p.broker = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var asked broker.Uploads
+		switch r.URL.Path {
+		case "/v1/upload":
+			var one broker.Upload
+			_ = json.Unmarshal(body, &one)
+			asked.Objects = []broker.UploadObject{{Name: one.Name, SHA256: one.SHA256, MD5: one.MD5}}
+		case "/v1/uploads":
+			_ = json.Unmarshal(body, &asked)
+		}
+		p.grantMu.Lock()
+		for _, o := range asked.Objects {
+			p.uploads++
+			if o.MD5 != "" {
+				p.uploadMD5s++
+			}
+		}
+		p.grantMu.Unlock()
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
 		p.grantMu.Lock()
