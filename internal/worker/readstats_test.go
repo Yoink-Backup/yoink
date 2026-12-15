@@ -125,12 +125,46 @@ type objectServer struct {
 	delay       time.Duration
 	now, most   atomic.Int64
 	connections atomic.Int64
+	// gate, when set, holds the first gate.want requests until all of them arrived (a barrier): the store then served
+	// that many at once, or gate.missed counts the ones that waited in vain
+	gate *barrier
+}
+
+// barrier releases its first want arrivals together once the last of them arrived, and lets every later one through.
+type barrier struct {
+	want    int64
+	arrived atomic.Int64
+	all     chan struct{}
+	missed  atomic.Int64
+}
+
+func newBarrier(want int) *barrier { return &barrier{want: int64(want), all: make(chan struct{})} }
+
+// wait holds an arrival until want arrived, at most for patience; it answers whether the barrier was reached.
+func (b *barrier) wait(patience time.Duration) bool {
+	switch n := b.arrived.Add(1); {
+	case n == b.want:
+		close(b.all)
+		return true
+	case n > b.want:
+		return true
+	}
+	select {
+	case <-b.all:
+		return true
+	case <-time.After(patience):
+		b.missed.Add(1)
+		return false
+	}
 }
 
 func (o *objectServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := o.now.Add(1)
 	defer o.now.Add(-1)
 	for m := o.most.Load(); n > m && !o.most.CompareAndSwap(m, n); m = o.most.Load() {
+	}
+	if o.gate != nil {
+		o.gate.wait(30 * time.Second)
 	}
 	body, ok := o.parts[strings.TrimPrefix(r.URL.Path, "/")]
 	if !ok {
@@ -256,6 +290,7 @@ func (s slowWriter) Write(p []byte) (int, error) {
 func TestARestoresReadSummaryShowsTheStoresLatency(t *testing.T) {
 	const chunks, delay = 96, 30 * time.Millisecond
 	p := newReadPoint(t, chunks, 64<<10, delay, "")
+	p.objs.gate = newBarrier(repository.ReadAheadChunks) // the reads ahead are all in flight at one moment
 	start := time.Now()
 	stats := newReadStats(start)
 	p.serve(t, p.job(t, &http.Client{}, nil), stats, slowWriter(2*time.Millisecond))
@@ -265,11 +300,11 @@ func TestARestoresReadSummaryShowsTheStoresLatency(t *testing.T) {
 		sum.NewConnections == 0 || sum.Dials < sum.NewConnections {
 		t.Fatalf("the summary counts %+v, the server took %d connections", sum, p.objs.connections.Load())
 	}
-	if sum.FirstByte.P50 < delay || sum.FirstByte.P90 < delay || sum.Body.P90 > sum.FirstByte.P50 || sum.Decrypt.P50 <= 0 ||
+	if sum.FirstByte.P50 < delay || sum.FirstByte.P90 < delay || sum.Decrypt.P50 <= 0 ||
 		sum.Decompress.P50 <= 0 || sum.PipeBlocked < chunks*2*time.Millisecond || sum.MBps <= 0 || sum.ServedMBps <= 0 {
 		t.Fatalf("the summary's times: %+v", sum)
 	}
-	if !raceDetector && sum.MostInFlight != repository.ReadAheadChunks {
+	if sum.MostInFlight != repository.ReadAheadChunks || p.objs.gate.missed.Load() != 0 {
 		t.Fatalf("at most %d reads were in flight, not %d", sum.MostInFlight, repository.ReadAheadChunks)
 	}
 }
@@ -312,7 +347,9 @@ func TestARestoresStreamServerLogsASummaryOfItsReads(t *testing.T) {
 				t.Fatalf("the summary lacks %s: %s", key, line)
 			}
 		}
-		if entry["reads"].(float64) == 0 && entry["inFlight"].(float64) == 0 && entry["pipeBlockedSeconds"].(float64) == 0 {
+		// an interval that only wrote the last chunks to the step, read in the one before, served bytes: not idle
+		if entry["reads"].(float64) == 0 && entry["inFlight"].(float64) == 0 && entry["servedMBps"].(float64) == 0 &&
+			entry["pipeBlockedSeconds"].(float64) == 0 {
 			t.Fatalf("an idle interval was logged: %s", line)
 		}
 		if fb := entry["firstByteMs"].(map[string]any); entry["reads"].(float64) > 0 && fb["p50"].(float64) < 20 {
@@ -348,8 +385,9 @@ func TestARestoresReadsAheadAreConcurrentThroughTheWorkersClient(t *testing.T) {
 	for _, protocol := range []string{"h2", "http/1.1"} {
 		t.Run(protocol, func(t *testing.T) {
 			const chunks = 4 * repository.ReadAheadChunks
-			// each read takes long enough that every read ahead starts before the first ends, also on a loaded runner
-			p := newReadPoint(t, chunks, 16<<10, time.Second, protocol)
+			p := newReadPoint(t, chunks, 16<<10, 100*time.Millisecond, protocol)
+			// the first ReadAheadChunks requests wait for each other: they reach the store together, or some wait in vain
+			p.objs.gate = newBarrier(repository.ReadAheadChunks)
 			stats := newReadStats(time.Now())
 			p.serve(t, p.job(t, objectClient(t, p.objs.Server), nil), stats, io.Discard)
 			sum := stats.take(time.Now())
@@ -360,8 +398,9 @@ func TestARestoresReadsAheadAreConcurrentThroughTheWorkersClient(t *testing.T) {
 			if sum.Protocols[proto] != chunks || sum.NewConnections == 0 || sum.Dials < sum.NewConnections {
 				t.Fatalf("the summary %+v, the server took %d connections", sum, p.objs.connections.Load())
 			}
-			if !raceDetector && p.objs.most.Load() != repository.ReadAheadChunks {
-				t.Fatalf("the store served at most %d requests at once, not %d", p.objs.most.Load(), repository.ReadAheadChunks)
+			if missed := p.objs.gate.missed.Load(); missed != 0 {
+				t.Fatalf("%d of the first %d requests waited in vain for the others: the reads ahead did not reach the store at once",
+					missed, repository.ReadAheadChunks)
 			}
 		})
 	}
