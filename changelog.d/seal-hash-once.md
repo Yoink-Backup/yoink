@@ -1,0 +1,1 @@
+- A capture's stream server hashes each file of a directory artifact once instead of twice: the SHA-256 it computes for the point's index is the directory listing's too.
