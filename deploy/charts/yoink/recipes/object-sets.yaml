@@ -53,7 +53,8 @@ procedureCatalog:
               restore [--existing] [--sample-objects <n>] [--sample-bytes <n>] [--written <file>]
                   reads that archive from standard input (format 1 as the capture wrote it; format 2 as the platform reads a
                   directory artifact back: index.json first, then every file in any order), checks every object against its
-                  index and its SHA-256, and writes the objects with their metadata under their keys into S3_BUCKET: every
+                  index and its SHA-256 (an object the platform lists in the file YOINK_STDIN_LISTING names with the index's size
+                  and SHA-256 by comparing the two: the platform checks every byte it hands on against that listing), and writes the objects with their metadata under their keys into S3_BUCKET: every
                   object, or with a sample limit the objects in the order of their keys' SHA-256 within that many objects and
                   bytes. It creates the bucket first, or with --existing requires an existing one. It never writes over an object:
                   the bucket must be empty. The written keys go to the file, {"keys": [...]}.
@@ -105,6 +106,8 @@ procedureCatalog:
             # the variable naming the platform's listing of the files a directory artifact's capture may carry, and the PAX
             # records of a carry member
             CARRYABLE_VARIABLE = "YOINK_CARRYABLE"
+            # the file the platform lists a directory artifact's files in for a step that reads it on standard input
+            STDIN_LISTING_VARIABLE = "YOINK_STDIN_LISTING"
             CARRY_DIGEST_RECORD = "YOINK.carry.digest"
             CARRY_SIZE_RECORD = "YOINK.carry.size"
             # the headers an object keeps besides its user metadata (x-amz-meta-*)
@@ -442,18 +445,20 @@ procedureCatalog:
                 return len(entries)
 
 
-            class Carryable(NamedTuple):
-                """A file of the data set's newest point that a directory artifact's capture may reference without its bytes."""
+            class Listed(NamedTuple):
+                """A file the platform lists below a directory artifact: one of the data set's newest point that a capture may
+                reference without its bytes (YOINK_CARRYABLE), or one of the artifact a step reads on standard input
+                (YOINK_STDIN_LISTING)."""
 
                 size: int
                 # "sha256:<hex>", as the platform lists it
                 digest: str
 
 
-            def read_carryable(env: Mapping[str, str]) -> dict[str, Carryable]:
-                """The files the platform lists in the file that YOINK_CARRYABLE names, by their path relative to the artifact's
+            def read_listing(env: Mapping[str, str], variable: str) -> dict[str, Listed]:
+                """The files the platform lists in the file that variable names, by their path relative to the artifact's
                 directory: {"files": [{"path", "size", "digest"}]}. Empty when the variable is unset or empty."""
-                name = env.get(CARRYABLE_VARIABLE, "")
+                name = env.get(variable, "")
                 if not name:
                     return {}
                 with Path(name).open(encoding="utf-8") as f:
@@ -469,9 +474,21 @@ procedureCatalog:
                         or not is_sha256(digest.removeprefix("sha256:"))
                         or not digest.startswith("sha256:")
                     ):
-                        raise StepError(f"{CARRYABLE_VARIABLE} lists a carryable file without a path, size or SHA-256 digest")
-                    out[path] = Carryable(size, digest)
+                        raise StepError(f"{variable} lists a file without a path, size or SHA-256 digest")
+                    out[path] = Listed(size, digest)
                 return out
+
+
+            def read_carryable(env: Mapping[str, str]) -> dict[str, Listed]:
+                """The files a directory capture may carry (YOINK_CARRYABLE)."""
+                return read_listing(env, CARRYABLE_VARIABLE)
+
+
+            def read_stdin_listing(env: Mapping[str, str]) -> dict[str, Listed]:
+                """The files of the directory artifact on standard input (YOINK_STDIN_LISTING), which the platform checked against
+                the point's record before the step's program started and checks every byte it hands on against: an object listed
+                with its index's size and SHA-256 needs no hashing of its own. Empty where the platform gives no listing."""
+                return read_listing(env, STDIN_LISTING_VARIABLE)
 
 
             def is_sha256(value: object) -> bool:
@@ -486,7 +503,7 @@ procedureCatalog:
                 scratch: str,
                 out: IO[bytes],
                 *,
-                carryable: Mapping[str, Carryable],
+                carryable: Mapping[str, Listed],
                 stage_below: int = STAGE_BELOW,
                 stage_budget: int | None = None,
             ) -> int:
@@ -979,7 +996,8 @@ procedureCatalog:
                 CHUNKS_PER_WORKER chunks per worker; a failure surfaces at the next check or at the end. With one, each object is
                 hashed where it is read."""
 
-                def __init__(self, workers: int) -> None:
+                def __init__(self, workers: int, listed: Mapping[str, Listed] | None = None) -> None:
+                    self.listed = listed or {}
                     self.pool = concurrent.futures.ThreadPoolExecutor(workers) if workers > 1 else None
                     self.room = threading.Semaphore(workers * CHUNKS_PER_WORKER)
                     self.pending: deque[concurrent.futures.Future[None]] = deque()
@@ -999,9 +1017,16 @@ procedureCatalog:
                 def check(
                     self, entry: dict[str, Any], body: IO[bytes], digest: str, sink: Callable[[bytes | memoryview], object] | None = None
                 ) -> None:
-                    """Reads the object's body whole, hands each chunk to sink in this thread, and checks the body against digest."""
+                    """Reads the object's body whole, hands each chunk to sink in this thread, and checks the body against digest:
+                    by hashing it, or for an object the platform listed (read_stdin_listing), by comparing digest with the listing,
+                    since the platform checks every byte it hands on against the listing."""
                     while self.pending and self.pending[0].done():
                         self.pending.popleft().result()
+                    if (listed := self.listed.get(entry["member"])) is not None:
+                        if listed != Listed(entry["size"], "sha256:" + digest):
+                            raise StepError(f"object {entry['member']} differs from its SHA-256 in the platform's listing")
+                        self.through(entry, body, sink)
+                        return
                     if self.pool is None:
                         hashing = Hashing(body, entry["size"])
                         view = memoryview(self.buffer)
@@ -1026,6 +1051,20 @@ procedureCatalog:
                             chunks.put(chunk)
                     finally:
                         chunks.put(None)
+
+                def through(self, entry: dict[str, Any], body: IO[bytes], sink: Callable[[bytes | memoryview], object] | None) -> None:
+                    """Reads the body whole, handing each chunk to sink."""
+                    view = memoryview(self.buffer)
+                    left = entry["size"]
+                    readinto = getattr(body, "readinto", None)
+                    while left > 0:
+                        piece = view[: min(left, COPY_BUFFER)]
+                        chunk: bytes | memoryview = piece[: readinto(piece) or 0] if readinto is not None else body.read(len(piece))
+                        if not chunk:
+                            require_size(entry, entry["size"] - left)
+                        left -= len(chunk)
+                        if sink is not None:
+                            sink(chunk)
 
                 def hash(self, entry: dict[str, Any], chunks: queue.SimpleQueue[bytes | None], digest: str) -> None:
                     h = hashlib.sha256()
@@ -1100,9 +1139,10 @@ procedureCatalog:
                 max_bytes: int | None,
                 part_size: int = PART_SIZE,
                 single_limit: int = SINGLE_PUT_LIMIT,
+                listed: Mapping[str, Listed] | None = None,
             ) -> list[str]:
                 """Writes the archive's objects (all, or a sample) into the bucket, which must be empty; returns the written keys."""
-                with TarReader(source) as archive, Checks(min(available_cpus(), CHECK_WORKERS)) as checks:
+                with TarReader(source) as archive, Checks(min(available_cpus(), CHECK_WORKERS), listed) as checks:
                     index, objects = read_index(archive)
                     chosen = sample(objects, max_objects, max_bytes)
                     if not existing:
@@ -1139,14 +1179,14 @@ procedureCatalog:
                 raise AssertionError  # unreachable
 
 
-            def verify(bucket: Bucket, source: IO[bytes], written: set[str]) -> int:
+            def verify(bucket: Bucket, source: IO[bytes], written: set[str], *, listed: Mapping[str, Listed] | None = None) -> int:
                 """Fails unless the bucket holds exactly the written keys with the archive's bytes and metadata."""
                 held = set(bucket.keys())
                 if held != written:
                     beyond, lacking = len(held - written), len(written - held)
                     raise StepError(f"bucket {bucket.name} holds {beyond} keys beyond the written ones and lacks {lacking}")
                 checked = 0
-                with TarReader(source) as archive, Checks(min(available_cpus(), CHECK_WORKERS)) as checks:
+                with TarReader(source) as archive, Checks(min(available_cpus(), CHECK_WORKERS), listed) as checks:
                     index, _ = read_index(archive)
                     for entry, body, digest in objects_of(archive, index):
                         checks.check(entry, body, digest)
@@ -1213,6 +1253,7 @@ procedureCatalog:
                             existing=args.existing,
                             max_objects=args.sample_objects,
                             max_bytes=args.sample_bytes,
+                            listed=read_stdin_listing(os.environ),
                         )
                         if args.written:
                             with Path(args.written).open("x", encoding="utf-8") as f:
@@ -1221,7 +1262,7 @@ procedureCatalog:
                     else:
                         with Path(args.written).open(encoding="utf-8") as f:
                             written = set(json.load(f)["keys"])
-                        print(verify(bucket, sys.stdin.buffer, written))
+                        print(verify(bucket, sys.stdin.buffer, written, listed=read_stdin_listing(os.environ)))
                 except (StepError, OSError, http.client.HTTPException, json.JSONDecodeError, tarfile.TarError) as e:
                     print(f"object_sets.py {args.command}: {e}", file=sys.stderr)
                     return 1
