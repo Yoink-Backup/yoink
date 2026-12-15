@@ -1148,3 +1148,52 @@ def test_the_cpus_are_the_affinity_within_the_cgroups_quota(
     if cpu_max is not None:
         limit.write_text(cpu_max, encoding="utf-8")
     assert object_sets.available_cpus(limit) == cpus
+
+
+# The archive writer (TarWriter) writes what tarfile's stream mode writes in the PAX format, byte for byte, with each
+# body copied straight from its source in pieces of 1 MiB.
+
+WRITTEN = {
+    "objects": [member(f"objects/{i:064x}", b, {"YOINK.sha256": hashlib.sha256(b).hexdigest()}) for i, b in enumerate(BODIES)],
+    "index first": [member("index.json", b'{"format": 1}'), member("objects/" + "c" * 64, b"z" * 10000)],
+    "long and non-ascii names": [member("objects/" + "a" * 200, b"long"), member("objekte/größe", b"umlaut")],
+    "a whole record": [member("r", bytes(10240 - 3 * 512))],
+    "nothing": [],
+}
+
+
+def tarfile_wrote(members: list[tuple[tarfile.TarInfo, bytes]]) -> bytes:
+    return tarred(tarfile.PAX_FORMAT, members)
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+def test_the_writer_writes_what_tarfile_writes(name: str) -> None:
+    out = io.BytesIO()
+    with object_sets.TarWriter(out) as archive:
+        for info, body in WRITTEN[name]:
+            archive.addfile(info, io.BytesIO(body))
+    assert out.getvalue() == tarfile_wrote(WRITTEN[name])
+
+
+def test_the_writer_fails_on_a_body_shorter_than_its_header() -> None:
+    info, _ = member("short", b"12345")
+    with pytest.raises(OSError, match="unexpected end of data"), object_sets.TarWriter(io.BytesIO()) as archive:
+        archive.addfile(info, io.BytesIO(b"123"))
+
+
+def test_a_capture_writes_through_the_writer(s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake, endpoint = s3
+    source(fake)
+    expected = capture(endpoint, tmp_path)
+
+    def refused(*_: Any, **__: Any) -> None:
+        raise AssertionError("tarfile writes the archive")
+
+    monkeypatch.setattr(tarfile, "open", refused)
+    assert capture(endpoint, tmp_path) == expected
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.undo()
+    expected_directory = capture_directory(endpoint, scratch)
+    monkeypatch.setattr(tarfile, "open", refused)
+    assert capture_directory(endpoint, scratch) == expected_directory

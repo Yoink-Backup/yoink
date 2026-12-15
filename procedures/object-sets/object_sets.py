@@ -93,6 +93,8 @@ ATTEMPTS = 5
 ERROR_STATUS = 300
 SERVER_ERROR = 500
 COPY_BUFFER = 1 << 20
+# a tar block: every header and every body's padding is a whole number of them
+BLOCK = 512
 # an object of this size or more streams into the archive instead of a scratch file, read once more for its SHA-256
 STAGE_BELOW = 64 << 20
 
@@ -405,7 +407,7 @@ def capture(  # noqa: PLR0913 the bucket, what of it and how it is read
         for entry, metadata in zip(entries, pool.map(lambda e: head_metadata(bucket, e), entries), strict=True):
             entry["metadata"] = metadata
     index = json.dumps({"format": FORMAT, "bucket": bucket.name, "objects": entries}, sort_keys=True, indent=1).encode()
-    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+    with TarWriter(out) as archive:
         add_member(archive, INDEX, len(index), 0, {}, io.BytesIO(index))
         in_order(
             entries,
@@ -498,7 +500,7 @@ def capture_directory(  # noqa: PLR0913 the bucket, what of it and how it is rea
             return download(bucket, entry, scratch, stage_below)
         return Fetched(None, "", {})
 
-    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+    with TarWriter(out) as archive:
         in_order(
             entries,
             workers,
@@ -560,15 +562,64 @@ def taken(item: tuple[dict[str, Any], concurrent.futures.Future[Fetched]]) -> tu
     return item[0], item[1].result()
 
 
+class TarWriter:
+    """Writes a tar stream to out as tarfile's stream mode ("w|") writes it in the PAX format, byte for byte: each header
+    through TarInfo.tobuf, each body straight from its source in pieces of COPY_BUFFER instead of through tarfile's
+    16 KiB copies and 10 KiB stream buffer, and at its end two end blocks and the padding to a whole record. A body
+    shorter than its header's size fails, as it fails tarfile."""
+
+    def __init__(self, out: IO[bytes]) -> None:
+        self.out = out
+        self.offset = 0
+        self.buffer = bytearray(COPY_BUFFER)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        if kind is None:
+            self.close()
+
+    def write(self, data: bytes | memoryview) -> None:
+        self.out.write(data)
+        self.offset += len(data)
+
+    def addfile(self, info: tarfile.TarInfo, fileobj: IO[bytes] | None = None) -> None:
+        """Writes the member info and, for a member with a body, info.size bytes of fileobj."""
+        self.write(info.tobuf(tarfile.PAX_FORMAT, tarfile.ENCODING, "surrogateescape"))
+        if fileobj is None:
+            return
+        view = memoryview(self.buffer)
+        left = info.size
+        while left > 0:
+            piece = view[: min(left, COPY_BUFFER)]
+            readinto = getattr(fileobj, "readinto", None)
+            if readinto is not None:
+                n = readinto(piece)
+                data: bytes | memoryview = piece[: n or 0]
+            else:
+                data = fileobj.read(len(piece))
+            if not data:
+                msg = "unexpected end of data"
+                raise OSError(msg)
+            self.write(data)
+            left -= len(data)
+        self.write(bytes(padding(info.size)))
+
+    def close(self) -> None:
+        self.write(bytes(2 * BLOCK))
+        self.write(bytes(-self.offset % tarfile.RECORDSIZE))
+
+
 def add_member(  # noqa: PLR0913, PLR0917 a tar member's header and body
-    archive: tarfile.TarFile, name: str, size: int, mtime: int, pax: dict[str, str], body: IO[bytes]
+    archive: TarWriter | tarfile.TarFile, name: str, size: int, mtime: int, pax: dict[str, str], body: IO[bytes]
 ) -> None:
     info = tarfile.TarInfo(name)
     info.size, info.mtime, info.mode, info.pax_headers = size, mtime, 0o644, pax
     archive.addfile(info, body)
 
 
-def write_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
+def write_object(archive: TarWriter | tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
     name, digest, metadata, _ = fetched
     try:
         if metadata != entry["metadata"]:
@@ -590,7 +641,7 @@ def write_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any]
             Path(name).unlink()
 
 
-def write_directory_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
+def write_directory_object(archive: TarWriter | tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
     """Writes one object of a directory artifact's stream: a carry member, a staged object, or an object read now as it
     streams into its member; sets its index entry's sha256 and metadata."""
     mtime = int(parse_time(entry["lastModified"]))
@@ -622,10 +673,6 @@ def parse_time(value: str) -> float:
     if not value:
         return 0
     return dt.datetime.fromisoformat(value).timestamp()
-
-
-# a tar block: every header and every body's padding is a whole number of them
-BLOCK = 512
 
 
 class TarReader:
