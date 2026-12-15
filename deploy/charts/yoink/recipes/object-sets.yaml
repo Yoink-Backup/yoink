@@ -54,10 +54,11 @@ procedureCatalog:
                   reads that archive from standard input (format 1 as the capture wrote it; format 2 as the platform reads a
                   directory artifact back: index.json first, then every file in any order), checks every object against its
                   index and its SHA-256 (an object the platform lists in the file YOINK_STDIN_LISTING names with the index's size
-                  and SHA-256 by comparing the two: the platform checks every byte it hands on against that listing), and writes the objects with their metadata under their keys into S3_BUCKET: every
-                  object, or with a sample limit the objects in the order of their keys' SHA-256 within that many objects and
-                  bytes. It creates the bucket first, or with --existing requires an existing one. It never writes over an object:
-                  the bucket must be empty. The written keys go to the file, {"keys": [...]}.
+                  and SHA-256 by comparing the two: the platform checks every byte it hands on against that listing), and writes
+                  the objects with their metadata under their keys into S3_BUCKET: every object, or with a sample limit the
+                  objects in the order of their keys' SHA-256 within that many objects and bytes. It creates the bucket first, or
+                  with --existing requires an existing one. It never writes over an object: the bucket must be empty. The written
+                  keys go to the file, {"keys": [...]}.
               verify --written <file>
                   reads that archive from standard input again and fails unless the bucket holds exactly the written keys, each
                   with the archive's size, SHA-256 and metadata, then prints how many objects it checked.
