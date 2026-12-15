@@ -60,7 +60,10 @@ sizes and digests, in the file `YOINK_CARRYABLE` names. The capture writes an ob
 object's size as a carry member: a member without bytes that references the listed file. The same version always
 makes the same file name, and a version never changes, so a listed file of the same size holds the same bytes. The
 capture reads only the metadata of a carried object (HEAD). A step that reads the artifact gets every file of the
-directory as one stream, `index.json` first, and the script checks every object against the SHA-256 in the index.
+directory as one stream, `index.json` first, and the script checks every object against the SHA-256 in the index:
+by comparing that SHA-256 with the file's in the listing `YOINK_STDIN_LISTING` names, which the platform checked
+against the point's record and checks every byte it hands on against, or by hashing the object where the platform
+gives no listing, as a replay does.
 
 Pick `object-set-directory-v1` for a large bucket of which few objects change between points. `object-set-v1` keeps
 a point a single file.

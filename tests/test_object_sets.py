@@ -903,10 +903,10 @@ def test_the_carryable_listing_comes_from_the_environment(tmp_path: Path) -> Non
     assert object_sets.read_carryable({}) == {}
     listing = carryable_file(tmp_path, {"objects/a": b"abc"})
     assert object_sets.read_carryable({"YOINK_CARRYABLE": str(listing)}) == {
-        "objects/a": object_sets.Carryable(3, "sha256:" + hashlib.sha256(b"abc").hexdigest())
+        "objects/a": object_sets.Listed(3, "sha256:" + hashlib.sha256(b"abc").hexdigest())
     }
     listing.write_text(json.dumps({"files": [{"path": "objects/a", "size": 3, "digest": "md5:00"}]}), encoding="utf-8")
-    with pytest.raises(object_sets.StepError, match="carryable"):
+    with pytest.raises(object_sets.StepError, match="YOINK_CARRYABLE lists a file without"):
         object_sets.read_carryable({"YOINK_CARRYABLE": str(listing)})
 
 
@@ -1210,3 +1210,90 @@ def test_check_digest_checks_one_object_where_it_is_read() -> None:
                     object_sets.check_digest(entry, hashing, info.pax_headers["YOINK.sha256"])
             else:
                 object_sets.check_digest(entry, hashing, info.pax_headers["YOINK.sha256"])
+
+
+# YOINK_STDIN_LISTING: the listing of the directory artifact on standard input, which the platform checked against the
+# point's record and checks every byte it hands on against. An object it lists with the index's size and SHA-256 is
+# read through without hashing it again.
+
+
+def listing_file(tmp_path: Path, files: dict[str, bytes]) -> dict[str, str]:
+    path = tmp_path / "listing.json"
+    entries = [{"path": p, "size": len(b), "digest": "sha256:" + hashlib.sha256(b).hexdigest()} for p, b in sorted(files.items())]
+    path.write_text(json.dumps({"files": entries}), encoding="utf-8")
+    return {"YOINK_STDIN_LISTING": str(path)}
+
+
+def test_the_stdin_listing_comes_from_the_environment(tmp_path: Path) -> None:
+    assert object_sets.read_stdin_listing({}) == {}
+    env = listing_file(tmp_path, {"objects/a": b"abc"})
+    assert object_sets.read_stdin_listing(env) == {
+        "objects/a": object_sets.Listed(3, "sha256:" + hashlib.sha256(b"abc").hexdigest())
+    }
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_checks_read_a_listed_object_through_without_hashing_it(workers: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = b"bytes the platform checked"
+    listed = {"objects/x": object_sets.Listed(len(body), "sha256:" + hashlib.sha256(body).hexdigest())}
+    handed: list[bytes] = []
+
+    def no_hash(*_: Any) -> None:
+        raise AssertionError("a listed object was hashed")
+
+    monkeypatch.setattr(hashlib, "sha256", no_hash)
+    with object_sets.Checks(workers, listed) as checks:
+        checks.check(
+            {"member": "objects/x", "size": len(body)},
+            io.BytesIO(body),
+            listed["objects/x"].digest[7:],
+            lambda c: handed.append(bytes(c)),
+        )
+    assert b"".join(handed) == body
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_checks_fail_on_an_object_whose_listing_differs_from_its_sha256(workers: int) -> None:
+    body = b"bytes"
+    listed = {"objects/x": object_sets.Listed(len(body), "sha256:" + hashlib.sha256(b"other").hexdigest())}
+    with pytest.raises(object_sets.StepError, match="differs from its SHA-256"), object_sets.Checks(workers, listed) as checks:
+        checks.check({"member": "objects/x", "size": len(body)}, io.BytesIO(body), hashlib.sha256(body).hexdigest())
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_checks_hash_an_object_the_listing_does_not_name(workers: int) -> None:
+    body = b"bytes"
+    with pytest.raises(object_sets.StepError, match="differs from its SHA-256"), object_sets.Checks(workers, {}) as checks:
+        checks.check({"member": "objects/x", "size": len(body)}, io.BytesIO(body), hashlib.sha256(b"other").hexdigest())
+
+
+def test_restore_and_verify_trust_the_stdin_listing(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, endpoint = s3
+    source(fake)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    files = point_files(capture_directory(endpoint, scratch))
+    stream = read_back(files)
+    listed = object_sets.read_stdin_listing(listing_file(tmp_path, files))
+    objects = len(files) - 1  # beside the index
+    through: list[str] = []
+    real = object_sets.Checks.through
+
+    def counted(self: Any, entry: dict[str, Any], body: Any, sink: Any) -> None:
+        through.append(entry["member"])
+        real(self, entry, body, sink)
+
+    def no_hash(*_: Any) -> None:
+        raise AssertionError("a listed object was hashed")
+
+    monkeypatch.setattr(object_sets.Checks, "through", counted)
+    monkeypatch.setattr(object_sets.Checks, "hash", no_hash)
+    target = bucket(endpoint, "target")
+    keys = object_sets.restore(target, io.BytesIO(stream), existing=False, max_objects=1, max_bytes=None, listed=listed)
+    assert len(keys) == 1
+    assert len(through) == objects - 1
+    through.clear()
+    assert object_sets.verify(target, io.BytesIO(stream), set(keys), listed=listed) == 1
+    assert len(through) == objects

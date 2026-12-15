@@ -1,0 +1,1 @@
+- The object-set recipe's restore and verify of a directory artifact compare each object's SHA-256 in the index with the file's in `YOINK_STDIN_LISTING` instead of hashing the object a third time, where the platform gives that listing.
