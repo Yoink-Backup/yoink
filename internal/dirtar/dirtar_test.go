@@ -69,6 +69,34 @@ func TestAStepsTarListsItsFilesWithCarriedOnesAndAnyOrder(t *testing.T) {
 	}
 }
 
+// A reader that hashes each file's bytes itself, as the seal does for its index, hands the listing its SHA-256 instead
+// of Read hashing every byte a second time.
+func TestAReaderThatHashesItsFilesGivesTheListingTheirDigests(t *testing.T) {
+	raw := capture(t, []struct{ name, body string }{{"objects/b", "bee"}, {"index.json", "{}"}},
+		[]File{{Path: "objects/a", Size: 5, Digest: digest("apple")}})
+	files, err := ReadDigested(bytes.NewReader(raw), func(f File, carried bool, body io.Reader) (string, error) {
+		if carried {
+			return f.Digest, nil
+		}
+		b, err := io.ReadAll(body)
+		return digest(string(b)), err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []File{{"index.json", 2, digest("{}")}, {Path: "objects/a", Size: 5, Digest: digest("apple")}, {Path: "objects/b", Size: 3, Digest: digest("bee")}}
+	if fmt.Sprint(files) != fmt.Sprint(want) {
+		t.Errorf("the listing is %v, want %v", files, want)
+	}
+	// a digest that is no SHA-256, or a body left unread, fails
+	if _, err := ReadDigested(bytes.NewReader(raw), func(File, bool, io.Reader) (string, error) { return "md5:x", nil }); err == nil {
+		t.Error("took a digest that is no SHA-256")
+	}
+	if _, err := ReadDigested(bytes.NewReader(raw), func(f File, _ bool, _ io.Reader) (string, error) { return digest("x"), nil }); err == nil {
+		t.Error("took a file its reader did not read")
+	}
+}
+
 func TestATarThatLeavesItsDirectoryRepeatsAFileOrHoldsALinkIsRefused(t *testing.T) {
 	for name, hdr := range map[string]*tar.Header{
 		"parent":   {Typeflag: tar.TypeReg, Name: "../x"},
@@ -211,4 +239,47 @@ func BenchmarkCounter(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// benchTar is a capture's tar of 16 files of 4 MiB.
+func benchTar(b *testing.B) []byte {
+	b.Helper()
+	var out bytes.Buffer
+	w := tar.NewWriter(&out)
+	body := bytes.Repeat([]byte("0123456789abcdef"), 4<<16)
+	for i := range 16 {
+		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: fmt.Sprintf("objects/%02d", i), Size: int64(len(body)), Mode: 0o644}); err != nil {
+			b.Fatal(err)
+		}
+		_, _ = w.Write(body)
+	}
+	_ = w.Close()
+	return out.Bytes()
+}
+
+// BenchmarkReadOfAHashingReader reads a capture's tar as the seal does, whose own index needs each file's SHA-256:
+// through Read, which hashes every file again, and through ReadDigested, which takes the reader's.
+func BenchmarkReadOfAHashingReader(b *testing.B) {
+	raw := benchTar(b)
+	hashed := func(body io.Reader) (string, error) {
+		h := sha256.New()
+		_, err := io.Copy(h, body)
+		return fmt.Sprintf("sha256:%x", h.Sum(nil)), err
+	}
+	b.Run("Read", func(b *testing.B) {
+		b.SetBytes(int64(len(raw)))
+		for b.Loop() {
+			if _, err := Read(bytes.NewReader(raw), func(_ File, _ bool, body io.Reader) error { _, err := hashed(body); return err }); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("ReadDigested", func(b *testing.B) {
+		b.SetBytes(int64(len(raw)))
+		for b.Loop() {
+			if _, err := ReadDigested(bytes.NewReader(raw), func(_ File, _ bool, body io.Reader) (string, error) { return hashed(body) }); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

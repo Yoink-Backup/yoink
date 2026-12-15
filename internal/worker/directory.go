@@ -81,7 +81,8 @@ func (s *chunkStore) reusable(x *repository.ChunkIndex, f repository.ChunkedFile
 // Each file it holds whole goes into the capture's checkpoint, also when a later one fails.
 func (s *chunkStore) directory(r io.Reader, dir string) ([]repository.ChunkedFile, []dirtar.File, error) {
 	var files []repository.ChunkedFile
-	listing, err := dirtar.Read(r, func(f dirtar.File, carried bool, body io.Reader) error {
+	// the SHA-256 the store computes of each file for the index is the listing's too: the bytes are hashed once
+	listing, err := dirtar.ReadDigested(r, func(f dirtar.File, carried bool, body io.Reader) (string, error) {
 		p := dir + "/" + f.Path
 		var cf repository.ChunkedFile
 		var err error
@@ -91,11 +92,11 @@ func (s *chunkStore) directory(r io.Reader, dir string) ([]repository.ChunkedFil
 			cf, err = s.file(body, p)
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		files = append(files, cf)
 		s.toCheckpoint(cf)
-		return nil
+		return cf.Digest, nil
 	})
 	if err != nil {
 		return nil, nil, at("directory", err)

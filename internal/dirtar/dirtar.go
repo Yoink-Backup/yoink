@@ -156,6 +156,22 @@ func Write(w io.Writer, files []File, body func(File, io.Writer) error) error {
 // carried file with its declared size and SHA-256 and no body, any other with its body, which each must read whole.
 // It answers the listing in path order, the read files' SHA-256 as their bytes had it.
 func Read(r io.Reader, each func(f File, carried bool, body io.Reader) error) ([]File, error) {
+	return ReadDigested(r, func(f File, carried bool, body io.Reader) (string, error) {
+		if carried {
+			return f.Digest, each(f, true, nil)
+		}
+		sum := sha256.New()
+		if err := each(f, false, io.TeeReader(body, sum)); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("sha256:%x", sum.Sum(nil)), nil
+	})
+}
+
+// ReadDigested reads a step's tar of a directory artifact as Read does, for a reader that hashes each file's bytes
+// itself, such as the seal for its index: each answers the SHA-256 (sha256:<hex>) of the body it read whole, or of a
+// carried file the declared one, and the listing holds that digest instead of Read hashing every byte again.
+func ReadDigested(r io.Reader, each func(f File, carried bool, body io.Reader) (string, error)) ([]File, error) {
 	t := tar.NewReader(r)
 	seen := map[string]bool{}
 	var files []File
@@ -180,27 +196,33 @@ func Read(r io.Reader, each func(f File, carried bool, body io.Reader) error) ([
 		seen[name] = true
 		d, carriedDigest := h.PAXRecords[CarryDigest]
 		s, carriedSize := h.PAXRecords[CarrySize]
+		f := File{Path: name, Size: h.Size}
+		var body *countingReader
 		if carriedDigest || carriedSize {
 			size, err := strconv.ParseInt(s, 10, 64)
 			if !carriedDigest || !carriedSize || err != nil || size < 0 || !digests.MatchString(d) || h.Size != 0 {
 				return nil, fmt.Errorf("%s carries no file: a carried member holds no bytes and names the file's size and SHA-256", name)
 			}
-			f := File{Path: name, Size: size, Digest: d}
-			if err := each(f, true, nil); err != nil {
-				return nil, err
-			}
-			files = append(files, f)
-			continue
+			f = File{Path: name, Size: size, Digest: d}
+		} else {
+			body = &countingReader{r: t}
 		}
-		sum := sha256.New()
-		counted := &countingReader{r: io.TeeReader(t, sum)}
-		if err := each(File{Path: name, Size: h.Size}, false, counted); err != nil {
+		var in io.Reader
+		if body != nil {
+			in = body
+		}
+		got, err := each(f, body == nil, in)
+		if err != nil {
 			return nil, err
 		}
-		if counted.n != h.Size {
+		if body != nil && body.n != h.Size {
 			return nil, fmt.Errorf("%s was not read whole", name)
 		}
-		files = append(files, File{Path: name, Size: h.Size, Digest: fmt.Sprintf("sha256:%x", sum.Sum(nil))})
+		if !digests.MatchString(got) || (body == nil && got != f.Digest) {
+			return nil, fmt.Errorf("%s has no SHA-256 of its bytes", name)
+		}
+		f.Digest = got
+		files = append(files, f)
 	}
 	return Sorted(files), nil
 }
