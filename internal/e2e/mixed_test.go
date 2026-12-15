@@ -240,7 +240,7 @@ func TestOneTiersCopiesLieOnThreeBackends(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("%s: a granted read of %s answered %d", name, part, resp.StatusCode)
 			}
-			return store.ReadLimited(resp.Body, repository.PartSize+1<<20)
+			return store.ReadResponse(resp, repository.PartSize+1<<20)
 		}
 		raw, err := read(ctx, repository.ManifestName)
 		if err != nil {

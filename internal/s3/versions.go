@@ -134,7 +134,7 @@ func (c *Client) GetRange(ctx context.Context, bucket, key, versionID string, of
 	if resp.StatusCode != http.StatusPartialContent {
 		return nil, errorOf("GetObject", bucket, "get "+key, resp)
 	}
-	return store.ReadLimited(resp.Body, length)
+	return store.ReadResponse(resp, length)
 }
 
 // OpenVersion streams one version of an object; the caller closes it.
@@ -192,7 +192,7 @@ func (c *Client) LegalHoldVersion(ctx context.Context, bucket, key, version stri
 	if resp.StatusCode != http.StatusOK {
 		return "", errorOf("GetObjectLegalHold", bucket, "get version legal hold", resp)
 	}
-	body, err := store.ReadLimited(resp.Body, 16<<10)
+	body, err := store.ReadResponse(resp, 16<<10)
 	if err != nil {
 		return "", err
 	}

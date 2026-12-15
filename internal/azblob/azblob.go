@@ -294,7 +294,7 @@ func (c *Container) bearer(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("the identity's token: %w", store.Keyless(err))
 	}
 	defer resp.Body.Close()
-	body, err := store.ReadLimited(resp.Body, 1<<20)
+	body, err := store.ReadResponse(resp, 1<<20)
 	if err != nil {
 		return "", err
 	}
@@ -348,7 +348,7 @@ func (c *Container) delegation(ctx context.Context, until time.Time) (*delegatio
 	if resp.StatusCode != http.StatusOK {
 		return nil, errorOf("user delegation key", resp)
 	}
-	data, err := store.ReadLimited(resp.Body, 64<<10)
+	data, err := store.ReadResponse(resp, 64<<10)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +505,7 @@ func (c *Container) Get(ctx context.Context, key, version, tag string, limit int
 	if resp.StatusCode/100 != 2 {
 		return nil, errorOf("get "+key, resp)
 	}
-	return store.ReadLimited(resp.Body, limit)
+	return store.ReadResponse(resp, limit)
 }
 
 // GetRange reads length bytes of a blob (a version of it) from offset, fewer at its end, in a request of its own.
@@ -522,7 +522,7 @@ func (c *Container) GetRange(ctx context.Context, key, version string, offset, l
 	if resp.StatusCode != http.StatusPartialContent {
 		return nil, errorOf("get "+key, resp)
 	}
-	return store.ReadLimited(resp.Body, length)
+	return store.ReadResponse(resp, length)
 }
 
 // OpenChecked streams a blob's current version with its length; Azure keeps no SHA-256 of it, so the checksum is "".
@@ -689,7 +689,7 @@ func (c *Container) list(ctx context.Context, query url.Values, page func(listRe
 			resp.Body.Close()
 			return err
 		}
-		body, err := store.ReadLimited(resp.Body, 64<<20)
+		body, err := store.ReadResponse(resp, 64<<20)
 		resp.Body.Close()
 		if err != nil {
 			return err

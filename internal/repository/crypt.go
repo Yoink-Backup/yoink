@@ -61,13 +61,19 @@ func Seal(plain []byte, recipients []age.Recipient) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Open decrypts one part with whichever identity it was encrypted to.
+// Open decrypts one part with whichever identity it was encrypted to, into one buffer of the plaintext's size, which
+// age authenticates with the payload's last chunk before anything is decrypted into it: a restore opens every chunk it
+// serves, and a buffer that grew by doubling allocated and cleared the plaintext about three times.
 func Open(sealed []byte, identities ...age.Identity) ([]byte, error) {
-	r, err := age.Decrypt(bytes.NewReader(sealed), identities...)
+	r, size, err := age.DecryptReaderAt(bytes.NewReader(sealed), int64(len(sealed)), identities...)
 	if err != nil {
 		return nil, err
 	}
-	return io.ReadAll(r)
+	plain := make([]byte, size)
+	if n, err := r.ReadAt(plain, 0); n != len(plain) || (err != nil && !errors.Is(err, io.EOF)) {
+		return nil, fmt.Errorf("decrypt: %d of %d bytes: %w", n, len(plain), err)
+	}
+	return plain, nil
 }
 
 // NamespaceIdentity is the key of one namespace's backups in a cluster: derived from the cluster's restore master with
@@ -124,16 +130,22 @@ func ReadIdentity(text string) (*age.X25519Identity, error) {
 	return nil, errors.New("no age identity (AGE-SECRET-KEY-1…) was given")
 }
 
-// OpenStored decrypts a chunk's stored copy and checks its plaintext, the compressed bytes, against the chunk's stored
-// size and SHA-256.
+// OpenStored checks a chunk's stored copy, sealed, against the size and SHA-256 the index records of its one part and
+// only then decrypts it, and checks the plaintext, the compressed bytes, against the chunk's stored size. The SHA-256
+// of the sealed bytes fixes the plaintext: age authenticates every payload chunk (ChaCha20-Poly1305) under the file
+// key that the checked header holds, so other plaintext never decrypts from them, and the chunk's stored SHA-256,
+// which its seal took of the bytes it encrypted, would only hash the same bytes again. Decompress checks the chunk's
+// own size and SHA-256 after it.
 func OpenStored(sealed []byte, c Chunk, identities ...age.Identity) ([]byte, error) {
+	if len(c.Parts) != 1 || int64(len(sealed)) != c.Parts[0].Size || store.Checksum(sealed) != c.Parts[0].SHA256 {
+		return nil, errors.New("a stored chunk is not as indexed")
+	}
 	plain, err := Open(sealed, identities...)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(plain)
-	if int64(len(plain)) != c.StoredSize || hex.EncodeToString(sum[:]) != c.StoredSHA256 {
-		return nil, errors.New("a stored chunk does not match its size and SHA-256")
+	if int64(len(plain)) != c.StoredSize {
+		return nil, errors.New("a stored chunk does not match its stored size")
 	}
 	return plain, nil
 }

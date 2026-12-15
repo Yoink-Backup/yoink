@@ -8,8 +8,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -224,5 +226,45 @@ func TestStdioIsOneStream(t *testing.T) {
 	}
 	if _, err := e.Open(t.Context(), Request{Direction: Restore, Path: "/point/dump"}); err == nil {
 		t.Fatal("a second stream opened")
+	}
+}
+
+// pipeSize is the buffer of the pipe f is an end of (fcntl F_GETPIPE_SZ).
+func pipeSize(t *testing.T, f *os.File) int {
+	t.Helper()
+	c, err := f.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size uintptr
+	var errno syscall.Errno
+	if err := c.Control(func(fd uintptr) { size, _, errno = syscall.Syscall(syscall.SYS_FCNTL, fd, 1032, 0) }); err != nil || errno != 0 {
+		t.Fatal(err, errno)
+	}
+	return int(size)
+}
+
+// The server asks for a pipe buffer of PipeBuffer bytes in either direction: with the kernel's 64 KiB, the server and
+// the step took turns at every 64 KiB of a stream that a restore writes and a capture reads a chunk of about 1 MiB at a
+// time.
+func TestAStreamsPipeHoldsAChunk(t *testing.T) {
+	raw, err := os.ReadFile("/proc/sys/fs/pipe-max-size")
+	if most, perr := strconv.Atoi(strings.TrimSpace(string(raw))); err != nil || perr != nil || most < PipeBuffer {
+		t.Skipf("the kernel allows no pipe buffer of %d bytes: %q %v", PipeBuffer, raw, err)
+	}
+	for _, direction := range []string{Capture, Restore} {
+		sizes := make(chan int, 1)
+		d := serve(t, 1, func(_ context.Context, _ Request, pipe io.ReadWriter) Result {
+			sizes <- pipeSize(t, pipe.(*os.File))
+			return Result{}
+		})
+		s, err := d.Open(t.Context(), Request{Direction: direction, Path: "/point/dump"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size := <-sizes; size < PipeBuffer {
+			t.Fatalf("a %s stream's pipe holds %d bytes", direction, size)
+		}
+		_ = s.Close()
 	}
 }

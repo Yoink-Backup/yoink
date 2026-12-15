@@ -30,7 +30,7 @@ func (c *Client) CreateUpload(ctx context.Context, bucket, key string, headers m
 	var result struct {
 		UploadID string `xml:"UploadId"`
 	}
-	data, err := store.ReadLimited(resp.Body, 64<<10)
+	data, err := store.ReadResponse(resp, 64<<10)
 	if err == nil {
 		err = xml.Unmarshal(data, &result)
 	}
@@ -85,7 +85,7 @@ func (c *Client) CompleteUpload(ctx context.Context, bucket, key, uploadID strin
 	if resp.StatusCode/100 != 2 {
 		return "", errorOf("CompleteMultipartUpload", bucket, "complete upload", resp)
 	}
-	data, err := store.ReadLimited(resp.Body, 64<<10)
+	data, err := store.ReadResponse(resp, 64<<10)
 	if err != nil {
 		return "", fmt.Errorf("read complete upload response: %w", err)
 	}
