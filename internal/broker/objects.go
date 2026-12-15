@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -77,11 +78,21 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	_, _, m, err := s.findPoint(ctx, c, d, in.Point)
-	if err != nil {
-		return ObjectsAnswer{}, err
+	key := "local\x00" + s.Config.BackupBucket + "\x00" + d.Cluster + "\x00" + d.String() + "\x00" + in.Point
+	refs := s.points.get(key, s.Now())
+	if refs == nil {
+		_, _, m, err := s.findPoint(ctx, c, d, in.Point)
+		if err != nil {
+			return ObjectsAnswer{}, err
+		}
+		counts, err := partCounts(m, in.Point)
+		if err != nil {
+			return ObjectsAnswer{}, err
+		}
+		refs = &pointRefs{dataSet: d, counts: counts}
+		s.points.put(key, refs, s.Now())
 	}
-	if err := referencedParts(m, in); err != nil {
+	if err := referencedParts(refs.counts, in); err != nil {
 		return ObjectsAnswer{}, err
 	}
 	keys, err := s.refs(d, in.Objects)
@@ -115,11 +126,22 @@ func (s *Server) importedObjects(ctx context.Context, src Source, in Objects) (O
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	p, err := s.importedPoint(ctx, place, src.DataSet, in.Point)
-	if err != nil {
-		return ObjectsAnswer{}, err
+	// kept only while the import still lists the repository the point was found in
+	key := "import\x00" + src.Import + "\x00" + place.Spec.SourceCluster + "\x00" + src.DataSet + "\x00" + in.Point
+	p := s.points.get(key, s.Now())
+	if p == nil || !slices.Contains(place.Spec.Repositories, p.repo) {
+		found, err := s.importedPoint(ctx, place, src.DataSet, in.Point)
+		if err != nil {
+			return ObjectsAnswer{}, err
+		}
+		counts, err := partCounts(found.m, in.Point)
+		if err != nil {
+			return ObjectsAnswer{}, err
+		}
+		p = &pointRefs{dataSet: found.dataSet, repo: found.repo, counts: counts}
+		s.points.put(key, p, s.Now())
 	}
-	if err := referencedParts(p.m, in); err != nil {
+	if err := referencedParts(p.counts, in); err != nil {
 		return ObjectsAnswer{}, err
 	}
 	keys, err := s.refs(p.dataSet, in.Objects)
@@ -148,16 +170,21 @@ func (s *Server) importedObjects(ctx context.Context, src Source, in Objects) (O
 	return answer, nil
 }
 
-// referencedParts admits a fetch account's request for the parts of the point an open Restore of its namespace asks
-// for: every part must be one the point's manifest references, within its recorded part count.
-func referencedParts(m *repository.Manifest, in Objects) error {
+// partCounts are the part counts of the objects a point's manifest references, by the objects' IDs.
+func partCounts(m *repository.Manifest, point string) (map[string]int, error) {
 	if len(m.ReferencePartCounts) != len(m.References) {
-		return refuse(http.StatusConflict, "objects", "point %s records no part counts of its objects", in.Point)
+		return nil, refuse(http.StatusConflict, "objects", "point %s records no part counts of its objects", point)
 	}
 	counts := make(map[string]int, len(m.References))
 	for i, id := range m.References {
 		counts[id] = m.ReferencePartCounts[i]
 	}
+	return counts, nil
+}
+
+// referencedParts admits a fetch account's request for the parts of the point an open Restore of its namespace asks
+// for: every part must be one the point's manifest references, within its recorded part count (counts, partCounts).
+func referencedParts(counts map[string]int, in Objects) error {
 	for _, o := range in.Objects {
 		id, ok := repository.ObjectIDOf("/" + o.Name)
 		var n int

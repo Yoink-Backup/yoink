@@ -202,6 +202,22 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 	return written, nil
 }
 
+// Chunks are the index's chunks that WriteRange reads for length bytes of the download from offset, in the order it
+// reads them: a reader that fetches what it needs for a chunk ahead of the read, such as its grant, fetches it in this
+// order. A chunk the range covers twice is in it twice.
+func (d *Download) Chunks(x *ChunkIndex, offset, length int64) []int {
+	if offset < 0 || length <= 0 || offset >= d.Size {
+		return nil
+	}
+	var chunks []int
+	for _, st := range d.steps(x, offset, offset+min(length, d.Size-offset)) {
+		if st.literal == nil {
+			chunks = append(chunks, st.chunk)
+		}
+	}
+	return chunks
+}
+
 // step is one write of a download's range: literal bytes, or the stretch from to to of a chunk of one of the index's
 // files; first and last mark a file's first and last stretch in the range, whole a file the range covers whole.
 type step struct {

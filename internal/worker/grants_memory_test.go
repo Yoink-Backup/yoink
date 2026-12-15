@@ -55,7 +55,7 @@ func grantsPeak(t *testing.T, objects int) uint64 {
 	}
 	base := liveHeap()
 	most := uint64(0)
-	g := j.newPartGrants("point", stored)
+	g := j.newPartGrants(t.Context(), "point", stored)
 	for i, o := range stored {
 		if _, _, err := g.grant(t.Context(), o, 0); err != nil {
 			t.Fatal(err)
