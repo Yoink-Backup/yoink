@@ -190,7 +190,7 @@ func TestATargetPodChecksItsIsolationFirst(t *testing.T) {
 	if sc == nil || *sc.AllowPrivilegeEscalation || !*sc.ReadOnlyRootFilesystem || !*sc.RunAsNonRoot || !slices.Equal(sc.Capabilities.Drop, []core.Capability{"ALL"}) {
 		t.Fatalf("the check runs as restricted as the platform's containers: %+v", sc)
 	}
-	if len(c.VolumeMounts) != 0 || len(c.Env) != 0 || c.Resources.Limits.Memory().IsZero() || c.Resources.Limits.Cpu().IsZero() {
+	if len(c.VolumeMounts) != 0 || len(c.Env) != 0 || c.Resources.Limits.Memory().IsZero() || c.Resources.Requests.Cpu().IsZero() {
 		t.Fatalf("the check mounts nothing, takes no environment and is bounded: %+v", c)
 	}
 	if c.TerminationMessagePolicy != core.TerminationMessageReadFile || c.TerminationMessagePath != core.TerminationMessagePathDefault {

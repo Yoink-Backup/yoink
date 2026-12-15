@@ -2644,7 +2644,7 @@ procedureCatalog:
             - --initial-cluster=default=http://127.0.0.1:2380
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: "1", memory: 1Gi}
+            limits: {memory: 1Gi}
       # the image holds no shell or client: the restore step waits for /readyz itself (--ready-timeout)
       readiness:
         exec: [kube-apiserver, --version]
@@ -2657,7 +2657,7 @@ procedureCatalog:
             ca.crt: $(credentials.tls.crt)
       resources:
         requests: {cpu: 250m, memory: 512Mi}
-        limits: {cpu: "2", memory: 2Gi}
+        limits: {memory: 2Gi}
   sharedTargetProfiles:
     empty-kubernetes-api:
       isolation: private
@@ -2723,7 +2723,7 @@ procedureCatalog:
             stdout: {artifact: objects}
             resources:
               requests: {cpu: 100m, memory: 256Mi}
-              limits: {cpu: "1", memory: 1Gi}
+              limits: {memory: 1Gi}
         restore:
           - bind: targetWriter
             stdin: {artifact: objects}
@@ -2736,7 +2736,7 @@ procedureCatalog:
               restored: {type: string, file: /work/restored}
             resources:
               requests: {cpu: 100m, memory: 256Mi}
-              limits: {cpu: "1", memory: 1Gi}
+              limits: {memory: 1Gi}
         verify:
           - bind: targetWriter
             stdin: {artifact: objects}
@@ -2748,7 +2748,7 @@ procedureCatalog:
               restored: {type: string, file: /work/restored}
             resources:
               requests: {cpu: 100m, memory: 256Mi}
-              limits: {cpu: "1", memory: 1Gi}
+              limits: {memory: 1Gi}
         extra:
           # the dry run of a restore: each object's class under the policy, what the mode restores and every unmatched
           # object, written to /work/classify.json; it reads only the point and signs in nowhere
@@ -2759,7 +2759,7 @@ procedureCatalog:
               stdout: {file: /work/classify.json}
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                limits: {memory: 1Gi}
           # the freeze of a live cluster (targetWriter): the policy's holds first, then its dormant
           # workloads, then its pauses, each change recorded on the object and in /work/freeze-record.json
           freeze:
@@ -2769,7 +2769,7 @@ procedureCatalog:
                      '$(parameters.only[*])']
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                limits: {memory: 1Gi}
           # the external names (the policy's identities) of the point's objects against those of the live cluster's:
           # none shared (--expect disjoint, fresh) or every live one the point's (--expect subset, adopt)
           compare:
@@ -2780,7 +2780,7 @@ procedureCatalog:
               stdout: {file: /work/compare.json}
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                limits: {memory: 1Gi}
           # brings a target restored from an older point up to this one, touching only what the run (the parameter run)
           # stamped: missing objects created, changed ones replaced, ones the point no longer holds deleted
           reconcile:
@@ -2792,7 +2792,7 @@ procedureCatalog:
               stdout: {file: /work/reconcile-report.json}
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                limits: {memory: 1Gi}
           # takes back what a restore or a freeze changed on a live cluster, as the objects record it: the waves the
           # parameter waves names (--wave <name>), or everything
           release:
@@ -2801,4 +2801,4 @@ procedureCatalog:
                      --ready-timeout, "300", --policy, '$(parameters.policy[*])', '$(parameters.waves[*])']
               resources:
                 requests: {cpu: 100m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                limits: {memory: 1Gi}

@@ -852,7 +852,7 @@ procedureCatalog:
       # restore
       resources:
         requests: {cpu: 100m, memory: 256Mi}
-        limits: {cpu: "1", memory: 512Mi}
+        limits: {memory: 512Mi}
       env:
         POSTGRES_USER: restore
         POSTGRES_PASSWORD: $(credentials.password)
@@ -899,7 +899,7 @@ procedureCatalog:
             stdout: {artifact: dump}
             resources: &stepSize
               requests: {cpu: 100m, memory: 128Mi}
-              limits: {cpu: 500m, memory: 512Mi}
+              limits: {memory: 512Mi}
         # what the empty target offers (here.sql), the script that creates the source's roles, the database's owner
         # and privileges and its extensions there (bootstrap.py), that script, then the archive
         restore:

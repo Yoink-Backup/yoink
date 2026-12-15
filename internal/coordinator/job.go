@@ -363,7 +363,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 // program's size with room to grow.
 var installResources = core.ResourceRequirements{
 	Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("64Mi")},
-	Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("256Mi")},
+	Limits:   core.ResourceList{core.ResourceMemory: resource.MustParse("256Mi")},
 }
 
 var scratchLimit = resource.MustParse("16Mi")
@@ -498,32 +498,33 @@ func (p platformJob) build() (*batch.Job, error) {
 	}, nil
 }
 
-// The bounds of the containers the coordinator starts in a DataSet's namespace. Each declares CPU and memory, as
-// requests and limits: a namespace whose ResourceQuota bounds limits.cpu or limits.memory admits no Pod without them.
+// The sizes of the containers the coordinator starts in a DataSet's namespace. Each requests CPU and memory and limits
+// memory: a namespace whose ResourceQuota bounds limits.memory admits no Pod without that limit. None limits CPU, which
+// throttles a container even when its node has CPU to spare; where a namespace's quota bounds limits.cpu, a step's
+// declared resources, the coordinator's --transfer-cpu or the namespace's LimitRange gives each container one.
 var (
-	// DefaultStepResources bound a procedure step's runtime container (a capture, restore or verify command).
+	// DefaultStepResources size a procedure step's runtime container (a capture, restore or verify command).
 	DefaultStepResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("256Mi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("2Gi")},
+		Limits:   core.ResourceList{core.ResourceMemory: resource.MustParse("2Gi")},
 	}
-	// TransferResources bound the platform's seal, stream and fetch workers, which stream a point between the run
+	// TransferResources size the platform's seal, stream and fetch workers, which stream a point between the run
 	// volume and the broker, unless the coordinator names others (Runner.TransferResources): each holds its point's chunk
 	// index, so a data set of many chunks needs more memory, and a restore stream's server spends about 10 ms of CPU on
-	// each MB it serves, so its CPU limit bounds the stream's rate: about 100 MB/s at one CPU, as much as a step's
-	// default.
+	// each MB it serves, so a CPU limit would bound the stream's rate to about 100 MB/s for each CPU.
 	TransferResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("512Mi")},
+		Limits:   core.ResourceList{core.ResourceMemory: resource.MustParse("512Mi")},
 	}
-	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
+	// CheckResources size the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("32Mi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("200m"), core.ResourceMemory: resource.MustParse("64Mi")},
+		Limits:   core.ResourceList{core.ResourceMemory: resource.MustParse("64Mi")},
 	}
-	// ServiceResources bound a Restore's private target service (a ClusterRecoveryService's or RecoveryService's server).
+	// ServiceResources size a Restore's private target service (a ClusterRecoveryService's or RecoveryService's server).
 	ServiceResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("256Mi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("2Gi")},
+		Limits:   core.ResourceList{core.ResourceMemory: resource.MustParse("2Gi")},
 	}
 )
 

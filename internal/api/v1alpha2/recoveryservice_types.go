@@ -130,8 +130,8 @@ type ClusterRecoveryServiceSpec struct {
 	// How the coordinator knows the service serves.
 	// +required
 	Readiness ClusterRecoveryServiceReadiness `json:"readiness"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose pinned image the service runs, with the image's own entrypoint.
@@ -166,8 +166,8 @@ type ClusterRecoveryServiceContainer struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +required
 	Name string `json:"name,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose pinned image the container runs, with the image's own entrypoint.
@@ -336,8 +336,8 @@ type RecoveryServiceSpec struct {
 	// How the coordinator knows the service serves.
 	// +required
 	Readiness ClusterRecoveryServiceReadiness `json:"readiness"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose pinned image the service runs, with the image's own entrypoint.
@@ -372,8 +372,8 @@ type RecoveryServiceContainer struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +required
 	Name string `json:"name,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose pinned image the container runs, with the image's own entrypoint.

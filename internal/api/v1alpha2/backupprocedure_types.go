@@ -681,8 +681,8 @@ type ProcedureReleaseStep struct {
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
 	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's when unset.
@@ -712,8 +712,8 @@ type ProcedureCloseStep struct {
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
 	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's when unset.
@@ -743,8 +743,8 @@ type ProcedureInspectStep struct {
 	// +kubebuilder:validation:XValidation:rule=`self.exists(a, a.contains('$(copy.id)'))`,message=`An inspect step reads the copy by $(copy.id).`
 	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's when unset.
@@ -772,8 +772,8 @@ type ProcedureAccessStep struct {
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
 	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's when unset.
@@ -861,8 +861,8 @@ type ProcedureListStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
-	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-	// the coordinator's defaults apply.
+	// The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+	// cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's when unset.
@@ -923,8 +923,8 @@ type ProcedureStep struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
@@ -982,28 +982,31 @@ type ProcedureStepOutputsValue struct {
 	Type string `json:"type,omitempty"`
 }
 
-// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-// required, and optional requests within them. Without it, the coordinator's defaults apply.
-// +kubebuilder:validation:XValidation:rule=`isQuantity(self.limits.cpu) && isQuantity(self.limits.memory) && quantity(self.limits.cpu).isGreaterThan(quantity('0')) && quantity(self.limits.memory).isGreaterThan(quantity('0'))`,message=`The limits of cpu and memory are positive quantities.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.requests) || ((!has(self.requests.cpu) || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu) && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu)) <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory) && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory)) <= 0)))`,message=`A request is a quantity no larger than its limit.`
+// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit
+// of memory, all required, and an optional limit of cpu, each request no larger than its limit. A CPU limit throttles
+// the container even when its node has CPU to spare; declare one where the namespace's ResourceQuota bounds
+// limits.cpu. Without it, the coordinator's defaults apply.
+// +kubebuilder:validation:XValidation:rule=`has(self.requests) && has(self.requests.cpu) && has(self.requests.memory) && has(self.limits.memory) && isQuantity(self.requests.cpu) && isQuantity(self.requests.memory) && isQuantity(self.limits.memory) && quantity(self.requests.cpu).isGreaterThan(quantity('0')) && quantity(self.requests.memory).isGreaterThan(quantity('0'))`,message=`The requests of cpu and memory and the limit of memory are positive quantities.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.requests) || !has(self.requests.cpu) || !has(self.requests.memory) || !has(self.limits.memory) || !isQuantity(self.requests.cpu) || !isQuantity(self.requests.memory) || !isQuantity(self.limits.memory) || (quantity(self.requests.memory).compareTo(quantity(self.limits.memory)) <= 0 && (!has(self.limits.cpu) || (isQuantity(self.limits.cpu) && quantity(self.limits.cpu).isGreaterThan(quantity('0')) && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu)) <= 0)))`,message=`A request is a quantity no larger than its limit.`
 type ProcedureStepResources struct {
-	// The most CPU and memory the container may use.
+	// The most memory, and optionally CPU, the container may use.
 	// +required
 	Limits ProcedureStepResourcesLimits `json:"limits"`
-	// What the container requests, within its limits; the limits when unset.
-	// +optional
-	Requests *ProcedureStepResourcesRequests `json:"requests,omitempty"`
+	// What the container requests: the scheduler places it where this much CPU and memory is free.
+	// +required
+	Requests ProcedureStepResourcesRequests `json:"requests"`
 }
 
 // ---
 // ProcedureStepResourcesLimits is a part of the BackupProcedure schema.
 type ProcedureStepResourcesLimits struct {
-	// The CPU the container may use, a positive quantity such as 500m or 2.
+	// The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the
+	// container uses whatever CPU its node has free beyond its request.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
-	// +required
+	// +optional
 	Cpu string `json:"cpu,omitempty"`
-	// The memory the container may use, a positive quantity such as 512Mi.
+	// The memory the container may use, a positive quantity such as 512Mi, at least its request.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +required
@@ -1013,15 +1016,15 @@ type ProcedureStepResourcesLimits struct {
 // ---
 // ProcedureStepResourcesRequests is a part of the BackupProcedure schema.
 type ProcedureStepResourcesRequests struct {
-	// The CPU the container requests, a quantity.
+	// The CPU the container requests, a positive quantity such as 100m.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
-	// +optional
+	// +required
 	Cpu string `json:"cpu,omitempty"`
-	// The memory the container requests, a quantity.
+	// The memory the container requests, a positive quantity such as 256Mi.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
-	// +optional
+	// +required
 	Memory string `json:"memory,omitempty"`
 }
 
@@ -1116,8 +1119,8 @@ type PrepareStep struct {
 	// +kubebuilder:validation:XValidation:rule=`self.filter(k, has(self[k].stdout)).size() <= 1`,message=`At most one secret output is the step's standard output.`
 	// +optional
 	Outputs map[string]PrepareStepOutputsValue `json:"outputs,omitempty"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
@@ -1207,8 +1210,8 @@ type ProcedureRestoreStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
@@ -1272,8 +1275,8 @@ type ProcedureIntoStep struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
@@ -1334,8 +1337,8 @@ type VerifyStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
-	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+	// limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
 	// +optional
 	Resources *ProcedureStepResources `json:"resources,omitempty"`
 	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.

@@ -137,7 +137,7 @@ func TestADrillOfAnOlderPointReadsTheLiveRecoveryService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = unstructured.SetNestedMap(live.Object, map[string]any{"limits": map[string]any{"cpu": "750m", "memory": "640Mi"}}, "spec", "resources")
+	_ = unstructured.SetNestedMap(live.Object, map[string]any{"requests": map[string]any{"cpu": "750m", "memory": "640Mi"}, "limits": map[string]any{"memory": "640Mi"}}, "spec", "resources")
 	if _, err := e.platform.Resource(RecoveryServices).Update(t.Context(), live, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,10 @@ func TestADrillOfAnOlderPointReadsTheLiveRecoveryService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBounds(t, "live target service", pod.Spec.Containers[0].Resources, bounds("750m", "640Mi", "750m", "640Mi"))
+	sameBounds(t, "live target service", pod.Spec.Containers[0].Resources, core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("750m"), core.ResourceMemory: resource.MustParse("640Mi")},
+		Limits:   core.ResourceList{core.ResourceMemory: resource.MustParse("640Mi")},
+	})
 }
 
 func planDigestOf(t *testing.T, e *env, ns, job string) string {
