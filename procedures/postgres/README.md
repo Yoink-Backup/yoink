@@ -85,7 +85,7 @@ procedureCatalog:
             stdout: {artifact: dump}
             resources: &stepSize
               requests: {cpu: 100m, memory: 128Mi}
-              limits: {cpu: 500m, memory: 512Mi}
+              limits: {memory: 512Mi}
 ```
 
 The recipe file declares these entries of `procedureCatalog`:

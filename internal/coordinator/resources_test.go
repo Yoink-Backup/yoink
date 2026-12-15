@@ -10,11 +10,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// A namespace whose ResourceQuota bounds limits.cpu and limits.memory (as a hosting's application namespaces often have) admits a Pod only
-// when each of its containers declares both limits and both requests: the API server refuses the Pod otherwise ("failed
-// quota: must specify limits.cpu"), and a step, a seal, a fetch or a target never starts. So every container the
-// coordinator starts in a DataSet's namespace is bounded in CPU and memory.
-func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testing.T) {
+// Every container the coordinator starts in a DataSet's namespace requests CPU and memory, so the scheduler places it
+// where both are free, and limits its memory, as a namespace whose ResourceQuota bounds limits.memory requires. None
+// limits its CPU by default: a CPU limit throttles the container even on an idle node (a restore stream's server held
+// at half a CPU served about 50 MB/s, throttled in nearly every period), and only a namespace whose quota bounds
+// limits.cpu needs one, which a step's declared resources, the coordinator's --transfer-cpu or the namespace's
+// LimitRange gives.
+func TestEveryContainerTheCoordinatorStartsRequestsCPUAndMemoryAndLimitsOnlyMemory(t *testing.T) {
 	owner := metav1.OwnerReference{APIVersion: "backup.yoink-backup.org/v1alpha2", Kind: "Backup", Name: "orders-run", UID: "backup-uid"}
 	platform := "registry.example/yoink@sha256:" + strings.Repeat("c", 64)
 	step := stepJob()
@@ -55,12 +57,15 @@ func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testi
 	for kind, pod := range pods {
 		for _, c := range append(append([]core.Container{}, pod.InitContainers...), pod.Containers...) {
 			for _, name := range []core.ResourceName{core.ResourceCPU, core.ResourceMemory} {
-				if _, ok := c.Resources.Limits[name]; !ok {
-					t.Errorf("%s container %s declares no %s limit", kind, c.Name, name)
+				if q, ok := c.Resources.Requests[name]; !ok || q.Sign() <= 0 {
+					t.Errorf("%s container %s requests no %s", kind, c.Name, name)
 				}
-				if _, ok := c.Resources.Requests[name]; !ok {
-					t.Errorf("%s container %s declares no %s request", kind, c.Name, name)
-				}
+			}
+			if _, ok := c.Resources.Limits[core.ResourceMemory]; !ok {
+				t.Errorf("%s container %s declares no memory limit", kind, c.Name)
+			}
+			if q, ok := c.Resources.Limits[core.ResourceCPU]; ok {
+				t.Errorf("%s container %s limits its CPU to %s", kind, c.Name, q.String())
 			}
 		}
 	}

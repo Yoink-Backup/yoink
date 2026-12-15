@@ -95,21 +95,42 @@ spec:
                       type: string
                     resources:
                       description: |-
-                        The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
-                        the coordinator's defaults apply.
+                        The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of
+                        cpu. Without it, the coordinator's defaults apply.
                       properties:
                         limits:
-                          description: The most CPU and memory the container may use.
+                          description: The most memory, and optionally CPU, the container
+                            may use.
                           properties:
                             cpu:
-                              description: The CPU the container may use, a positive
-                                quantity such as 500m or 2.
+                              description: |-
+                                The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the
+                                container uses whatever CPU its node has free beyond its request.
                               maxLength: 32
                               minLength: 1
                               type: string
                             memory:
                               description: The memory the container may use, a positive
-                                quantity such as 512Mi.
+                                quantity such as 512Mi, at least its request.
+                              maxLength: 32
+                              minLength: 1
+                              type: string
+                          required:
+                          - memory
+                          type: object
+                        requests:
+                          description: 'What the container requests: the scheduler
+                            places it where this much CPU and memory is free.'
+                          properties:
+                            cpu:
+                              description: The CPU the container requests, a positive
+                                quantity such as 100m.
+                              maxLength: 32
+                              minLength: 1
+                              type: string
+                            memory:
+                              description: The memory the container requests, a positive
+                                quantity such as 256Mi.
                               maxLength: 32
                               minLength: 1
                               type: string
@@ -117,35 +138,26 @@ spec:
                           - cpu
                           - memory
                           type: object
-                        requests:
-                          description: What the container requests, within its limits;
-                            the limits when unset.
-                          properties:
-                            cpu:
-                              description: The CPU the container requests, a quantity.
-                              maxLength: 32
-                              minLength: 1
-                              type: string
-                            memory:
-                              description: The memory the container requests, a quantity.
-                              maxLength: 32
-                              minLength: 1
-                              type: string
-                          type: object
                       required:
                       - limits
+                      - requests
                       type: object
                       x-kubernetes-validations:
-                      - message: The limits of cpu and memory are positive quantities.
-                        rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
-                          && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
-                          && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                      - message: The requests of cpu and memory and the limit of memory
+                          are positive quantities.
+                        rule: has(self.requests) && has(self.requests.cpu) && has(self.requests.memory)
+                          && has(self.limits.memory) && isQuantity(self.requests.cpu)
+                          && isQuantity(self.requests.memory) && isQuantity(self.limits.memory)
+                          && quantity(self.requests.cpu).isGreaterThan(quantity('0'))
+                          && quantity(self.requests.memory).isGreaterThan(quantity('0'))
                       - message: A request is a quantity no larger than its limit.
-                        rule: '!has(self.requests) || ((!has(self.requests.cpu) ||
-                          (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                        rule: '!has(self.requests) || !has(self.requests.cpu) || !has(self.requests.memory)
+                          || !has(self.limits.memory) || !isQuantity(self.requests.cpu)
+                          || !isQuantity(self.requests.memory) || !isQuantity(self.limits.memory)
+                          || (quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                          <= 0 && (!has(self.limits.cpu) || (isQuantity(self.limits.cpu)
+                          && quantity(self.limits.cpu).isGreaterThan(quantity(''0''))
                           && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
-                          <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
-                          && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                           <= 0)))'
                     runtimeRef:
                       description: The runtime whose pinned image the container runs,
@@ -298,21 +310,42 @@ spec:
                 type: object
               resources:
                 description: |-
-                  The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
-                  required, and optional requests within them. Without it, the coordinator's defaults apply.
+                  The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a
+                  limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply.
                 properties:
                   limits:
-                    description: The most CPU and memory the container may use.
+                    description: The most memory, and optionally CPU, the container
+                      may use.
                     properties:
                       cpu:
-                        description: The CPU the container may use, a positive quantity
-                          such as 500m or 2.
+                        description: |-
+                          The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the
+                          container uses whatever CPU its node has free beyond its request.
                         maxLength: 32
                         minLength: 1
                         type: string
                       memory:
                         description: The memory the container may use, a positive
-                          quantity such as 512Mi.
+                          quantity such as 512Mi, at least its request.
+                        maxLength: 32
+                        minLength: 1
+                        type: string
+                    required:
+                    - memory
+                    type: object
+                  requests:
+                    description: 'What the container requests: the scheduler places
+                      it where this much CPU and memory is free.'
+                    properties:
+                      cpu:
+                        description: The CPU the container requests, a positive quantity
+                          such as 100m.
+                        maxLength: 32
+                        minLength: 1
+                        type: string
+                      memory:
+                        description: The memory the container requests, a positive
+                          quantity such as 256Mi.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -320,33 +353,26 @@ spec:
                     - cpu
                     - memory
                     type: object
-                  requests:
-                    description: What the container requests, within its limits; the
-                      limits when unset.
-                    properties:
-                      cpu:
-                        description: The CPU the container requests, a quantity.
-                        maxLength: 32
-                        minLength: 1
-                        type: string
-                      memory:
-                        description: The memory the container requests, a quantity.
-                        maxLength: 32
-                        minLength: 1
-                        type: string
-                    type: object
                 required:
                 - limits
+                - requests
                 type: object
                 x-kubernetes-validations:
-                - message: The limits of cpu and memory are positive quantities.
-                  rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
-                    && quantity(self.limits.cpu).isGreaterThan(quantity('0')) && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                - message: The requests of cpu and memory and the limit of memory
+                    are positive quantities.
+                  rule: has(self.requests) && has(self.requests.cpu) && has(self.requests.memory)
+                    && has(self.limits.memory) && isQuantity(self.requests.cpu) &&
+                    isQuantity(self.requests.memory) && isQuantity(self.limits.memory)
+                    && quantity(self.requests.cpu).isGreaterThan(quantity('0')) &&
+                    quantity(self.requests.memory).isGreaterThan(quantity('0'))
                 - message: A request is a quantity no larger than its limit.
-                  rule: '!has(self.requests) || ((!has(self.requests.cpu) || (isQuantity(self.requests.cpu)
-                    && isQuantity(self.limits.cpu) && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
-                    <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
-                    && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                  rule: '!has(self.requests) || !has(self.requests.cpu) || !has(self.requests.memory)
+                    || !has(self.limits.memory) || !isQuantity(self.requests.cpu)
+                    || !isQuantity(self.requests.memory) || !isQuantity(self.limits.memory)
+                    || (quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                    <= 0 && (!has(self.limits.cpu) || (isQuantity(self.limits.cpu)
+                    && quantity(self.limits.cpu).isGreaterThan(quantity(''0'')) &&
+                    quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
                     <= 0)))'
               runtimeRef:
                 description: The runtime whose pinned image the service runs, with

@@ -24,13 +24,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.access` | list of object | Reads one copy a restore of an external point made, for a procedure of External points whose listing shows copies: the coordinator's own check of the copy's access between listings. Its steps run in the platform's namespace for external points with the policy's list credential, read the copy by $(copy.id), and may name $(copy.name) and the policy's $(source.&lt;name&gt;); they see no point, store or run secret. The coordinator runs it every 10 seconds while the listing or an earlier reading has shown the copy exposed or could not tell, and right after the restore step whose output first shows the copy restricted (restricts). externalPoints.copies.access reads its files. |
 | `spec.actions.access[].env` | map of string | The step's environment beside the policy's list credential. A value may name $(source.&lt;name&gt;). |
 | `spec.actions.access[].exec` | list of string | Argument vector; one argument of the action's first step names $(copy.id). Required. |
-| `spec.actions.access[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.access[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.access[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.access[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.access[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.access[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.access[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.access[].resources` | object | The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.access[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.access[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.access[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.access[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.access[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.access[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.access[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.access[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.access[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -47,13 +47,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.capture[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.capture[].outputs.*.file` | string | The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a final line break is dropped. Required. |
 | `spec.actions.capture[].outputs.*.type` | string | The value's type: string. Required. One of `string`. |
-| `spec.actions.capture[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.capture[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.capture[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.capture[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.capture[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.capture[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.capture[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.capture[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.capture[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.capture[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.capture[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.capture[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.capture[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.capture[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.capture[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.capture[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.capture[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -81,13 +81,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.close[].forEach.whereAll[].notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.close[].forEach.whereAll[].path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.actions.close[].forEach.whereAll[].prefix` | string | What the item's field at path must start with. |
-| `spec.actions.close[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.close[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.close[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.close[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.close[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.close[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.close[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.close[].resources` | object | The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.close[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.close[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.close[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.close[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.close[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.close[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.close[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.close[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.close[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -105,13 +105,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.extra.*[].outputs` | map of object | The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it verified, which the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.extra.*[].outputs.*.file` | string | The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a final line break is dropped. Required. |
 | `spec.actions.extra.*[].outputs.*.type` | string | The value's type: string. Required. One of `string`. |
-| `spec.actions.extra.*[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.extra.*[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.extra.*[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.extra.*[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.extra.*[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.extra.*[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.extra.*[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.extra.*[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.extra.*[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.extra.*[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.extra.*[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.extra.*[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.extra.*[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.extra.*[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.extra.*[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.extra.*[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.extra.*[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -127,13 +127,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.inspect` | list of object | Reads, for a procedure of External points that restores, the object the copy's ID names at the points' maker, right before every step that acts on the copy: each release and close step, and each restore step that names $(copy.id) or $(copy.outputs.&lt;name&gt;). Its one step reads the copy by $(copy.id) with the policy's restore credential and writes the file externalPoints.copy.inspect reads. The step after it starts its tool only when that file shows the copy's ID under this run's $(copy.name); otherwise it fails without calling the tool, so a step never acts on an object the run did not make. It reads $(copy.id), $(copy.name), $(point.location) and the policy's $(source.&lt;name&gt;). |
 | `spec.actions.inspect[].env` | map of string | The step's environment beside the policy's restore credential. |
 | `spec.actions.inspect[].exec` | list of string | Argument vector; one argument names $(copy.id). Required. |
-| `spec.actions.inspect[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.inspect[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.inspect[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.inspect[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.inspect[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.inspect[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.inspect[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.inspect[].resources` | object | The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.inspect[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.inspect[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.inspect[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.inspect[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.inspect[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.inspect[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.inspect[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.inspect[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.inspect[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -150,13 +150,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.into[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.into[].outputs.*.file` | string | The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a final line break is dropped. Required. |
 | `spec.actions.into[].outputs.*.type` | string | The value's type: string. Required. One of `string`. |
-| `spec.actions.into[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.into[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.into[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.into[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.into[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.into[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.into[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.into[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.into[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.into[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.into[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.into[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.into[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.into[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.into[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.into[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.into[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -190,13 +190,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.list[].forEach.whereAll[].notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.list[].forEach.whereAll[].path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.actions.list[].forEach.whereAll[].prefix` | string | What the item's field at path must start with. |
-| `spec.actions.list[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.list[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.list[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.list[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.list[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.list[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.list[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.list[].resources` | object | The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.list[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.list[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.list[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.list[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.list[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.list[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.list[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.list[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.list[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -214,13 +214,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.prepare[].outputs.*.file` | string | The file of /work the step writes the key material to. |
 | `spec.actions.prepare[].outputs.*.stdout` | boolean | The key material is the step's standard output, exactly as the program prints it (1 to 1024 bytes), for a tool that writes no file, such as a command-line client in an image without a shell; at most one output of a step. One of `true`. |
 | `spec.actions.prepare[].outputs.*.type` | string | The output's type: secret. Required. One of `secret`. |
-| `spec.actions.prepare[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.prepare[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.prepare[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.prepare[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.prepare[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.prepare[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.prepare[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.prepare[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.prepare[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.prepare[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.prepare[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.prepare[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.prepare[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.prepare[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.prepare[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.prepare[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.prepare[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -236,13 +236,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.recover[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.recover[].outputs.*.file` | string | The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a final line break is dropped. Required. |
 | `spec.actions.recover[].outputs.*.type` | string | The value's type: string. Required. One of `string`. |
-| `spec.actions.recover[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.recover[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.recover[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.recover[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.recover[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.recover[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.recover[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.recover[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.recover[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.recover[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.recover[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.recover[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.recover[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.recover[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.recover[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.recover[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.recover[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -258,13 +258,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.release` | list of object | Removes the copy a restore of an external point made, for a procedure of External points. The steps run after every restore test, also a failed one, in the platform's namespace for external points with the policy's restore credential, and after a restore that keeps its copy when the copy is not shown reachable only privately and no close action closed it. They read only the copy the same run's restore steps reported, as $(copy.id), $(copy.name) and $(copy.outputs.&lt;name&gt;), the policy's $(source.&lt;name&gt;) and $(point.location): never the point's or the store's own ID. A step may run again after it succeeded, so its command must not fail for a copy that is already gone. |
 | `spec.actions.release[].env` | map of string | The step's environment beside the policy's restore credential. |
 | `spec.actions.release[].exec` | list of string | Argument vector. Required. |
-| `spec.actions.release[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.release[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.release[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.release[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.release[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.release[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.release[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.release[].resources` | object | The container's size: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.release[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.release[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.release[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.release[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.release[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.release[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.release[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's when unset. |
 | `spec.actions.release[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.release[].runtimeRef.name` | string | The runtime's name. Required. |
@@ -295,13 +295,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.restore[].outputs` | map of object | The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it restored, which the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.restore[].outputs.*.file` | string | The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a final line break is dropped. Required. |
 | `spec.actions.restore[].outputs.*.type` | string | The value's type: string. Required. One of `string`. |
-| `spec.actions.restore[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.restore[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.restore[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.restore[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.restore[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.restore[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.restore[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.restore[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.restore[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.restore[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.restore[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.restore[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.restore[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.restore[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.restore[].restricts` | boolean | For a procedure of External points with an access action: the step whose output first shows the copy restricted, its access list within the policy's allowed addresses: it writes the file externalPoints.copy.state.restricted reads, such as the read of the access list right after the step that sets it. Once it succeeded, the restore holds for 30 seconds before its next step, and the coordinator reads the copy with the access action meanwhile, while the copy is still stable at its maker's; the restore goes on after the hold whatever that reading shows. The steps count the copy exposed until a step's file shows it restricted, so a hold before that step would count too. |
 | `spec.actions.restore[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.restore[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
@@ -326,13 +326,13 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.verify[].outputs` | map of object | The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it verified, which the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.verify[].outputs.*.file` | string | The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a final line break is dropped. Required. |
 | `spec.actions.verify[].outputs.*.type` | string | The value's type: string. Required. One of `string`. |
-| `spec.actions.verify[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.actions.verify[].resources.limits` | object | The most CPU and memory the container may use. Required. |
-| `spec.actions.verify[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
-| `spec.actions.verify[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
-| `spec.actions.verify[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
-| `spec.actions.verify[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
-| `spec.actions.verify[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.actions.verify[].resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: requests of cpu and memory and a limit of memory, all required, and an optional limit of cpu. Without it, the coordinator's defaults apply. |
+| `spec.actions.verify[].resources.limits` | object | The most memory, and optionally CPU, the container may use. Required. |
+| `spec.actions.verify[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2, at least its request. Without it, the container uses whatever CPU its node has free beyond its request. |
+| `spec.actions.verify[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi, at least its request. Required. |
+| `spec.actions.verify[].resources.requests` | object | What the container requests: the scheduler places it where this much CPU and memory is free. Required. |
+| `spec.actions.verify[].resources.requests.cpu` | string | The CPU the container requests, a positive quantity such as 100m. Required. |
+| `spec.actions.verify[].resources.requests.memory` | string | The memory the container requests, a positive quantity such as 256Mi. Required. |
 | `spec.actions.verify[].runtimeRef` | object | The runtime whose image the step runs in; the procedure's runtimeRef when unset. |
 | `spec.actions.verify[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.verify[].runtimeRef.name` | string | The runtime's name. Required. |

@@ -981,7 +981,7 @@ procedureCatalog:
       credentials: [accessKey, secretKey]
       resources:
         requests: {cpu: 100m, memory: 128Mi}
-        limits: {cpu: "1", memory: 512Mi}
+        limits: {memory: 512Mi}
       env:
         VGW_BACKEND: posix
         VGW_BACKEND_ARG: /data
@@ -1030,7 +1030,7 @@ procedureCatalog:
             stdout: {artifact: objects}
             resources: &stepSize
               requests: {cpu: 100m, memory: 128Mi}
-              limits: {cpu: "1", memory: 512Mi}
+              limits: {memory: 512Mi}
         # every object is checked against its SHA-256; a sample of at most 64 objects and 512 MiB goes into the private
         # store
         restore:
