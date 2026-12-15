@@ -163,6 +163,20 @@ func TestAnExposedCopyAlertsOnItsStretchsStart(t *testing.T) {
 	}
 }
 
+// coordinator.transferCPU gives the coordinator the transfer workers' CPU limit, which it leaves at its default without
+// one.
+func TestTheChartGivesTheCoordinatorTheTransferCPU(t *testing.T) {
+	argsOf := func(objects []object) []any {
+		return dig(named(t, objects, "Deployment", "yoink-coordinator"), "spec", "template", "spec", "containers", 0, "args").([]any)
+	}
+	if args := argsOf(render(t)); slices.ContainsFunc(args, func(a any) bool { return strings.HasPrefix(a.(string), "--transfer-cpu") }) {
+		t.Fatalf("a transfer CPU limit without the value: %v", args)
+	}
+	if args := argsOf(render(t, "coordinator.transferCPU=4")); !slices.Contains(args, any("--transfer-cpu=4")) {
+		t.Fatalf("coordinator args %v", args)
+	}
+}
+
 // coordinator.transferMemory gives the coordinator the transfer workers' memory limit, which it leaves at its default
 // without one, and the platform's alerts warn while a transfer worker nears its limit.
 func TestTheChartGivesTheCoordinatorTheTransferMemoryAndAlertsNearIt(t *testing.T) {

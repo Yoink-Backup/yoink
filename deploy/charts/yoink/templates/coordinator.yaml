@@ -236,6 +236,9 @@ spec:
             {{- with .transferMemory }}
             - {{ printf "--transfer-memory=%s" . | quote }}
             {{- end }}
+            {{- with .transferCPU }}
+            - {{ printf "--transfer-cpu=%s" (toString .) | quote }}
+            {{- end }}
             - {{ printf "--placement-deadline=%s" .placementDeadline | quote }}
             - {{ printf "--every=%s" .every | quote }}
             - --listen=:9090
