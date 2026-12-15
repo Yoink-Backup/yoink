@@ -946,3 +946,267 @@ def test_a_streamed_object_of_another_size_than_listed_fails_the_directory_captu
     entries[0]["size"] += listed
     with pytest.raises((object_sets.StepError, OSError)):
         object_sets.capture_directory(store, entries, 1, str(tmp_path), io.BytesIO(), carryable={}, stage_below=8)
+
+
+# The archive reader (TarReader) reads a tar stream as tarfile's stream mode does, member for member and byte for byte,
+# with each body read straight from the source instead of through tarfile's 10 KiB stream buffer.
+
+
+def tarred(fmt: int, members: list[tuple[tarfile.TarInfo, bytes]], global_headers: dict[str, str] | None = None) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w|", format=fmt, pax_headers=global_headers or {}) as archive:
+        for info, body in members:
+            archive.addfile(info, io.BytesIO(body) if info.isfile() else None)
+    return out.getvalue()
+
+
+def member(
+    name: str, body: bytes, pax: dict[str, str] | None = None, kind: bytes = tarfile.REGTYPE
+) -> tuple[tarfile.TarInfo, bytes]:
+    info = tarfile.TarInfo(name)
+    info.type, info.mode, info.mtime = kind, 0o644, 0
+    info.size = len(body) if kind == tarfile.REGTYPE else 0
+    info.pax_headers = pax or {}
+    return info, body
+
+
+def size_from_pax_only(archive: bytes, name: str) -> bytes:
+    """The archive with the size field of the member name's own header zeroed, so only its PAX record gives its size."""
+    at = archive.index(name.encode() + b"\0", 512)
+    at -= at % 512
+    header = bytearray(archive[at : at + 512])
+    header[124:136] = b"0" * 11 + b"\0"
+    header[148:156] = b" " * 8
+    header[148:156] = b"%06o\0 " % sum(header)
+    return archive[:at] + bytes(header) + archive[at + 512 :]
+
+
+BODIES = [b"", b"x", bytes(range(256)) * 2, bytes(range(256)) * 2 + b"!", os.urandom(3 << 20)]
+
+ARCHIVES = {
+    "pax records": tarred(
+        tarfile.PAX_FORMAT,
+        [member(f"objects/{i:064x}", b, {"YOINK.sha256": hashlib.sha256(b).hexdigest()}) for i, b in enumerate(BODIES)],
+    ),
+    "ustar read-back": read_back({f"objects/{i:064x}": b for i, b in enumerate(BODIES)} | {"index.json": b"{}"}),
+    "long and non-ascii names": tarred(
+        tarfile.PAX_FORMAT,
+        [member("objects/" + "a" * 200, b"long"), member("objekte/größe", b"umlaut"), member("d", b"", kind=tarfile.DIRTYPE)],
+    ),
+    "gnu long names": tarred(tarfile.GNU_FORMAT, [member("objects/" + "b" * 150, b"gnu"), member("short", b"s")]),
+    "global records": tarred(tarfile.PAX_FORMAT, [member("one", b"1"), member("two", b"22")], {"comment": "global"}),
+    "size from pax": size_from_pax_only(
+        tarred(tarfile.PAX_FORMAT, [member("big", b"y" * 600, {"size": "600"}), member("next", b"z")]), "big"
+    ),
+}
+
+
+def members_by_tarfile(data: bytes) -> list[tuple[str, int, bytes, dict[str, str], bytes]]:
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r|") as archive:
+        return [
+            (i.name, i.size, i.type, dict(i.pax_headers), archive.extractfile(i).read() if i.isfile() else b"")  # type: ignore[union-attr]
+            for i in archive
+        ]
+
+
+@pytest.mark.parametrize("name", ARCHIVES)
+@pytest.mark.parametrize("piece", [7, 4096, 1 << 20])
+def test_the_reader_reads_every_member_as_tarfile_does(name: str, piece: int) -> None:
+    data = ARCHIVES[name]
+    got = []
+    with object_sets.TarReader(io.BytesIO(data)) as archive:
+        while (info := archive.next()) is not None:
+            body = bytearray()
+            if info.isfile():
+                f = archive.extractfile(info)
+                if piece == 7:
+                    buf = bytearray(piece)
+                    while n := f.readinto(buf):
+                        body += buf[:n]
+                else:
+                    while chunk := f.read(piece):
+                        body += chunk
+            got.append((info.name, info.size, info.type, dict(info.pax_headers), bytes(body)))
+    assert got == members_by_tarfile(data)
+
+
+@pytest.mark.parametrize("name", ARCHIVES)
+def test_the_reader_skips_what_a_caller_leaves_unread(name: str) -> None:
+    data = ARCHIVES[name]
+    with object_sets.TarReader(io.BytesIO(data)) as archive:
+        names: list[str] = []
+        while (info := archive.next()) is not None:
+            if info.isfile() and info.size > 1:
+                assert archive.extractfile(info).read(1) == members_by_tarfile(data)[len(names)][4][:1]
+            names.append(info.name)
+    assert names == [m[0] for m in members_by_tarfile(data)]
+
+
+@pytest.mark.parametrize(
+    "cut",
+    [
+        pytest.param(lambda d: d[: d.index(BODIES[4][:64]) + 1000], id="inside a body"),
+        pytest.param(lambda d: d[: d.index(BODIES[4][:64]) - 100], id="inside a header"),
+        pytest.param(lambda d: d[: d.index(BODIES[3]) + len(BODIES[3]) + 100], id="inside the padding"),
+        pytest.param(lambda d: d[:1536] + b"\x01" * 512 + d[2048:], id="a broken header"),
+    ],
+)
+def test_the_reader_fails_on_a_cut_or_broken_archive(cut: Any) -> None:
+    def read_whole(data: bytes) -> None:
+        with object_sets.TarReader(io.BytesIO(data)) as archive:
+            while (info := archive.next()) is not None:
+                if info.isfile():
+                    archive.extractfile(info).read()
+
+    with pytest.raises(object_sets.StepError):
+        read_whole(cut(ARCHIVES["pax records"]))
+
+
+class NoBucket:
+    name = "b"
+
+    def keys(self) -> Iterator[str]:
+        return iter(())
+
+
+@pytest.mark.parametrize("command", ["restore", "verify", "list"])
+def test_restore_verify_and_list_read_through_the_reader(
+    command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refused(*_: Any, **__: Any) -> None:
+        raise AssertionError("tarfile reads the archive")
+
+    # an index of another format: each command fails on it, after the reader read it
+    stream = io.BytesIO(read_back({"index.json": b"{}"}))
+    monkeypatch.setattr(tarfile, "open", refused)
+    if command == "list":
+        monkeypatch.setattr(sys, "stdin", type("Stdin", (), {"buffer": stream})())
+        assert object_sets.main(["list"]) == 1
+        assert "of another format" in capsys.readouterr().err
+        return
+
+    def run() -> object:
+        if command == "restore":
+            return object_sets.restore(NoBucket(), stream, existing=True, max_objects=None, max_bytes=None)
+        return object_sets.verify(NoBucket(), stream, set())
+
+    with pytest.raises(object_sets.StepError, match="of another format"):
+        run()
+
+
+# Checks: every object hashed against its SHA-256, with more than one CPU beside the thread that reads the archive.
+
+
+def checked(data: bytes, workers: int, written: dict[str, bytes] | None = None) -> list[str]:
+    """Checks every member of a read-back against its PAX SHA-256 record with Checks; returns the checked names."""
+    names = []
+    with object_sets.TarReader(io.BytesIO(data)) as archive, object_sets.Checks(workers) as checks:
+        while (info := archive.next()) is not None:
+            entry = {"member": info.name, "size": info.size}
+            sink = None
+            if written is not None:
+                written[info.name] = b""
+
+                def sink(chunk: Any, name: str = info.name) -> None:
+                    written[name] += bytes(chunk)
+
+            checks.check(entry, archive.extractfile(info), info.pax_headers["YOINK.sha256"], sink)
+            names.append(info.name)
+    return names
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_checks_hash_every_object_and_hand_on_its_bytes(workers: int) -> None:
+    written: dict[str, bytes] = {}
+    names = checked(ARCHIVES["pax records"], workers, written)
+    assert names == [f"objects/{i:064x}" for i in range(len(BODIES))]
+    assert list(written.values()) == BODIES
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_checks_fail_on_an_object_that_differs_from_its_sha256(workers: int) -> None:
+    with pytest.raises(object_sets.StepError, match=f"objects/{4:064x} differs from its SHA-256"):
+        checked(corrupt(ARCHIVES["pax records"], BODIES[4][1000:1064]), workers)
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_checks_end_on_an_archive_that_ends_inside_an_object(workers: int) -> None:
+    data = ARCHIVES["pax records"]
+    with pytest.raises(object_sets.StepError, match="ends inside a member"):
+        checked(data[: data.index(BODIES[4][:64]) + (2 << 20)], workers)
+
+
+@pytest.mark.parametrize(
+    ("affinity", "cpu_max", "cpus"),
+    [(16, "max 100000\n", 16), (16, "100000 100000\n", 1), (16, "250000 100000\n", 2), (2, "800000 100000\n", 2), (16, None, 16)],
+)
+def test_the_cpus_are_the_affinity_within_the_cgroups_quota(
+    affinity: int, cpu_max: str | None, cpus: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "process_cpu_count", lambda: affinity)
+    limit = tmp_path / "cpu.max"
+    if cpu_max is not None:
+        limit.write_text(cpu_max, encoding="utf-8")
+    assert object_sets.available_cpus(limit) == cpus
+
+
+# The archive writer (TarWriter) writes what tarfile's stream mode writes in the PAX format, byte for byte, with each
+# body copied straight from its source in pieces of 1 MiB.
+
+WRITTEN = {
+    "objects": [member(f"objects/{i:064x}", b, {"YOINK.sha256": hashlib.sha256(b).hexdigest()}) for i, b in enumerate(BODIES)],
+    "index first": [member("index.json", b'{"format": 1}'), member("objects/" + "c" * 64, b"z" * 10000)],
+    "long and non-ascii names": [member("objects/" + "a" * 200, b"long"), member("objekte/größe", b"umlaut")],
+    "a whole record": [member("r", bytes(10240 - 3 * 512))],
+    "nothing": [],
+}
+
+
+def tarfile_wrote(members: list[tuple[tarfile.TarInfo, bytes]]) -> bytes:
+    return tarred(tarfile.PAX_FORMAT, members)
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+def test_the_writer_writes_what_tarfile_writes(name: str) -> None:
+    out = io.BytesIO()
+    with object_sets.TarWriter(out) as archive:
+        for info, body in WRITTEN[name]:
+            archive.addfile(info, io.BytesIO(body))
+    assert out.getvalue() == tarfile_wrote(WRITTEN[name])
+
+
+def test_the_writer_fails_on_a_body_shorter_than_its_header() -> None:
+    info, _ = member("short", b"12345")
+    with pytest.raises(OSError, match="unexpected end of data"), object_sets.TarWriter(io.BytesIO()) as archive:
+        archive.addfile(info, io.BytesIO(b"123"))
+
+
+def test_a_capture_writes_through_the_writer(s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake, endpoint = s3
+    source(fake)
+    expected = capture(endpoint, tmp_path)
+
+    def refused(*_: Any, **__: Any) -> None:
+        raise AssertionError("tarfile writes the archive")
+
+    monkeypatch.setattr(tarfile, "open", refused)
+    assert capture(endpoint, tmp_path) == expected
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.undo()
+    expected_directory = capture_directory(endpoint, scratch)
+    monkeypatch.setattr(tarfile, "open", refused)
+    assert capture_directory(endpoint, scratch) == expected_directory
+
+
+def test_check_digest_checks_one_object_where_it_is_read() -> None:
+    data = ARCHIVES["pax records"]
+    with object_sets.TarReader(io.BytesIO(corrupt(data, BODIES[4][1000:1064]))) as archive:
+        while (info := archive.next()) is not None:
+            entry = {"member": info.name, "size": info.size}
+            hashing = object_sets.Hashing(archive.extractfile(info), info.size)
+            if info.name.endswith("4"):
+                with pytest.raises(object_sets.StepError, match="differs from its SHA-256"):
+                    object_sets.check_digest(entry, hashing, info.pax_headers["YOINK.sha256"])
+            else:
+                object_sets.check_digest(entry, hashing, info.pax_headers["YOINK.sha256"])

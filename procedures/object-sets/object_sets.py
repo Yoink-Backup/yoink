@@ -56,15 +56,17 @@ import io
 import itertools
 import json
 import os
+import queue
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import deque
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, NamedTuple
+from typing import IO, TYPE_CHECKING, Any, NamedTuple, Self
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -91,6 +93,8 @@ ATTEMPTS = 5
 ERROR_STATUS = 300
 SERVER_ERROR = 500
 COPY_BUFFER = 1 << 20
+# a tar block: every header and every body's padding is a whole number of them
+BLOCK = 512
 # an object of this size or more streams into the archive instead of a scratch file, read once more for its SHA-256
 STAGE_BELOW = 64 << 20
 
@@ -403,7 +407,7 @@ def capture(  # noqa: PLR0913 the bucket, what of it and how it is read
         for entry, metadata in zip(entries, pool.map(lambda e: head_metadata(bucket, e), entries), strict=True):
             entry["metadata"] = metadata
     index = json.dumps({"format": FORMAT, "bucket": bucket.name, "objects": entries}, sort_keys=True, indent=1).encode()
-    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+    with TarWriter(out) as archive:
         add_member(archive, INDEX, len(index), 0, {}, io.BytesIO(index))
         in_order(
             entries,
@@ -496,7 +500,7 @@ def capture_directory(  # noqa: PLR0913 the bucket, what of it and how it is rea
             return download(bucket, entry, scratch, stage_below)
         return Fetched(None, "", {})
 
-    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+    with TarWriter(out) as archive:
         in_order(
             entries,
             workers,
@@ -558,15 +562,64 @@ def taken(item: tuple[dict[str, Any], concurrent.futures.Future[Fetched]]) -> tu
     return item[0], item[1].result()
 
 
+class TarWriter:
+    """Writes a tar stream to out as tarfile's stream mode ("w|") writes it in the PAX format, byte for byte: each header
+    through TarInfo.tobuf, each body straight from its source in pieces of COPY_BUFFER instead of through tarfile's
+    16 KiB copies and 10 KiB stream buffer, and at its end two end blocks and the padding to a whole record. A body
+    shorter than its header's size fails, as it fails tarfile."""
+
+    def __init__(self, out: IO[bytes]) -> None:
+        self.out = out
+        self.offset = 0
+        self.buffer = bytearray(COPY_BUFFER)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        if kind is None:
+            self.close()
+
+    def write(self, data: bytes | memoryview) -> None:
+        self.out.write(data)
+        self.offset += len(data)
+
+    def addfile(self, info: tarfile.TarInfo, fileobj: IO[bytes] | None = None) -> None:
+        """Writes the member info and, for a member with a body, info.size bytes of fileobj."""
+        self.write(info.tobuf(tarfile.PAX_FORMAT, tarfile.ENCODING, "surrogateescape"))
+        if fileobj is None:
+            return
+        view = memoryview(self.buffer)
+        left = info.size
+        while left > 0:
+            piece = view[: min(left, COPY_BUFFER)]
+            readinto = getattr(fileobj, "readinto", None)
+            if readinto is not None:
+                n = readinto(piece)
+                data: bytes | memoryview = piece[: n or 0]
+            else:
+                data = fileobj.read(len(piece))
+            if not data:
+                msg = "unexpected end of data"
+                raise OSError(msg)
+            self.write(data)
+            left -= len(data)
+        self.write(bytes(padding(info.size)))
+
+    def close(self) -> None:
+        self.write(bytes(2 * BLOCK))
+        self.write(bytes(-self.offset % tarfile.RECORDSIZE))
+
+
 def add_member(  # noqa: PLR0913, PLR0917 a tar member's header and body
-    archive: tarfile.TarFile, name: str, size: int, mtime: int, pax: dict[str, str], body: IO[bytes]
+    archive: TarWriter | tarfile.TarFile, name: str, size: int, mtime: int, pax: dict[str, str], body: IO[bytes]
 ) -> None:
     info = tarfile.TarInfo(name)
     info.size, info.mtime, info.mode, info.pax_headers = size, mtime, 0o644, pax
     archive.addfile(info, body)
 
 
-def write_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
+def write_object(archive: TarWriter | tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
     name, digest, metadata, _ = fetched
     try:
         if metadata != entry["metadata"]:
@@ -588,7 +641,7 @@ def write_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any]
             Path(name).unlink()
 
 
-def write_directory_object(archive: tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
+def write_directory_object(archive: TarWriter | tarfile.TarFile, bucket: Bucket, entry: dict[str, Any], fetched: Fetched) -> None:
     """Writes one object of a directory artifact's stream: a carry member, a staged object, or an object read now as it
     streams into its member; sets its index entry's sha256 and metadata."""
     mtime = int(parse_time(entry["lastModified"]))
@@ -622,7 +675,163 @@ def parse_time(value: str) -> float:
     return dt.datetime.fromisoformat(value).timestamp()
 
 
-def read_index(archive: tarfile.TarFile) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+class TarReader:
+    """Reads a tar stream from source as tarfile's stream mode does, member by member and byte for byte: each header
+    through tarfile's TarInfo.frombuf with the PAX records ('x', 'g') and GNU long names ('L', 'K') before it applied,
+    and each body straight from the source, without tarfile's 10 KiB stream buffer. Where tarfile's stream mode stops
+    quietly, at a broken header or a stream that ends without its end blocks, it fails."""
+
+    def __init__(self, source: IO[bytes]) -> None:
+        self.source = source
+        self.globals: dict[str, str] = {}
+        self.body: MemberBody | None = None
+        self.ended = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def exactly(self, n: int) -> bytes:
+        data = self.source.read(n)
+        while len(data) < n:
+            more = self.source.read(n - len(data))
+            if not more:
+                raise StepError("the archive ends inside a member")
+            data += more
+        return data
+
+    def next(self) -> tarfile.TarInfo | None:
+        """The next member, its body unread; None after the archive's end. What a caller left unread of the member before
+        is skipped."""
+        if self.body is not None:
+            self.body.skip()
+            self.body = None
+        pax = dict(self.globals)
+        names: dict[bytes, str] = {}
+        while (info := self.header()) is not None:
+            if info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
+                records = pax_records(self.extension(info))
+                if info.type == tarfile.XGLTYPE:
+                    self.globals.update(records)
+                pax.update(records)
+            elif info.type in (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK):
+                names[info.type] = self.extension(info).split(b"\0", 1)[0].decode(tarfile.ENCODING, "surrogateescape")
+            else:
+                applied(info, pax, names)
+                holds_data = info.isreg() or info.type not in tarfile.SUPPORTED_TYPES
+                self.body = MemberBody(self, info.size if holds_data else 0)
+                return info
+        return None
+
+    def header(self) -> tarfile.TarInfo | None:
+        """The next header as it stands, None at the archive's end."""
+        if self.ended:
+            return None
+        header = self.source.read(BLOCK)
+        if not header:
+            raise StepError("the archive ends without its end")
+        if len(header) < BLOCK:
+            header += self.exactly(BLOCK - len(header))
+        if header.count(0) == BLOCK:
+            self.ended = True
+            return None
+        try:
+            return tarfile.TarInfo.frombuf(header, tarfile.ENCODING, "surrogateescape")
+        except tarfile.HeaderError as e:
+            raise StepError(f"the archive holds a broken header: {e}") from None
+
+    def extension(self, info: tarfile.TarInfo) -> bytes:
+        """The body of a PAX or GNU long name member, which describes the member after it."""
+        return self.exactly(info.size + padding(info.size))[: info.size]
+
+    def extractfile(self, info: tarfile.TarInfo) -> MemberBody:
+        """The body of the member next answered last."""
+        if self.body is None or not info.isfile():
+            raise StepError(f"the archive's {info.name!r} has no body to read now")
+        return self.body
+
+
+def applied(info: tarfile.TarInfo, pax: dict[str, str], names: dict[bytes, str]) -> None:
+    """Applies the PAX records and GNU long names that came before a member to its header, as tarfile does."""
+    if info.type == tarfile.GNUTYPE_SPARSE or "GNU.sparse.map" in pax or "GNU.sparse.major" in pax:
+        raise StepError(f"the archive holds {info.name!r}, a sparse member")
+    if (name := names.get(tarfile.GNUTYPE_LONGNAME)) is not None:
+        info.name = name.removesuffix("/") if info.isdir() else name
+    if (link := names.get(tarfile.GNUTYPE_LONGLINK)) is not None:
+        info.linkname = link
+    if "path" in pax:
+        info.name = pax["path"].rstrip("/")
+    if "linkpath" in pax:
+        info.linkname = pax["linkpath"]
+    if "size" in pax:
+        info.size = int(pax["size"])
+    info.pax_headers = pax
+
+
+class MemberBody:
+    """The body of a tar member as it streams past: read and readinto hand on at most its bytes, straight from the
+    archive's source."""
+
+    def __init__(self, reader: TarReader, size: int) -> None:
+        self.reader, self.left, self.pad = reader, size, padding(size)
+
+    def read(self, n: int = -1) -> bytes:
+        if self.left <= 0:
+            return b""
+        n = self.left if n < 0 else min(n, self.left)
+        data = self.reader.source.read(n)
+        if not data:
+            raise StepError("the archive ends inside a member")
+        self.left -= len(data)
+        return data
+
+    def readinto(self, b: bytearray | memoryview) -> int:
+        if self.left <= 0:
+            return 0
+        view = memoryview(b).cast("B")
+        n = self.reader.source.readinto(view[: min(len(view), self.left)])  # type: ignore[attr-defined]
+        if not n:
+            raise StepError("the archive ends inside a member")
+        self.left -= n
+        return int(n)
+
+    def skip(self) -> None:
+        """Reads past what is left of the body and its padding."""
+        buf = bytearray(min(self.left, COPY_BUFFER))
+        while self.left > 0:
+            self.readinto(buf)
+        if self.pad:
+            self.reader.exactly(self.pad)
+            self.pad = 0
+
+
+def padding(size: int) -> int:
+    """How many bytes pad a body of size bytes to whole blocks."""
+    return -size % BLOCK
+
+
+def pax_records(data: bytes) -> dict[str, str]:
+    """The records of a PAX header's body: "<length> <keyword>=<value>\\n", each length counting the whole record."""
+    records: dict[str, str] = {}
+    at = 0
+    while at < len(data):
+        space = data.find(b" ", at)
+        try:
+            length = int(data[at:space])
+        except ValueError:
+            raise StepError("the archive holds a broken PAX header") from None
+        record = data[space + 1 : at + length]
+        if length <= 0 or space < 0 or not record.endswith(b"\n") or b"=" not in record:
+            raise StepError("the archive holds a broken PAX header")
+        keyword, _, value = record[:-1].partition(b"=")
+        records[keyword.decode("utf-8")] = value.decode("utf-8", "surrogateescape")
+        at += length
+    return records
+
+
+def read_index(archive: TarReader) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The archive's index, its first member, checked: every key and member once, sizes and metadata present, and in
     format 2 each object's SHA-256."""
     first = archive.next()
@@ -650,7 +859,7 @@ def read_index(archive: tarfile.TarFile) -> tuple[dict[str, Any], list[dict[str,
     return index, objects
 
 
-def objects_of(archive: tarfile.TarFile, index: dict[str, Any]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
+def objects_of(archive: TarReader, index: dict[str, Any]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
     """Each object of the index with its member's reader and its SHA-256. In format 1 the members follow the index's
     order, each with its SHA-256 in its PAX record YOINK.sha256; in format 2 they come in any order and the SHA-256 is
     the index's, which a YOINK.sha256 record must repeat. A member missing, repeated, of another size or beyond the
@@ -660,7 +869,7 @@ def objects_of(archive: tarfile.TarFile, index: dict[str, Any]) -> Iterator[tupl
     return objects_in_any_order(archive, index["objects"])
 
 
-def objects_in_order(archive: tarfile.TarFile, objects: list[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
+def objects_in_order(archive: TarReader, objects: list[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
     for entry in objects:
         info = archive.next()
         if info is None or info.name != entry["member"] or not info.isfile() or info.size != entry["size"]:
@@ -673,9 +882,7 @@ def objects_in_order(archive: tarfile.TarFile, objects: list[dict[str, Any]]) ->
         raise StepError("the archive holds a member its index does not list")
 
 
-def objects_in_any_order(
-    archive: tarfile.TarFile, objects: list[dict[str, Any]]
-) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
+def objects_in_any_order(archive: TarReader, objects: list[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], IO[bytes], str]]:
     listed = {o["member"]: o for o in objects}
     seen: set[str] = set()
     while (info := archive.next()) is not None:
@@ -694,7 +901,7 @@ def objects_in_any_order(
         raise StepError(f"the archive lacks {len(listed) - len(seen)} objects its index lists")
 
 
-def member_body(archive: tarfile.TarFile, info: tarfile.TarInfo, entry: dict[str, Any]) -> IO[bytes]:
+def member_body(archive: TarReader, info: tarfile.TarInfo, entry: dict[str, Any]) -> IO[bytes]:
     body = archive.extractfile(info)
     if body is None:
         raise StepError(f"object {entry['member']} is no file")
@@ -716,9 +923,100 @@ class Hashing:
         self.digest.update(data)
         return data
 
+    def readinto(self, b: bytearray | memoryview) -> int:
+        """Reads into b what read would hand on, without a buffer of its own: the body must have readinto."""
+        if self.left <= 0:
+            return 0
+        view = memoryview(b).cast("B")[: min(len(b), self.left)]
+        n = self.body.readinto(view)  # type: ignore[attr-defined]
+        self.left -= n
+        self.digest.update(view[:n])
+        return int(n)
+
+
+# how many objects Checks hashes at once at most, and how many chunks of theirs it holds for each
+CHECK_WORKERS = 4
+CHUNKS_PER_WORKER = 4
+
+
+def available_cpus(cpu_max: Path = Path("/sys/fs/cgroup/cpu.max")) -> int:
+    """The CPUs this process may run on, within its cgroup's CPU quota (a whole CPU at least)."""
+    cpus = os.process_cpu_count() or 1
+    with contextlib.suppress(OSError, ValueError):
+        quota, period = cpu_max.read_text(encoding="utf-8").split()
+        if quota != "max":
+            cpus = min(cpus, max(1, int(quota) // int(period)))
+    return cpus
+
+
+class Checks:
+    """Checks objects against their SHA-256 as an archive streams past. With more than one worker, up to that many
+    objects are hashed at once beside the thread that reads the archive, each object's chunks in order, holding at most
+    CHUNKS_PER_WORKER chunks per worker; a failure surfaces at the next check or at the end. With one, each object is
+    hashed where it is read."""
+
+    def __init__(self, workers: int) -> None:
+        self.pool = concurrent.futures.ThreadPoolExecutor(workers) if workers > 1 else None
+        self.room = threading.Semaphore(workers * CHUNKS_PER_WORKER)
+        self.pending: deque[concurrent.futures.Future[None]] = deque()
+        self.buffer = bytearray(COPY_BUFFER)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        if self.pool is None:
+            return
+        self.pool.shutdown(wait=True)
+        if kind is None:
+            for f in self.pending:
+                f.result()
+
+    def check(
+        self, entry: dict[str, Any], body: IO[bytes], digest: str, sink: Callable[[bytes | memoryview], object] | None = None
+    ) -> None:
+        """Reads the object's body whole, hands each chunk to sink in this thread, and checks the body against digest."""
+        while self.pending and self.pending[0].done():
+            self.pending.popleft().result()
+        if self.pool is None:
+            hashing = Hashing(body, entry["size"])
+            view = memoryview(self.buffer)
+            while n := hashing.readinto(view):
+                if sink is not None:
+                    sink(view[:n])
+            require_size(entry, entry["size"] - hashing.left)
+            require_digest(entry, hashing, digest)
+            return
+        chunks: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        self.pending.append(self.pool.submit(self.hash, entry, chunks, digest))
+        left = entry["size"]
+        try:
+            while left > 0:
+                chunk = body.read(min(COPY_BUFFER, left))
+                if not chunk:
+                    require_size(entry, entry["size"] - left)
+                left -= len(chunk)
+                if sink is not None:
+                    sink(chunk)
+                self.room.acquire()
+                chunks.put(chunk)
+        finally:
+            chunks.put(None)
+
+    def hash(self, entry: dict[str, Any], chunks: queue.SimpleQueue[bytes | None], digest: str) -> None:
+        h = hashlib.sha256()
+        while (chunk := chunks.get()) is not None:
+            h.update(chunk)
+            self.room.release()
+        if h.hexdigest() != digest:
+            raise StepError(f"object {entry['member']} differs from its SHA-256")
+
 
 def check_digest(entry: dict[str, Any], body: Hashing, digest: str) -> None:
-    while body.read(COPY_BUFFER):
+    """Reads body to its end and checks it against digest, in this thread: for procedures built on this script that
+    check one object at a time; Checks checks many."""
+    buf = bytearray(min(entry["size"], COPY_BUFFER))
+    while body.readinto(buf):
         pass
     require_digest(entry, body, digest)
 
@@ -780,7 +1078,7 @@ def restore(  # noqa: PLR0913 the archive, the bucket and how much to write
     single_limit: int = SINGLE_PUT_LIMIT,
 ) -> list[str]:
     """Writes the archive's objects (all, or a sample) into the bucket, which must be empty; returns the written keys."""
-    with tarfile.open(fileobj=source, mode="r|") as archive:
+    with TarReader(source) as archive, Checks(min(available_cpus(), CHECK_WORKERS)) as checks:
         index, objects = read_index(archive)
         chosen = sample(objects, max_objects, max_bytes)
         if not existing:
@@ -793,7 +1091,7 @@ def restore(  # noqa: PLR0913 the archive, the bucket and how much to write
                 put(bucket, entry, body, digest, part_size=part_size, single_limit=single_limit)
                 written.append(entry["key"])
             else:
-                check_digest(entry, Hashing(body, entry["size"]), digest)
+                checks.check(entry, body, digest)
     return written
 
 
@@ -824,10 +1122,10 @@ def verify(bucket: Bucket, source: IO[bytes], written: set[str]) -> int:
         beyond, lacking = len(held - written), len(written - held)
         raise StepError(f"bucket {bucket.name} holds {beyond} keys beyond the written ones and lacks {lacking}")
     checked = 0
-    with tarfile.open(fileobj=source, mode="r|") as archive:
+    with TarReader(source) as archive, Checks(min(available_cpus(), CHECK_WORKERS)) as checks:
         index, _ = read_index(archive)
         for entry, body, digest in objects_of(archive, index):
-            check_digest(entry, Hashing(body, entry["size"]), digest)
+            checks.check(entry, body, digest)
             if entry["key"] not in written:
                 continue
             size, held_digest, metadata = read_back(bucket, entry["key"])
@@ -863,7 +1161,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--workers takes at least 1")
     try:
         if args.command == "list":
-            with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+            with TarReader(sys.stdin.buffer) as archive:
                 index, _ = read_index(archive)
             json.dump(index, sys.stdout, indent=1)
             print()
