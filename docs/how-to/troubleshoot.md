@@ -15,7 +15,7 @@ are. You use it when a run failed, an alert fired or a status names a reason you
 | --- | --- | --- |
 | A restore test fails with `TargetNotIsolated` | The network plugin does not enforce the isolation provider's policies, or a probe reached something | Fix the provider (`networkPolicy.provider`) or the plugin, never the check |
 | A first backup ends `SubjectNotReady` (alert `YoinkBackupSubjectNotReady`) | The store never reported Ready before the slot passed. The Backup's `status.message` names the subject's condition that is not Ready | Make the store Ready. Each next slot's Backup waits for the subject again and runs once the subject is Ready ([the subject's readiness](../reference/copier-and-age-reader.md#the-subjects-readiness)) |
-| `status.refusedBackup` names `NamespaceHeld` | The namespace has the label `yoink-backup.org/hold` or is in a switchover's restore hold | Remove the label once the hold is over ([held namespaces](../reference/copier-and-age-reader.md#held-namespaces)) |
+| `status.refusedBackup` names `NamespaceHeld` | The namespace has the label `yoink-backup.org/hold` | Remove the label once the hold is over ([held namespaces](../reference/copier-and-age-reader.md#held-namespaces)) |
 | `StorageQuotaExceeded`, state **Backups refused** | A storage quota with `enforcement: Refuse` is exceeded | Raise the quota or let points expire ([set storage quotas](set-storage-quotas.md#handle-an-exceeded-quota)) |
 | `QuotaExceeded` | The namespace's Kubernetes ResourceQuota refused a step's object | Raise the ResourceQuota or the step's requests |
 | `InputMissing` | A Secret or key a grant names did not exist within the step's deadline | Check that the Secret the grant names exists beside the store with the keys it lists |

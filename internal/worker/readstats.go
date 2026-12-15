@@ -208,9 +208,10 @@ func (s *readStats) take(now time.Time) readSummary {
 	}
 }
 
-// idle says whether the window finished no read, ended with none in flight and waited on no pipe.
+// idle says whether the window finished no read, ended with none in flight, served the steps nothing and waited on no
+// pipe.
 func (r readSummary) idle() bool {
-	return r.Reads == 0 && r.InFlight == 0 && r.PipeBlocked == 0
+	return r.Reads == 0 && r.InFlight == 0 && r.ServedMBps == 0 && r.PipeBlocked == 0
 }
 
 // attrs are the summary's log attributes: rates and sizes in two decimals, times in milliseconds.

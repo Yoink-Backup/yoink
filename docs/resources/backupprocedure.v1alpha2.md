@@ -94,7 +94,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.close[].stdout` | object | The file of /work the standard output becomes. |
 | `spec.actions.close[].stdout.file` | string | The file of /work the standard output becomes, a path below /work. Required. |
 | `spec.actions.close[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
-| `spec.actions.extra` | map of list of object | Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with the offline replay's --action &lt;name&gt;, or a switchover plan's procedure step names it. |
+| `spec.actions.extra` | map of list of object | Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with the offline replay's --action &lt;name&gt;. |
 | `spec.actions.extra.*[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
 | `spec.actions.extra.*[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.extra.*[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
@@ -140,7 +140,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.inspect[].stdout` | object | The file of /work the standard output becomes: the file externalPoints.copy.inspect reads. Required. |
 | `spec.actions.inspect[].stdout.file` | string | The file of /work the standard output becomes, a path below /work. Required. |
 | `spec.actions.inspect[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run. |
-| `spec.actions.into` | list of object | The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target store through intoBindings. They read the Restore's $(restore.namespace) and $(restore.name), which a Restore made anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote, and $(restore.replace), true when the Restore replaces what the store holds (spec.import.replace) and false otherwise. |
+| `spec.actions.into` | list of object | The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target store through intoBindings. They read the Restore's $(restore.namespace) and $(restore.name), which a Restore made anew after a failed attempt keeps, so a step can tell what an earlier attempt of the same Restore wrote. |
 | `spec.actions.into[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
 | `spec.actions.into[].env` | map of string | Further environment variables of the step, by name. |
 | `spec.actions.into[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
@@ -449,7 +449,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.intoBindings.*.configRef` | string | The ClusterBindingFormat that places the granted credential in the step's environment and files. Required. |
 | `spec.intoBindings.*.from` | string | What the grant resolves against: target, the store the Restore writes into. Required. One of `target`. |
 | `spec.intoBindings.*.grantRef` | string | The ClusterBackupGrant that says which credential of the bound object the step receives. Required. |
-| `spec.parameters` | map of list of string | Lists of arguments, by name, that a step's exec expands as $(parameters.&lt;name&gt;\[\*\]); a switchover's procedure step may set them. |
+| `spec.parameters` | map of list of string | Lists of arguments, by name, that a step's exec expands as $(parameters.&lt;name&gt;\[\*\]); a replay's --set sets one for its run. |
 | `spec.points` | string | Whose the points of the procedure's data sets are. Sealed: the platform's own, which the capture action makes. External: someone else's, such as the snapshots a store's provider takes on its own schedule, which the list action only lists; such a procedure has no capture, and its DataSets' points are External too. One of `Sealed`, `External`. Default: `"Sealed"`. |
 | `spec.prepareBindings` | map of object | What a prepare step binds: the subject (subjectRef), through a grant and a binding format. |
 | `spec.prepareBindings.*.configRef` | string | The ClusterBindingFormat that places the granted credential in the step's environment and files. Required. |
@@ -470,7 +470,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.replaces[].generation` | integer (int64) | The frozen procedure's generation, with its uid; absent, every generation of the uid before the declaring one. |
 | `spec.replaces[].reason` | string | Why this generation replaces the frozen one, in plain words; the Restore and each step that runs with the replacement record it. Required. |
 | `spec.replaces[].uid` | string | The frozen procedure object's uid. |
-| `spec.restoredCount` | object | The output of a restore or verify step that says how many objects the restore wrote. When a restore of this procedure ends with it at "0", the platform says so instead of a plain success: an in-cluster Restore's outcome reason is RestoredNothing, a replay's outcome is RestoredNothing, and a switchover step that ran it records it, so a restore that took nothing of its point is never mistaken for a full one. |
+| `spec.restoredCount` | object | The output of a restore or verify step that says how many objects the restore wrote. When a restore of this procedure ends with it at "0", the platform says so instead of a plain success: an in-cluster Restore's outcome reason is RestoredNothing, and so is a replay's outcome, so a restore that took nothing of its point is never mistaken for a full one. |
 | `spec.restoredCount.output` | string | The name of a restore or verify step's output (outputs) whose value is that count. Required. |
 | `spec.runtimeRef` | object | The runtime whose image the steps run in, unless a step names its own runtimeRef. Required. |
 | `spec.runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |

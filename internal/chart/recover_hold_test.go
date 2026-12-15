@@ -9,6 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 )
@@ -158,4 +160,19 @@ func TestARecoverHoldKeepsItsStoppedWorkloadsStopped(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// as is a client that acts as user (the administrator when empty), as the API server's impersonation lets it.
+func as(t *testing.T, config *rest.Config, user string) dynamic.Interface {
+	t.Helper()
+	c := rest.CopyConfig(config)
+	if user != "" {
+		// RBAC lets the impersonated user do anything; only admission tells them apart
+		c.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: []string{"system:masters", "system:authenticated"}}
+	}
+	client, err := dynamic.NewForConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
 }

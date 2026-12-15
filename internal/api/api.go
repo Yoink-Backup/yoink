@@ -44,7 +44,6 @@ var (
 	DataSets       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "datasets"}
 	Restores       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "restores"}
 	Imports        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "clusterbackupimports"}
-	Switchovers    = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "switchovers"}
 )
 
 // LabelChangeTest, "true" on a DataSet, has the coordinator prove each change of the DataSet's procedure with a restore
@@ -55,11 +54,6 @@ var LabelChangeTest = Key("change-test")
 // disposable fixture that a change test may overwrite while its app runs: the change test recovers the captured point
 // over it instead of drilling it, which runs the drill first and then the recover steps.
 var LabelChangeTestRecover = Key("change-test-recover")
-
-// AnnotationStoreServersReleased on a Namespace lists, comma-separated, the data sets of the namespace whose store servers
-// the restore hold no longer keeps waiting (its parameter's waitingDataSets): a switchover's data step adds a data set
-// once the pairs its pair comes after are restored.
-var AnnotationStoreServersReleased = Key("store-servers-released")
 
 // Key is the platform's label or annotation name under its domain: <Domain>/<name>.
 func Key(name string) string { return Domain + "/" + name }

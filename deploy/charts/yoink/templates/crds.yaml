@@ -6,8 +6,6 @@ release goes (crds.keep). */ -}}
 {{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
 {{- $crd := $.Files.Get $path | fromYaml }}
 {{- $annotations := merge (dict) ($.Values.crds.annotations | default dict) ($crd.metadata.annotations | default dict) }}
-{{- /* the release whose chart applied them, which a switchover checks against its own (docs/switchover.md) */ -}}
-{{- $_ := set $annotations "backup.yoink-backup.org/version" $.Chart.AppVersion }}
 {{- if $.Values.crds.keep }}
 {{- $_ := set $annotations "helm.sh/resource-policy" "keep" }}
 {{- end }}

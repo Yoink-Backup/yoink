@@ -25,7 +25,6 @@ import (
 	"k8s.io/client-go/transport"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
-	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
@@ -33,7 +32,7 @@ import (
 // Status is the registered DataSet and Restore view returned by the web API.
 type Status = statusview.Status
 
-//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html switchovers.html steplog.js
+//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html steplog.js
 var assets embed.FS
 
 // pages parses the console's templates for one place of a console: a fleet's lists, a fleet's cluster, or a single
@@ -119,14 +118,13 @@ func pages(p place) *template.Template {
 			}
 			return t.UTC().Format(time.RFC3339)
 		},
-		"confirmed": confirmationPoint,
 		"date": func(t *metav1.Time) string {
 			if t == nil || t.IsZero() {
 				return "Not reported"
 			}
 			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
-	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html", "switchovers.html"))
+	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html"))
 }
 
 // NewHandler serves one cluster through its Kubernetes Service IP and mounted CA bundle.
@@ -160,9 +158,8 @@ type clusterConsole struct {
 	logs    logFollower
 	who     func(context.Context, string) viewer
 	rights  http.HandlerFunc
-	// switchovers reads the cluster's Switchover records; place is where the cluster's pages are
-	switchovers switchoverReader
-	place       place
+	// place is where the cluster's pages are
+	place place
 }
 
 // pageSecurity is every HTML page's content security policy: its own styles, scripts, images and live stream only.
@@ -372,19 +369,11 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		return index
 	}}
 	console.place = here
-	console.switchovers = func(ctx context.Context, token string) ([]v1alpha2.Switchover, error) {
-		client, err := dynamicClient(token)
-		if err != nil {
-			return nil, err
-		}
-		return statusview.ReadSwitchovers(ctx, client)
-	}
 	if !fleet {
 		consoles := map[string]*clusterConsole{cluster: console}
 		single := fleetOverview([]string{cluster}, consoles, page)
 		mux.HandleFunc("GET /runs", single)
 		mux.HandleFunc("GET /points", single)
-		mux.HandleFunc("GET /switchovers", serveSwitchovers([]string{cluster}, consoles, page))
 	}
 	console.points = func(ctx context.Context, token, namespace, dataSet string) pointIndex {
 		_, dyn, err := clients(token)
@@ -401,15 +390,12 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}/points/{run}", point)
 	download := servePointDownload(files)
 	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}/points/{run}/download", download)
-	switchover := showSwitchover(page, dynamicClient, here, who)
-	mux.HandleFunc("GET /switchovers/{name}", switchover)
 	if !fleet {
 		// a single cluster's console serves a run, a data set and a point at the same paths as a fleet's
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/runs/{name}", run)
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/datasets/{name}", dataSet)
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/datasets/{name}/points/{run}", point)
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/datasets/{name}/points/{run}/download", download)
-		mux.HandleFunc("GET /clusters/"+cluster+"/switchovers/{name}", switchover)
 	}
 	mux.HandleFunc("GET /runs/detail", runDetailRedirect(here))
 	return console, nil

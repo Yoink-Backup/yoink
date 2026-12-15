@@ -379,7 +379,7 @@ of a `ClusterRecoveryService`. Such a service may also:
 ### Records of finished restores
 
 <a id="restore-records"></a>Every Restore leaves a record that outlives it, whatever its mode (a restore test, a
-`beside`, an `into`, also as a switchover's data step) and whoever made its point. When a Restore ends, the
+`beside`, an `into`) and whoever made its point. When a Restore ends, the
 coordinator writes the record into the journal and only then reports the end in the Restore's status.
 
 | Property | Value |

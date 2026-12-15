@@ -357,11 +357,10 @@ func (l *lab) newRun(name string) run {
 	return run{point: l.scratch(name + "-point"), work: l.scratch(name + "-work"), scalars: map[string]string{"target.database": "restored"}}
 }
 
-// intoRun is an into's run of point for the Restore namespace/name, with that Restore's scalars: one that replaces
-// nothing.
+// intoRun is an into's run of point for the Restore namespace/name, with that Restore's scalars.
 func intoRun(point run, namespace, name string) run {
 	scalars := maps.Clone(point.scalars)
-	scalars["restore.namespace"], scalars["restore.name"], scalars["restore.replace"] = namespace, name, "false"
+	scalars["restore.namespace"], scalars["restore.name"] = namespace, name
 	return run{point: point.point, scalars: scalars}
 }
 
@@ -515,39 +514,10 @@ INSERT INTO migrations VALUES (1), (2);
 	if err := l.step(v2, v2.Actions["into"][0], again, web); err == nil {
 		t.Fatal("the into's first step accepted a store with relations")
 	}
-	// a Restore that replaces what the store holds, as a switchover's rerun makes, drops every object the owner login
-	// owns there, also what the store's app wrote after the earlier restore, and restores again
-	l.query(web, "CREATE TABLE written_by_the_app (id integer); INSERT INTO items (id) SELECT max(id) + 1 FROM items")
-	replacing := intoRun(point, "shop", "rerun")
-	replacing.scalars["restore.replace"] = "true"
-	replacing.work = l.scratch("into-replace")
-	if err := l.phase(v2, "into", replacing, owned); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, l.query(web, "SELECT count(*), to_regclass('written_by_the_app') IS NULL, to_regnamespace('yoink_into') IS NULL FROM items"), "2|t|t")
-	// the provisioner's default privileges for the reader stay, a kind of object no restore writes; the owner's function,
-	// which a restore could have written, goes with what the restores wrote
-	expect(t, l.query(web, "SELECT (SELECT count(*) FROM pg_default_acl WHERE pg_get_userbyid(defaclrole) = 'web owner'), to_regproc('kept') IS NULL"), "1|t")
-	// a replacing Restore stopped after its restore is replaced alike by the next one
-	interrupted := intoRun(point, "shop", "rerun-2")
-	interrupted.scalars["restore.replace"] = "true"
-	interrupted.work = l.scratch("into-replace-interrupted")
-	for i, a := range v2.Actions["into"][:2] {
-		if err := l.step(v2, a, interrupted, web); err != nil {
-			t.Fatalf("replacing into step %d: %v", i+1, err)
-		}
-	}
-	last := intoRun(point, "shop", "rerun-3")
-	last.scalars["restore.replace"] = "true"
-	last.work = l.scratch("into-replace-last")
-	if err := l.phase(v2, "into", last, owned); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, l.query(web, "SELECT count(*), to_regnamespace('yoink_into') IS NULL FROM items"), "2|t")
 
 	// every kind of object a restore can write as its login, a publication and a language among them, in a point an into
-	// writes twice into one store, retried and replaced: a superuser login restores it, as only a superuser creates a
-	// language, one that is not the bootstrap superuser, whose objects PostgreSQL records no owner of
+	// writes into one store and retries: a superuser login restores it, as only a superuser creates a language, one
+	// that is not the bootstrap superuser, whose objects PostgreSQL records no owner of
 	l.sql(source, "postgres", `
 CREATE ROLE "extras owner" SUPERUSER LOGIN PASSWORD :'password';
 CREATE DATABASE extras;
@@ -573,18 +543,13 @@ CREATE FUNCTION one() RETURNS integer LANGUAGE plsample AS 'begin return 1; end'
 			t.Fatalf("extras into step %d: %v", i+1, err)
 		}
 	}
-	// in this order: the into without replace needs the database the interrupted attempt left, which the replacing one
-	// fills
-	for _, into := range []struct{ name, replace string }{{"extras", "false"}, {"extras-replaced", "true"}} {
-		name, replace := into.name, into.replace
-		again := intoRun(extras, "shop", name)
-		again.scalars["restore.replace"] = replace
-		again.work = l.scratch(name + "-into")
-		if err := l.phase(v2, "into", again, map[string]map[string]string{"targetOwner": superuser}); err != nil {
-			t.Fatalf("the into %s (replace %s): %v", name, replace, err)
-		}
-		expect(t, l.query(superuser, "SELECT one(), (SELECT count(*) FROM pg_publication), (SELECT count(*) FROM things)"), "1|1|1")
+	// the same Restore made anew empties what the interrupted attempt wrote and restores again
+	again = intoRun(extras, "shop", "extras")
+	again.work = l.scratch("extras-into")
+	if err := l.phase(v2, "into", again, map[string]map[string]string{"targetOwner": superuser}); err != nil {
+		t.Fatalf("the into again: %v", err)
 	}
+	expect(t, l.query(superuser, "SELECT one(), (SELECT count(*) FROM pg_publication), (SELECT count(*) FROM things)"), "1|1|1")
 	// the drop knows every kind of object of a database that has an owner: each catalog with an owner column, a large
 	// object's owner in its metadata and its dependencies under pg_largeobject
 	raw, err := os.ReadFile("into.sql")

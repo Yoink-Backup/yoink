@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -134,7 +135,7 @@ func TestAStepOfADirectoryArtifactKnowsItIsOne(t *testing.T) {
 }
 
 // An into step reads the Restore that runs it as $(restore.namespace) and $(restore.name), which stay the same when a
-// person or a switchover makes a failed Restore anew, so a step can recognise what an earlier attempt of the same
+// person makes a failed Restore anew, so a step can recognise what an earlier attempt of the same
 // request wrote; no step of another phase reads them.
 func TestAnIntoStepReadsTheRestoresNamespaceAndName(t *testing.T) {
 	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)
@@ -152,5 +153,12 @@ func TestAnIntoStepReadsTheRestoresNamespaceAndName(t *testing.T) {
 	restore.Phase = "restore"
 	if _, err := restore.compile(); err == nil {
 		t.Fatal("a restore step read the Restore's name")
+	}
+	// no Restore replaces what its store holds: an into step that asks whether it does is refused
+	replacing := into
+	replacing.Procedure = json.RawMessage(strings.Replace(string(proc), `"--by=$(restore.namespace)/$(restore.name)"`, `"--replace=$(restore.replace)"`, 1))
+	replacing.Scalars = map[string]string{"restore.namespace": "app", "restore.name": "move-1", "restore.replace": "false"}
+	if _, err := replacing.compile(); err == nil {
+		t.Fatal("an into step read $(restore.replace)")
 	}
 }

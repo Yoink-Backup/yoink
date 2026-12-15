@@ -1,1 +1,0 @@
-- Show only the cluster selector on cluster-wide switchover pages and keep the selected namespace when returning to other sections.

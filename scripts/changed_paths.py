@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path, help="the file to append run=true|false to; standard output without it")
     parser.add_argument("base", help="the commit the change is based on; empty or all zeros for none")
-    parser.add_argument("prefixes", nargs="+", help="paths relative to the repository's root, such as internal/switchover/")
+    parser.add_argument("prefixes", nargs="+", help="paths relative to the repository's root, such as internal/replay/")
     arguments = parser.parse_args(argv)
     files = changed(arguments.root, arguments.base)
     if files is None:

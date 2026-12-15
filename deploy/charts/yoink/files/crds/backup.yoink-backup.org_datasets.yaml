@@ -3,7 +3,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    backup.yoink-backup.org/condition-types: ExternalCopyUnreleased,ExternalCopyPublic,RecoveryBundle,TierKnown
     controller-gen.kubebuilder.io/version: v0.23.0
   name: datasets.backup.yoink-backup.org
 spec:
@@ -334,34 +333,6 @@ spec:
                     - siteRef
                     type: object
                 type: object
-              storeServers:
-                description: |-
-                  The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds
-                  their namespace, so that a Restore into finds the store serving: each one's pod template carries the label
-                  yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's
-                  switchover.holdStoreServers). Every other workload of a held namespace stays held.
-                items:
-                  description: BackupProcedureRecoverWorkload is a workload of the
-                    subject's namespace by its kind and name.
-                  properties:
-                    kind:
-                      description: Deployment or StatefulSet.
-                      enum:
-                      - Deployment
-                      - StatefulSet
-                      type: string
-                    name:
-                      description: The workload's name.
-                      maxLength: 253
-                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                      type: string
-                  required:
-                  - kind
-                  - name
-                  type: object
-                maxItems: 16
-                type: array
-                x-kubernetes-list-type: atomic
               subjectRef:
                 description: The object the data set backs up, of a kind the procedure's
                   subjectTypes names, in the DataSet's namespace.

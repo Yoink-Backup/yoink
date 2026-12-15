@@ -11,15 +11,10 @@ it.
 | --- | --- |
 | The recipe | [`deploy/charts/yoink/recipes/kubernetes-api.yaml`](../../deploy/charts/yoink/recipes/kubernetes-api.yaml) |
 
-It embeds no script: the scripts that read the binding belong to the recipes that use it. These name it in their
+It embeds no script: the scripts that read the binding belong to the recipes that use it. This one names it in its
 `requires`:
 
 - [`cluster-state`](../cluster-state/README.md)
-- [`switchover-kubernetes`](../switchover/kubernetes/README.md)
-- [`switchover-argo-cd`](../switchover/argo-cd/README.md)
-- [`switchover-crossplane`](../switchover/crossplane/README.md)
-- [`switchover-flux`](../switchover/flux/README.md)
-- [`switchover-git`](../switchover/git/README.md)
 
 ## What it does
 
@@ -31,7 +26,7 @@ The recipe declares no phases and no steps. A step that binds the format finds t
 | `server` | The API server's URL |
 | `token` | A bearer token |
 | `ca.crt` | The API server's CA certificate (PEM) |
-| `expires` | Only for a token a switchover renews: when the current token expires |
+| `expires` | Only for a token a replay renews: when the current token expires |
 
 Where the keys come from depends on who runs the step:
 
@@ -39,10 +34,9 @@ Where the keys come from depends on who runs the step:
 | --- | --- |
 | A backup's capture | `token` and `ca.crt` from a grant with an `apiServerToken`, as the recipe `cluster-state`'s grant `cluster-state-reader` gives them. The procedure names the server itself (its parameter `server`) |
 | A restore test | `server`, `token` and `ca.crt` from its recovery service's output, as the recipe `cluster-state`'s throwaway API server `empty-kubernetes-api` offers them |
-| A switchover or a replay | The directory you give with `--bind <binding>=<dir>`: the three files, or a `kubeconfig` whose user is an exec credential plugin, from which the program hands the step a token it renews, with `expires` beside it ([Forms of a Kubernetes API binding](../../docs/reference/switchover-plans.md#forms-of-a-kubernetes-api-binding)) |
+| A replay | The directory you give with `--bind <binding>=<dir>`: the three files, or a `kubeconfig` whose user is an exec credential plugin, from which the program hands the step a token it renews, with `expires` beside it ([Offline replay](../../docs/reference/replay.md)) |
 
-The scripts that read the binding are `cluster_state.py --credentials <dir>` and the switchover actions' shared
-[`kube.py`](../switchover/kubernetes/kube.py).
+The script that reads the binding is `cluster_state.py --credentials <dir>`.
 
 ## Install
 
@@ -65,7 +59,7 @@ procedureCatalog:
     kubernetes-api:
       description: >-
         The keys server, token and ca.crt as files of /bindings/<binding>, which cluster_state.py --credentials reads. A
-        switchover also takes the binding as the one key kubeconfig, whose current context's user is an exec credential
+        replay also takes the binding as the one key kubeconfig, whose current context's user is an exec credential
         plugin (client.authentication.k8s.io, such as an OIDC login): it hands each step server, ca.crt, a token valid
         now and expires (when that token expires), and renews token and expires before the token expires for as long as
         the step runs. A step reads token again for every request and, refused with 401 while expires is there, waits for

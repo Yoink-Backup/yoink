@@ -108,7 +108,7 @@ def test_the_built_sites_links_and_loads_are_checked(tmp_path: Path) -> None:
 
 def test_the_repositorys_pages_are_staged_and_named() -> None:
     staged = build_site.pages()
-    assert staged[PurePosixPath("procedures/switchover/argo-cd/README.md")] == PurePosixPath("docs/recipes/switchover/argo-cd.md")
+    assert staged[PurePosixPath("procedures/cluster-state/README.md")] == PurePosixPath("docs/recipes/cluster-state.md")
     assert staged[PurePosixPath("docs/concepts.md")] == PurePosixPath("docs/concepts.md")
     listed = {
         page for page in staged.values() if build_site.UNLISTED not in page.parents and page.suffix not in build_site.FIGURES

@@ -1,1 +1,0 @@
-- Long source and target cluster names wrap inside a switchover record so the full route can be read on a phone without scrolling sideways.

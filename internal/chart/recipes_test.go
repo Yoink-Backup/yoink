@@ -273,11 +273,10 @@ const (
 `
 	dependentRecipe = `requires: [base]
 procedureCatalog:
-  switchoverActions:
+  sharedBindingFormats:
     say:
       description: says
-      runtimeRef: {kind: ClusterBackupRuntime, name: shell}
-      run: {exec: [sh, /procedure/a.sh]}
+      env: {SAY: a}
 `
 )
 
@@ -291,7 +290,7 @@ func TestAValuesEntryWinsOverARecipesKeyByKey(t *testing.T) {
 		"procedureCatalog.sharedRuntimes.shell.files.items.b\\.sh=echo b",
 		"procedureCatalog.sharedBindingFormats.plain.description=",
 		"procedureCatalog.sharedBindingFormats.own.env.B=b",
-		"procedureCatalog.switchoverActions.say.run.exec={sh,-c,exit}")
+		"procedureCatalog.sharedBindingFormats.say.env.SAY=b")
 	if failed != "" {
 		t.Fatal(failed)
 	}
@@ -306,8 +305,8 @@ func TestAValuesEntryWinsOverARecipesKeyByKey(t *testing.T) {
 	if own := named(t, objects, "ClusterBindingFormat", "own"); dig(own, "spec", "env", "B") != "b" {
 		t.Errorf("format own: %v", own["spec"])
 	}
-	if say := named(t, objects, "SwitchoverAction", "say"); !slices.Equal(dig(say, "spec", "run", "exec").([]any), []any{"sh", "-c", "exit"}) {
-		t.Errorf("action say: %v", say["spec"])
+	if say := named(t, objects, "ClusterBindingFormat", "say"); dig(say, "spec", "env", "SAY") != "b" || dig(say, "spec", "description") != "says" {
+		t.Errorf("format say: %v", say["spec"])
 	}
 
 	objects, failed = renderChart(t, chart, "recipes.dependent.enabled=false")
@@ -315,7 +314,7 @@ func TestAValuesEntryWinsOverARecipesKeyByKey(t *testing.T) {
 		t.Fatal(failed)
 	}
 	for _, o := range objects {
-		if o["kind"] == "SwitchoverAction" {
+		if o["kind"] == "ClusterBindingFormat" && dig(o, "metadata", "name") == "say" {
 			t.Errorf("the disabled recipe's %v rendered", dig(o, "metadata", "name"))
 		}
 	}

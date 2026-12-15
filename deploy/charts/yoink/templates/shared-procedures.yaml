@@ -1,5 +1,5 @@
 {{- with include "yoink.procedureCatalog" . | fromJson }}
-{{- $shared := dict "ClusterBackupProcedure" .sharedProcedures "ClusterRecoveryTargetProfile" .sharedTargetProfiles "ClusterBackupGrant" .sharedGrants "ClusterBindingFormat" .sharedBindingFormats "ClusterRecoveryService" .sharedRecoveryServices "SwitchoverAction" .switchoverActions }}
+{{- $shared := dict "ClusterBackupProcedure" .sharedProcedures "ClusterRecoveryTargetProfile" .sharedTargetProfiles "ClusterBackupGrant" .sharedGrants "ClusterBindingFormat" .sharedBindingFormats "ClusterRecoveryService" .sharedRecoveryServices }}
 {{- range $kind, $entries := $shared }}
 {{- range $name, $spec := $entries }}
 ---

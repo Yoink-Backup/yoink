@@ -20,7 +20,6 @@ PAGES = [
     ("/runs", "", ""),
     ("/runs?cluster=east", "east", ""),
     (RUN, "east", "idp"),
-    ("/switchovers?cluster=east", "east", ""),
 ]
 
 
@@ -49,17 +48,13 @@ def test_every_page_has_the_sidebar_and_one_sticky_scope_bar(page: Page, path: s
     page.goto(path)
     menu = page.get_by_role("navigation", name="Main navigation")
     # only the sections that exist
-    expect(menu.get_by_role("link")).to_have_text(["Overview", "Data sets", "Runs", "Recovery points", "Switchovers"])
+    expect(menu.get_by_role("link")).to_have_text(["Overview", "Data sets", "Runs", "Recovery points"])
     scope = page.get_by_role("region", name="Scope")
     expect(scope).to_have_count(1)
     assert scope.evaluate("element => getComputedStyle(element).position") == "sticky"
     assert scope.evaluate("element => !element.closest('main')"), "the scope bar is the frame's, not the content's"
     expect(scope.get_by_role("combobox", name="Cluster")).to_have_value(cluster)
-    namespace_picker = scope.get_by_role("combobox", name="Namespace")
-    if path.startswith("/switchovers"):
-        expect(namespace_picker).to_have_count(0)
-    else:
-        expect(namespace_picker).to_have_value(namespace)
+    expect(scope.get_by_role("combobox", name="Namespace")).to_have_value(namespace)
 
 
 def test_a_clusters_lists_are_the_fleets_lists_in_its_scope(page: Page) -> None:
@@ -195,11 +190,11 @@ def test_below_860_px_the_sidebar_is_a_drawer(browser: Browser, console: Console
 
 def test_opening_the_drawer_brings_the_current_destination_into_view(phone: Page) -> None:
     phone.set_viewport_size({"width": 740, "height": 260})
-    phone.goto("/switchovers?cluster=east")
+    phone.goto("/points?cluster=east")
     toggle = phone.get_by_role("button", name="Menu", exact=True)
     toggle.focus()
     phone.keyboard.press("Enter")
-    current = phone.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Switchovers")
+    current = phone.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Recovery points")
     expect(current).to_be_focused()
     expect(current).to_be_in_viewport(ratio=1)
     phone.keyboard.press("Escape")

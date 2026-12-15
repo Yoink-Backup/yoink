@@ -75,10 +75,7 @@ type Options struct {
 	// parameters; an undeclared parameter is refused. The report records them.
 	Set map[string][]string
 	// Keep keeps the target running and the run's files after the replay, for a person to inspect or use them.
-	Keep bool
-	// Work is an existing directory the steps use as /work instead of the replay's own, kept after the replay: the
-	// procedure steps of a switchover on one point share it, so a verify finds its restore's report.
-	Work   string
+	Keep   bool
 	Engine Engine
 	// Out receives progress, Err the steps' standard error.
 	Out, Err io.Writer
@@ -181,7 +178,7 @@ type profileSpec struct {
 type run struct {
 	o   Options
 	dir string
-	// work is the steps' /work: Options.Work, or the replay's own
+	// work is the steps' /work
 	work     string
 	report   *Report
 	catalog  []byte
@@ -288,9 +285,6 @@ func (r *run) load(ctx context.Context) error {
 		}
 	}
 	r.work = filepath.Join(r.dir, "work")
-	if r.o.Work != "" {
-		r.work = r.o.Work
-	}
 	point, err := os.OpenRoot(filepath.Join(r.dir, "point"))
 	if err != nil {
 		return err
@@ -528,8 +522,8 @@ type bound struct {
 }
 
 // bind is a step's binding of the keys the person gave: a Kubernetes API binding given as a kubeconfig reaches the
-// step as its static keys with a token valid now, renewed while the step runs (kubeapi.ForStep), as a switchover's
-// steps receive it, unless Refresh renews the binding already.
+// step as its static keys with a token valid now, renewed while the step runs (kubeapi.ForStep),
+// unless Refresh renews the binding already.
 func (r *run) bind(ctx context.Context, name, configRef string, keys map[string]string) (*bound, error) {
 	format, err := r.format(configRef)
 	if err != nil {

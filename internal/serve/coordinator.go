@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -59,8 +58,6 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	transferMemory := fs.String("transfer-memory", "", "memory limit of the seal, stream and fetch workers' containers, a quantity such as 2Gi, at least their request; "+
 		"each holds its point's chunk index, and its Go soft limit is nine tenths of this. Empty: "+coordinator.TransferResources.Limits.Memory().String())
 	placement := fs.Duration("placement-deadline", coordinator.DefaultPlacementDeadline, "how long a run's stream server and the step Pods beside it may stay unschedulable before the server moves or the run fails")
-	holdNamespace := fs.String("restore-hold-namespace", "", "the namespace of the restore hold's ConfigMap yoink-restore-hold, the chart's release namespace; the journal's when empty")
-	drillTarget := fs.Bool("drill-target", false, "the cluster is a drill target (the chart's switchover.drillTarget): an into from an import may replace what a store the restore hold keeps holds")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
 	changeImage := fs.String("change-test-platform-image", "", "the platform image, repository@sha256, whose program the change tests' steps run "+
@@ -136,7 +133,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
 		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, PlacementDeadline: *placement, Now: time.Now, Log: log,
 		StepResources: coordinator.DefaultStepResources, TransferResources: transfer, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
-		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass, DrillTarget: *drillTarget, HoldNamespace: cmp.Or(*holdNamespace, *journal),
+		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass,
 	}
 	catalogs := coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
 	runner.Catalogs, runner.Chains = catalogs, catalogs
@@ -152,7 +149,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	subjectNotReady := reg.New("yoink_backup_subject_not_ready", "gauge",
 		"1 for a DataSet whose subject has never been Ready and whose first slot waits for it (state Waiting) or whose newest finished scheduled Backup ended SubjectNotReady (state Ended).")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused, UnknownTier: unknownTier,
-		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady, HoldNamespace: runner.HoldNamespace}
+		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady}
 	// the data sets' sizes and the storage quotas, from the age reader's measurements: evaluated before the runs are
 	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
 	first := extraPass{"storage quotas", func(context.Context) error { return nil }}

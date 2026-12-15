@@ -43,17 +43,4 @@ Each guide below gives the steps of one task, for platform admins and app operat
 | Get access to a point's object versions in an archive storage class | [Recall archived versions](how-to/recall-archived-versions.md) |
 | Practise or time a recovery without the platform, with PostgreSQL on kind | [Run the cluster-loss exercise](how-to/run-the-cluster-loss-exercise.md) |
 
-## Switch a cluster over
-
-[How a switchover works](switchover.md) explains the design these guides rest on.
-
-| Task | Guide |
-| --- | --- |
-| Declare the steps that move a cluster's work | [Write a switchover plan](how-to/switchover/write-a-plan.md) |
-| Add a step for a tool of your own | [Write an action for your own tool](how-to/switchover/write-an-action.md) |
-| Check a plan before a run | [Review a switchover plan](how-to/switchover/review-a-plan.md) |
-| Keep a fresh target's writers stopped until its data is restored | [Hold a fresh target's writers](how-to/switchover/hold-writers.md) |
-| Carry out the plan | [Run a switchover](how-to/switchover/run.md) |
-| Roll back, retire the source or discard the target | [End a switchover run](how-to/switchover/end-a-run.md) |
-
 For the facts the guides rest on, see the [reference](reference.md).

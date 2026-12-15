@@ -53,7 +53,7 @@ def test_a_relative_time_changes_once_a_minute(page: Page) -> None:
 
 
 def test_every_time_names_its_exact_instant_and_counts_no_seconds(page: Page) -> None:
-    for path in ["/runs", "/clusters/east/namespaces/shop/datasets/orders", "/switchovers"]:
+    for path in ["/runs", "/clusters/east/namespaces/shop/datasets/orders"]:
         page.goto(path)
         times = page.locator("time[data-rel]")
         assert times.count() > 0, path
@@ -125,16 +125,6 @@ def test_a_finished_restore_links_its_run_while_the_cluster_has_it(page: Page) -
         "href", "/clusters/east/namespaces/shop/runs/orders-test-latest-20261127t1000z"
     )
     expect(table.get_by_role("link", name="orders-test-20261126t1000z")).to_have_count(0)
-
-
-def test_a_switchover_links_the_points_it_took(page: Page) -> None:
-    page.goto("/clusters/east/switchovers/20261127t090000z-m4x2")
-    point = page.locator("#points").get_by_role("link", name="sha256:4f1d0c2a9b8e")
-    expect(point).to_have_attribute("title", "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e")
-    # the provision phase's only step was undone by the rollback: it did not succeed
-    expect(page.locator("#phase-provision .badge")).to_have_text("Undone")
-    point.click()
-    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/shop/datasets/payments/points/20261127t080130z$"))
 
 
 def test_a_phones_scope_bar_is_one_row(browser: Browser, console: Console) -> None:

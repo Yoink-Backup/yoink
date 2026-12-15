@@ -123,17 +123,6 @@ def gitlab(request: pytest.FixtureRequest) -> Iterator[GitLab]:  # noqa: C901 - 
                     return
             self.answer(b"not found", 404)
 
-        def do_DELETE(self) -> None:
-            if not self.authorized():
-                return
-            for name in [*g.states, *g.versionless]:
-                if self.path == f"/api/v4/projects/group%2Fproject/terraform/state/{quote(name, safe='')}":
-                    g.states.pop(name, None)
-                    g.versionless = [n for n in g.versionless if n != name]
-                    self.answer(b"", 204)
-                    return
-            self.answer(b"not found", 404)
-
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     g.url = f"http://127.0.0.1:{server.server_port}"
@@ -482,7 +471,7 @@ def test_push_writes_missing_and_older_states_and_skips_newer_and_equal_ones(liv
 
 
 def test_push_with_files_lost_replaces_a_lost_version_at_the_points_serial(live: LiveGitLab) -> None:
-    """A switchover restores the target's GitLab database before the states: the database lists the point's states, but
+    """A restore that restores the target's GitLab database before the states: the database lists the point's states, but
     the target's new object store lacks their files, and GitLab answers 500 to their read and refuses a push of a serial
     it holds already (422). With --files-lost (the into's push) such a state counts as absent: the lost version at the
     point's serial is deleted under the lock, then the point's state written; without it the push fails before any
@@ -553,7 +542,7 @@ def test_push_fails_without_writing_when_a_state_is_locked_and_releases_its_own_
 
 
 def test_an_into_takes_over_a_lock_restored_with_the_database(live: LiveGitLab) -> None:
-    """A switchover restores the target's GitLab database before the states, with the locks the source's pipelines
+    """A restore that restores the target's GitLab database before the states, with the locks the source's pipelines
     held at its backup. Nothing can hold them on the target, whose GitLab no process has used yet: the into's push
     (--files-lost) takes over a lock taken before it began, naming its ID and time, and writes. The recover push
     still refuses it."""
@@ -716,21 +705,9 @@ def test_empty_names_every_state_beyond_the_baseline_and_fails(gitlab: GitLab) -
         )
 
 
-@pytest.mark.parametrize("gitlab", [["network", "prod/cluster", "written-later"]], indirect=True)
-def test_a_replacing_empty_removes_every_state_beyond_the_baseline_and_the_point(gitlab: GitLab) -> None:
-    """A Restore that replaces what the project holds, as a switchover's rerun makes, removes each state beyond the
-    baseline and the point through the state API instead of failing, and leaves those another data set keeps."""
-    archive = point({"network": tfstate("n", 1)})
-    err = empty(gitlab, "--point", "--exclude", "prod/.*", "--replace", "true", stdin=archive)
-    assert sorted(gitlab.states) == ["network", "prod/cluster"]
-    assert gitlab.versionless == []
-    assert "removed 2 states beyond its baseline and the point: empty, written-later" in err
-    assert empty(gitlab, "--point", "--exclude", "prod/.*", stdin=archive).count("holds no state beyond") == 1
-
-
 @pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
 def test_empty_with_the_point_passes_the_states_the_point_holds(gitlab: GitLab) -> None:
-    """A switchover restores the GitLab database before the states: the restored database already lists the point's
+    """A restore that restores the GitLab database before the states: the restored database already lists the point's
     states, whose files the target's object store lacks. With --point (the point's archive on standard input), a state
     the point holds is the push's to decide, not a foreign one; any other still fails the step."""
     archive = point({"network": tfstate("n", 1), "empty": tfstate("e", 1)})
@@ -742,7 +719,7 @@ def test_empty_with_the_point_passes_the_states_the_point_holds(gitlab: GitLab) 
 
 @pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
 def test_empty_with_the_point_passes_the_versionless_states_its_capture_saw(gitlab: GitLab) -> None:
-    """A switchover restores the GitLab database before the states, and with it the states the source lists without a
+    """A restore that restores the GitLab database before the states, and with it the states the source lists without a
     version (one a lock made and nothing wrote), which the capture leaves out of the point as they hold nothing. The
     capture names them in the index, so empty --point counts them as known; one it did not see still fails the step."""
     archive = capture(gitlab, "prod/.*")

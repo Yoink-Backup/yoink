@@ -8,7 +8,6 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=datasets,singular=dataset
-// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ExternalCopyUnreleased,ExternalCopyPublic,RecoveryBundle,TierKnown"
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Tier",type=string,JSONPath=`.status.enrollment.tier`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
@@ -101,14 +100,6 @@ type DataSetSpec struct {
 	// The object the data set backs up, of a kind the procedure's subjectTypes names, in the DataSet's namespace.
 	// +optional
 	SubjectRef SubjectReference `json:"subjectRef,omitzero"`
-	// The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds
-	// their namespace, so that a Restore into finds the store serving: each one's pod template carries the label
-	// yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's
-	// switchover.holdStoreServers). Every other workload of a held namespace stays held.
-	// +kubebuilder:validation:MaxItems=16
-	// +listType=atomic
-	// +optional
-	StoreServers []BackupProcedureRecoverWorkload `json:"storeServers,omitempty"`
 }
 
 // DataSetSource is where an observed data set's points are found: exactly one kind of source.

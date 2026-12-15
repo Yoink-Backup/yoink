@@ -67,7 +67,7 @@ func TestOnlyTheSeverityScaleGivesAColourAMeaning(t *testing.T) {
 
 func TestExplanationsCarryNoTone(t *testing.T) {
 	tones := []string{"ok", "run", "warn", "fail", "tone-text"}
-	for _, name := range []string{"status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html", "switchovers.html"} {
+	for _, name := range []string{"status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html"} {
 		page := asset(t, name)
 		if strings.Contains(page, "style=") {
 			t.Errorf("%s styles an element inline; colours come from the stylesheet's scale", name)

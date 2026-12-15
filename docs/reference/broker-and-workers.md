@@ -65,13 +65,13 @@ No tool's output is printed or recorded, since it may quote data.
 
 ## Imports of another cluster's backups
 
-A cluster that succeeds another in a [switchover](../switchover.md) restores the other cluster's points into its own
+A cluster that takes over another cluster's data, such as a rebuilt one, restores the other cluster's points into its own
 stores through a `ClusterBackupImport`. A person creates it, with their own identity, for at most a day:
 
 ```yaml
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: ClusterBackupImport
-metadata: {name: <switchover ID>}
+metadata: {name: <import>}
 spec:
   sourceCluster: <other cluster>
   repositories:
@@ -99,7 +99,7 @@ spec:
   mode: into
   dataSetRef: {name: <data set>}
   reason: <why>
-  import: {name: <switchover ID>, dataSet: <other cluster's namespace>/<data set>, point: sha256:<hex>}
+  import: {name: <import>, dataSet: <other cluster's namespace>/<data set>, point: sha256:<hex>}
 ```
 
 What happens to such a Restore:
@@ -121,4 +121,4 @@ pair or is gone.
 | --- | --- |
 | The namespace of the imports' Secrets | `--import-namespace` (the chart passes its own); the broker's Role there allows reading Secrets |
 | The import's condition `Ready` | Set by the coordinator: `Serving`, or `False` with `Expired` or `Invalid` |
-| Cleanup | The switchover that made an import deletes it and its Secrets |
+| Cleanup | The person who made an import deletes it and its Secrets |

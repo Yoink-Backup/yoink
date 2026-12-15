@@ -17,7 +17,7 @@ var CatalogKinds = map[string]string{
 	"sharedRuntimes": "ClusterBackupRuntime", "sharedProcedures": "ClusterBackupProcedure",
 	"sharedTargetProfiles": "ClusterRecoveryTargetProfile", "sharedGrants": "ClusterBackupGrant",
 	"sharedBindingFormats": "ClusterBindingFormat", "sharedRecoveryServices": "ClusterRecoveryService",
-	"switchoverActions": "SwitchoverAction", "enrollmentPolicies": "BackupEnrollmentPolicy",
+	"enrollmentPolicies": "BackupEnrollmentPolicy",
 }
 
 // Catalog are the objects of the chart's kinds that the procedureCatalog of values (a values file of the chart, or a

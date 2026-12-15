@@ -1,1 +1,1 @@
-- Switchover and replay steps now receive a Kubernetes credential renewed between binding preparation and step startup.
+- Replay steps now receive a Kubernetes credential renewed between binding preparation and step startup.

@@ -1,17 +1,11 @@
 -- The first into step, in one transaction (psql --single-transaction) as the target's login, with the Restore's
--- namespace/name as the psql variable restore and whether it replaces what the store holds (true or false) as the
--- psql variable replace. It claims an empty target for that Restore, or empties what an earlier attempt of the same
--- Restore wrote, and refuses every other target before anything is written; a Restore that replaces empties a target
--- of every object its login owns instead.
+-- namespace/name as the psql variable restore. It claims an empty target for that Restore, or empties what an earlier
+-- attempt of the same Restore wrote, and refuses every other target before anything is written.
 --
 -- The claim is the schema yoink_into, owned by the login: the table claim names the Restore, and the table kept lists
 -- every object the login owned in this database once the claim existed, the claim's own objects among them. A later
 -- attempt of the same Restore drops every other object the login owns here, all of which the earlier attempt wrote,
 -- and keeps the claim. The comparing steps leave the schema out, and the into's last step drops it.
---
--- A Restore that replaces drops every object the login owns here that a restore writes, whatever Restore or app wrote
--- it, except what a claim still lists as owned before its restore and the claim itself, then claims the store as an
--- empty one. It refuses a target with relations of another role, which no restore as this login wrote.
 --
 -- Every drop takes only the kinds of object a restore writes, those of every catalog of a database with an owner
 -- (schemas but public, relations, types, functions, operators and their classes and families, collations,
@@ -20,11 +14,9 @@
 -- the login owns stay, as a deploy or provisioner made them in the login's name, such as the default privileges it
 -- gives a reader: a restore writes none of them, and no DROP takes them.
 SET LOCAL yoink.restore TO :'restore';
-SET LOCAL yoink.replace TO :'replace';
 DO $$
 DECLARE
   ours text := current_setting('yoink.restore');
-  replacing boolean := current_setting('yoink.replace') = 'true';
   login oid := (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user);
   db oid := (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database());
   claimed text;
@@ -45,9 +37,6 @@ BEGIN
   IF ours !~ '^[^/]+/[^/]+$' THEN
     RAISE EXCEPTION 'the psql variable restore names no Restore as <namespace>/<name>';
   END IF;
-  IF current_setting('yoink.replace') NOT IN ('true', 'false') THEN
-    RAISE EXCEPTION 'the psql variable replace is neither true nor false';
-  END IF;
   IF to_regnamespace('yoink_into') IS NOT NULL THEN
     -- the claim counts only as the login's own schema with its two tables and exactly one Restore's name
     IF (SELECT nspowner FROM pg_catalog.pg_namespace WHERE nspname = 'yoink_into') <> login
@@ -59,13 +48,10 @@ BEGIN
       RAISE EXCEPTION 'the claim in the target database names no single Restore; select an empty database for the restore';
     END IF;
     SELECT c.restore INTO claimed FROM yoink_into.claim c;
-    IF claimed IS DISTINCT FROM ours AND NOT replacing THEN
+    IF claimed IS DISTINCT FROM ours THEN
       RAISE EXCEPTION 'the target database holds what the Restore % wrote; select an empty database for the restore', claimed;
     END IF;
     SELECT coalesce(pg_catalog.array_agg(k.classid::text || ':' || k.objid::text), '{}') INTO keep FROM yoink_into.kept k;
-    emptying := true;
-  END IF;
-  IF replacing THEN
     emptying := true;
   END IF;
 
@@ -104,11 +90,6 @@ BEGIN
         RAISE EXCEPTION 'the % % that an earlier restore wrote is still there', kind, identity;
       END IF;
     END LOOP;
-    IF replacing AND claimed IS NOT NULL THEN
-      -- a replacing Restore claims the emptied store anew, under its own name
-      DROP SCHEMA yoink_into CASCADE;
-      claimed := NULL;
-    END IF;
   END IF;
   IF EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'yoink_into') AND n.nspname NOT LIKE 'pg\_toast%'

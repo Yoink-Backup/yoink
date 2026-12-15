@@ -1,1 +1,0 @@
-- The coordinator reads the restore hold's parameter object in the chart's release namespace (`--restore-hold-namespace`), where the chart renders it, so that its scheduler holds the scheduled runs of held namespaces.

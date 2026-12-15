@@ -59,7 +59,7 @@ restore creates; with --seed a fresh restore (and its classify) takes only the o
 
 Every command but classify signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally
 server (else --token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be
-ready. It reads the token file again for every request: a switchover renews the token of a binding given as a kubeconfig
+ready. It reads the token file again for every request: a replay renews the token of a binding given as a kubeconfig
 while a step runs, with the key expires beside it, and a request refused with 401 then waits for the renewed token.
 Standard library only: the steps run in the upstream Python image."""
 
@@ -213,7 +213,7 @@ class APIError(Exception):
 
 
 class Token:
-    """The bearer token: a file, read again for every request (a switchover renews a kubeconfig binding's token while a
+    """The bearer token: a file, read again for every request (a replay renews a kubeconfig binding's token while a
     step runs and writes the key expires beside it then), or a fixed value."""
 
     def __init__(self, value: str = "", path: Path | None = None) -> None:
@@ -634,7 +634,7 @@ CLASSES = (*DEFAULT_ADOPT_CLASSES, "ephemeral")
 UNMATCHED = "unmatched"
 MODES = ("fresh", "adopt")
 # the annotation that records, on the object itself, what an adopt restore or a freeze changed and the values before
-FROZEN_KEY = "yoink-backup.org/switchover-frozen"
+FROZEN_KEY = "yoink-backup.org/cluster-state-frozen"
 RECORD_FORMAT = "cluster-state-record/v1"
 # the node label no node carries, which keeps a dormant DaemonSet's Pods off every node
 DORMANT_NODE_LABEL = "yoink-backup.org/dormant"
@@ -987,20 +987,19 @@ def controller_owned(obj: dict[str, Any]) -> bool:
 @dataclass
 class Wave:
     """One wave of a release: which pauses (categories or selectors), holds (all or selectors) and dormant workloads
-    (selectors, or rest: whatever no earlier wave took) it takes back, and the gate the switchover checks after it."""
+    (selectors, or rest: whatever no earlier wave took) it takes back."""
 
     name: str
     pause: list[Selector]
     hold: list[Selector] | None
     dormant: list[Selector] | None
-    gate: str = ""
 
     @staticmethod
     def parse(entry: Any, where: str) -> Wave:
         if not isinstance(entry, dict) or not entry.get("name"):
             raise SystemExit(f"{where}: a release wave names itself")
         for key in entry:
-            if key not in {"name", "pause", "hold", "dormant", "gate"}:
+            if key not in {"name", "pause", "hold", "dormant"}:
                 raise SystemExit(f"{where}: unknown release key {key}")
 
         def selectors(value: Any, everything: str) -> list[Selector] | None:
@@ -1014,7 +1013,6 @@ class Wave:
             pause if pause is not None else [Selector({"category": "*"})],
             selectors(entry.get("hold"), "all") if "hold" in entry else [],
             selectors(entry.get("dormant"), "rest") if "dormant" in entry else [],
-            str(entry.get("gate", "")),
         )
 
     def takes(self, kind: str, item: Item, categories: dict[tuple[str, str], list[str]]) -> bool:

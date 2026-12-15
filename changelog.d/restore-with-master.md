@@ -1,1 +1,1 @@
-- `--offline restore` and `--offline switchover` take `--master <file>`, the restore master of the point's cluster, which derives the namespace's key, instead of the escrowed key.
+- `--offline restore` takes `--master <file>`, the restore master of the point's cluster, which derives the namespace's key, instead of the escrowed key.

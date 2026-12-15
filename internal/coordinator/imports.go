@@ -13,7 +13,7 @@ import (
 
 // ReconcileImports records on each ClusterBackupImport whether it serves: Ready True while it has not ended and ends at
 // most a day after it was created, False once it ended (reason Expired) or when it would last longer (Invalid). The
-// broker and the coordinator check the same before every read; the switchover that made the import removes it.
+// broker and the coordinator check the same before every read; the person who made the import removes it.
 func (r *Runner) ReconcileImports(ctx context.Context) error {
 	list, err := r.Platform.Resource(api.Imports).List(ctx, metav1.ListOptions{})
 	if err != nil {

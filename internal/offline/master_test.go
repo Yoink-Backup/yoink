@@ -71,15 +71,3 @@ func TestRestoreTakesEitherTheEscrowedKeyOrTheMaster(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
 }
-
-func TestASwitchoverFetchesItsPointWithTheRestoreMaster(t *testing.T) {
-	f, master := setupMaster(t)
-	stores := withStores([]string{"--bucket", "region-a/repo-region-a"})
-	point, err := f.env.FetchPoint(context.Background(), stores, "", master, ds.Cluster, "web-app/web-app-postgresql", t.TempDir())
-	if err != nil {
-		t.Fatalf("%v: %s", err, f.errOut)
-	}
-	if got, err := os.ReadFile(point); err != nil || !bytes.Equal(got, f.plain) {
-		t.Fatalf("fetched %s: %v", point, err)
-	}
-}

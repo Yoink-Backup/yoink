@@ -1,1 +1,0 @@
-- A switchover data step that runs again replaces the Restores of its own run that failed or stopped, and keeps those that succeeded; a Restore of its name another run or a person made fails the step.

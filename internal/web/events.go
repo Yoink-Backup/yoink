@@ -30,11 +30,10 @@ import (
 // page then reads itself again and patches what differs in place (live.js). Nothing is polled.
 
 // followedResource is a resource a page's stream watches, limited to the objects a label selector and a field selector
-// match; a cluster-wide one in every namespace whatever the page's.
+// match.
 type followedResource struct {
 	resource        schema.GroupVersionResource
 	selector, field string
-	clusterWide     bool
 }
 
 // eventsResource is Kubernetes' Events, which a run's page follows for its run.
@@ -69,10 +68,7 @@ func followCluster(client func(token string) (dynamic.Interface, error)) followe
 		var group, started sync.WaitGroup
 		follow := func(f followedResource, version string) {
 			started.Add(1)
-			var resource dynamic.ResourceInterface = dyn.Resource(f.resource)
-			if !f.clusterWide {
-				resource = dyn.Resource(f.resource).Namespace(namespace)
-			}
+			resource := dyn.Resource(f.resource).Namespace(namespace)
 			group.Go(func() {
 				followResource(ctx, resource, f.selector, f.field, version, send, started.Done)
 			})
@@ -296,18 +292,6 @@ func liveEvents(query url.Values) ([]followedResource, bool) {
 	return []followedResource{{resource: eventsResource, field: runEventsSelector(kind, name)}}, true
 }
 
-// liveFollows are the further records a page follows: the Switchovers pages the cluster-wide Switchover records
-// (follow=switchovers), which their runs write while they run.
-func liveFollows(query url.Values) ([]followedResource, bool) {
-	if !query.Has("follow") {
-		return nil, true
-	}
-	if query.Get("follow") == "switchovers" && len(query["follow"]) == 1 {
-		return []followedResource{{resource: api.Switchovers, clusterWide: true}}, true
-	}
-	return nil, false
-}
-
 // runEventsSelector selects the Events on one run's object.
 func runEventsSelector(kind, name string) string {
 	return "involvedObject.kind=" + kind + ",involvedObject.name=" + name
@@ -340,12 +324,10 @@ func serveEvents(names []string, follow map[string]follower, logs map[string]log
 		cluster := query.Get("cluster")
 		pod, container, after, validLog := liveLog(query)
 		extra, validEvents := liveEvents(query)
-		follows, validFollows := liveFollows(query)
-		extra = append(extra, follows...)
 		if len(names) == 1 && cluster == "" {
 			cluster = names[0]
 		}
-		if err != nil || !valid || !validCursors || !validLog || !validEvents || !validFollows || len(query["cluster"]) > 1 || (cluster != "" && !slices.Contains(names, cluster)) ||
+		if err != nil || !valid || !validCursors || !validLog || !validEvents || len(query["cluster"]) > 1 || (cluster != "" && !slices.Contains(names, cluster)) ||
 			(pod != "" && (cluster == "" || namespace == "")) {
 			writeError(w, http.StatusBadRequest)
 			return

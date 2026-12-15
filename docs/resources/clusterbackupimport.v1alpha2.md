@@ -4,7 +4,7 @@
 
 ## Overview
 
-The right, for at most a day, to restore named data sets of another cluster's repositories into stores of this cluster: a person creates it with their own identity when this cluster succeeds the other in a switchover. It names the other cluster's repositories, a Secret of the platform's namespace with a reader credential for them, a Secret with the decryption keys of the mapped namespaces only, and each pair of the other cluster's data set and this cluster's data set it may restore into. A Restore into a data set's store names it (spec.import); the broker serves that Restore's reads of the other cluster's point with the import's credential and keys until it expires, and refuses every read after that, for a pair it does not list, and once it is gone.
+The right, for at most a day, to restore named data sets of another cluster's repositories into stores of this cluster: a person creates it with their own identity when this cluster takes over the other's data. It names the other cluster's repositories, a Secret of the platform's namespace with a reader credential for them, a Secret with the decryption keys of the mapped namespaces only, and each pair of the other cluster's data set and this cluster's data set it may restore into. A Restore into a data set's store names it (spec.import); the broker serves that Restore's reads of the other cluster's point with the import's credential and keys until it expires, and refuses every read after that, for a pair it does not list, and once it is gone.
 
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `ClusterBackupImport`
