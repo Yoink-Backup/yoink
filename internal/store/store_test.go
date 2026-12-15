@@ -63,3 +63,22 @@ func TestReadLimitedWithMaximumLimit(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+// An upload's checksums are those its backend verifies, and every one when the backend is not known: the SHA-256 is
+// always among them, as the manifests record it.
+func TestAnUploadCarriesTheChecksumsItsBackendVerifies(t *testing.T) {
+	body := []byte("sealed")
+	all := store.SumsOf(body)
+	for _, c := range []struct {
+		checksums []string
+		want      store.Sums
+	}{
+		{[]string{store.SHA256}, store.Sums{SHA256: all.SHA256}},
+		{[]string{store.MD5}, all},
+		{nil, all},
+	} {
+		if got := store.SumsFor(body, c.checksums); got != c.want {
+			t.Errorf("for %v: %+v, want %+v", c.checksums, got, c.want)
+		}
+	}
+}

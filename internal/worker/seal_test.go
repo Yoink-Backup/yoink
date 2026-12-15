@@ -175,3 +175,22 @@ func keys(m map[string][]byte) []string {
 	}
 	return out
 }
+
+// A seal sends an upload only the checksums its backend verifies: an S3 store verifies the SHA-256, and an MD5 of each
+// sealed chunk took about 5 % of a capture's CPU.
+func TestASealAsksNoMD5OfABackendThatVerifiesTheSHA256(t *testing.T) {
+	p, point := sealPlatform(t)
+	job := p.job(t, "web-app-seal")
+	in := worker.SealInput{
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
+		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")},
+	}
+	if _, err := job.Seal(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	p.grantMu.Lock()
+	defer p.grantMu.Unlock()
+	if p.uploads == 0 || p.uploadMD5s != 0 {
+		t.Fatalf("%d of %d uploads carried an MD5", p.uploadMD5s, p.uploads)
+	}
+}

@@ -367,7 +367,7 @@ func (s *chunkStore) storeBatch(batch []pendingChunk) ([]repository.Chunk, error
 		sum := sha256.Sum256(stored)
 		id := repository.NewObjectID()
 		name := repository.ObjectPartName(id, 0)
-		sums := store.SumsOf(sealed[k])
+		sums := store.SumsFor(sealed[k], s.begin.Checksums)
 		chunks[k] = repository.Chunk{
 			Compression: algorithm, StoredSize: int64(len(stored)), StoredSHA256: hex.EncodeToString(sum[:]), ID: id,
 			Parts: []repository.ObjectPart{{Name: name, Size: int64(len(sealed[k])), SHA256: sums.SHA256}},

@@ -167,8 +167,19 @@ type Sums struct {
 
 // SumsOf computes every checksum of data that a backend may verify.
 func SumsOf(data []byte) Sums {
-	m := md5.Sum(data) // a transport checksum some backends verify, never a digest the platform trusts
-	return Sums{SHA256: Checksum(data), MD5: base64.StdEncoding.EncodeToString(m[:])}
+	return SumsFor(data, nil)
+}
+
+// SumsFor computes the checksums of data that a backend verifying checksums (Capabilities.Checksums) is given: always
+// the SHA-256, which the manifests record, and the MD5 only for a backend that verifies it, or for one not named
+// (none), since an MD5 of every sealed chunk took about 5 % of a capture's CPU.
+func SumsFor(data []byte, checksums []string) Sums {
+	sums := Sums{SHA256: Checksum(data)}
+	if len(checksums) == 0 || slices.Contains(checksums, MD5) {
+		m := md5.Sum(data) // a transport checksum some backends verify, never a digest the platform trusts
+		sums.MD5 = base64.StdEncoding.EncodeToString(m[:])
+	}
+	return sums
 }
 
 // Grant is a request for one operation on one object that someone who holds no key can make: its URL and the headers
