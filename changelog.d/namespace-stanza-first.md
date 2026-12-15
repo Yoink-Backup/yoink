@@ -1,0 +1,1 @@
+- A seal encrypts every chunk and part to the namespace's key first and the escrow key after it, so a restore, which opens each chunk with the namespace's key, makes one X25519 exchange per chunk instead of two.

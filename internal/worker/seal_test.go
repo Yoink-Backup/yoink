@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"filippo.io/age"
 
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -192,5 +195,47 @@ func TestASealAsksNoMD5OfABackendThatVerifiesTheSHA256(t *testing.T) {
 	defer p.grantMu.Unlock()
 	if p.uploads == 0 || p.uploadMD5s != 0 {
 		t.Fatalf("%d of %d uploads carried an MD5", p.uploadMD5s, p.uploads)
+	}
+}
+
+// firstStanza is an identity that unwraps only an age file's first stanza.
+type firstStanza struct{ id *age.X25519Identity }
+
+func (f firstStanza) Unwrap(stanzas []*age.Stanza) ([]byte, error) { return f.id.Unwrap(stanzas[:1]) }
+
+// Every object a seal stores is encrypted to the namespace's key first and the escrow key after it: a restore opens
+// each chunk with the namespace's key, and age tries a file's stanzas in order, one X25519 exchange each, so an escrow
+// stanza ahead of it doubled the exchanges of every chunk served.
+func TestASealEncryptsToTheNamespacesKeyFirst(t *testing.T) {
+	p, point := sealPlatform(t)
+	job := p.job(t, "web-app-seal")
+	in := worker.SealInput{
+		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1,"procedure":{"spec":{}}}`),
+		Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")},
+	}
+	if _, err := job.Seal(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	id, err := repository.NamespaceIdentity([]byte(base64.RawURLEncoding.EncodeToString(p.master)), "steel", "web-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := 0
+	for _, bucket := range []string{siteAObjects, siteABackups} {
+		for _, k := range p.srv.Keys(bucket) {
+			if !strings.HasSuffix(k, ".age") {
+				continue
+			}
+			if _, err := repository.Open(p.srv.Object(bucket, k).Body, firstStanza{id}); err != nil {
+				t.Fatalf("%s does not open with the namespace's key at its first stanza: %v", k, err)
+			}
+			if _, err := repository.Open(p.srv.Object(bucket, k).Body, p.escrow); err != nil {
+				t.Fatalf("%s does not open with the escrow key: %v", k, err)
+			}
+			opened++
+		}
+	}
+	if opened == 0 {
+		t.Fatal("the seal stored no encrypted object")
 	}
 }
