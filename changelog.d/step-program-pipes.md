@@ -1,0 +1,1 @@
+- A step's program reads its standard input and writes its standard output through pipes of 1 MiB, which the step's runner fills and empties in pieces of that size, and the runner counts a directory artifact in pieces of 1 MiB instead of 8 KiB: the runner and the program no longer take turns at every 32 to 64 KiB within the step's CPU.
