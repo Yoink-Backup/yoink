@@ -18,9 +18,12 @@ import (
 // order a download reads them: a part without a grant still valid for grantMargin brings the grants of the parts after
 // the last one asked for, up to broker.MaxObjects parts, in one call, and once fewer than half a batch of grants is
 // left, one call in the background brings the next batch before the reads need it. At most one call is in flight; a
-// read whose grant it brings waits for it, and gets its error. A grant goes once its part was read, or once it
-// expired. A download so asks the broker once per batch, not once per object, and its reads do not wait for the
-// broker beyond the first batch while the broker answers faster than the store serves a batch.
+// read whose grant it brings waits for it, and gets its error. A grant goes once every read of its part the order holds
+// used it, such as both reads of a deduplicated chunk's object that two files share, or once it expired: a grant is a
+// presigned request, good for any number of reads until it expires, and goes after use only so that a restore holds
+// the grants of the parts ahead, not of every part it read (#571). A download so asks the broker once per batch, not
+// once per object, and its reads do not wait for the broker beyond the first batch while the broker answers faster
+// than the store serves a batch.
 type partGrants struct {
 	// ctx bounds the broker calls: the fetch's or the download's, which outlasts each read that starts a call
 	ctx     context.Context
@@ -28,6 +31,10 @@ type partGrants struct {
 	point   string
 	objects []repository.StoredObject
 	at      map[string]int // each object's first position by ID
+	// repeats holds, of each part the order reads more than once, how many reads of it come after its first; reads
+	// holds, of such a part whose grant is held, the reads that grant still serves beyond the next
+	repeats map[string]int
+	reads   map[string]int
 	// waits, when set, counts the reads that waited for a broker call
 	waits *atomic.Int64
 
@@ -57,12 +64,19 @@ type grantCall struct {
 // newPartGrants is the read grants of a point's objects, in the order they are read, whose broker calls end with ctx.
 func (j *Job) newPartGrants(ctx context.Context, point string, objects []repository.StoredObject) *partGrants {
 	at := make(map[string]int, len(objects))
+	repeats := map[string]int{}
 	for i, o := range objects {
 		if _, seen := at[o.ID]; !seen {
 			at[o.ID] = i
+			continue
+		}
+		for _, p := range o.Parts {
+			repeats[p.Name]++
 		}
 	}
-	return &partGrants{ctx: ctx, job: j, point: point, objects: objects, at: at, grants: map[string]store.Grant{}}
+	return &partGrants{
+		ctx: ctx, job: j, point: point, objects: objects, at: at, repeats: repeats, grants: map[string]store.Grant{},
+	}
 }
 
 // grant is the grant of part n of object o and the identity that opens it.
@@ -71,10 +85,15 @@ func (g *partGrants) grant(ctx context.Context, o repository.StoredObject, n int
 	waited := false
 	g.mu.Lock()
 	for {
-		// a grant is taken by the one read it was fetched for: the reads of a restore go through each part once, and a
-		// part read again asks for a grant again, so the grants held are those of the parts ahead, not of every part read
+		// a grant serves the reads of its part the order holds, then goes: the grants held are those of the parts ahead,
+		// not of every part read, and a part read more often than the order holds asks for a grant again
 		if gr, ok := g.grants[name]; ok && valid(gr, g.job.Now()) {
-			delete(g.grants, name)
+			if g.reads[name] > 0 {
+				g.reads[name]--
+			} else {
+				delete(g.grants, name)
+				delete(g.reads, name)
+			}
 			id := g.id
 			g.refill()
 			g.mu.Unlock()
@@ -176,9 +195,16 @@ func (g *partGrants) send(refs []broker.ObjectRef, from, to partAt) *grantCall {
 		// the grants of parts ahead that were never read, such as those of a stream that ended early, go once expired
 		now := g.job.Now()
 		maps.DeleteFunc(g.grants, func(_ string, gr store.Grant) bool { return !valid(gr, now) })
+		maps.DeleteFunc(g.reads, func(name string, _ int) bool { _, held := g.grants[name]; return !held })
 		for name, gr := range answer.Grants {
 			if c.names[name] {
 				g.grants[name] = gr
+				if n := g.repeats[name]; n > 0 {
+					if g.reads == nil {
+						g.reads = map[string]int{}
+					}
+					g.reads[name] = n
+				}
 			}
 		}
 		g.id = id

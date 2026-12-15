@@ -242,3 +242,68 @@ func TestPartGrantsOutliveTheReadThatAskedForThem(t *testing.T) {
 		t.Fatalf("%d broker calls, want 2", calls.Load())
 	}
 }
+
+// A part the order reads twice, such as a deduplicated chunk's object that two files share, is read twice at once over
+// one broker call: the call's grant serves both reads, where the first read used to take it and fail the second
+// ("the broker granted no read of a stored part", a restore test of 333 GB once its stream server read fast enough).
+func TestPartGrantsServeAPartTwoReadsWaitForAtOnce(t *testing.T) {
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var calls atomic.Int64
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req broker.Objects
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad JSON", http.StatusBadRequest)
+			return
+		}
+		if calls.Add(1) == 1 {
+			<-release
+		}
+		answer := broker.ObjectsAnswer{Identity: id.String(), Grants: map[string]store.Grant{}}
+		for _, ref := range req.Objects {
+			answer.Grants[ref.Name] = store.Grant{URL: ref.VersionID, Expires: now.Add(time.Hour)}
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	}))
+	defer srv.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j := &Job{Broker: &broker.Client{HTTP: srv.Client(), URL: srv.URL, TokenFile: token}, Now: func() time.Time { return now }}
+	shared := repository.ObjectPart{Name: "shared-part", VersionID: "shared-version"}
+	object := repository.StoredObject{ID: "shared", Parts: []repository.ObjectPart{shared}}
+	objects := []repository.StoredObject{object, object}
+	g := j.newPartGrants(t.Context(), "point", objects)
+	var waits atomic.Int64
+	g.waits = &waits
+	errs := make(chan error, len(objects))
+	var wg sync.WaitGroup
+	for _, o := range objects {
+		wg.Go(func() {
+			gr, _, err := g.grant(t.Context(), o, 0)
+			if err == nil && gr.URL != shared.VersionID {
+				err = fmt.Errorf("a read got the grant of %s", gr.URL)
+			}
+			errs <- err
+		})
+	}
+	for waits.Load() < int64(len(objects)) {
+		runtime.Gosched()
+	}
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("a read of a part another read took the grant of: %v", err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Errorf("two reads of one part made %d broker calls, want the one that brought its grant", calls.Load())
+	}
+}
