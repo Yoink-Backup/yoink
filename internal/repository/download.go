@@ -56,9 +56,15 @@ func FileDownload(x *ChunkIndex, path string) (*Download, error) {
 	return nil, fmt.Errorf("the point holds no file %s", path)
 }
 
-// DirectoryDownload is the download of the point's directory artifact at dir as its read-back (internal/dirtar): every
-// file below dir in path order, as a tar. Its Digest is the directory's listing digest.
-func DirectoryDownload(x *ChunkIndex, dir string) (*Download, error) {
+// DirectoryFiles are the files of the point's directory artifact at dir, each with its path below dir, its size and
+// its SHA-256 as the point's index records them, in path order: the listing whose digest is the directory's.
+func DirectoryFiles(x *ChunkIndex, dir string) ([]dirtar.File, error) {
+	files, _, err := directoryFiles(x, dir)
+	return dirtar.Sorted(files), err
+}
+
+// directoryFiles are the files below dir and where the index holds each.
+func directoryFiles(x *ChunkIndex, dir string) ([]dirtar.File, map[string]int, error) {
 	prefix := strings.TrimSuffix(dir, "/") + "/"
 	at := map[string]int{}
 	var files []dirtar.File
@@ -69,7 +75,17 @@ func DirectoryDownload(x *ChunkIndex, dir string) (*Download, error) {
 		}
 	}
 	if len(files) == 0 && !slices.ContainsFunc(x.Directories, func(d string) bool { return d == strings.TrimSuffix(dir, "/") }) {
-		return nil, fmt.Errorf("the point holds no directory %s", dir)
+		return nil, nil, fmt.Errorf("the point holds no directory %s", dir)
+	}
+	return files, at, nil
+}
+
+// DirectoryDownload is the download of the point's directory artifact at dir as its read-back (internal/dirtar): every
+// file below dir in path order, as a tar. Its Digest is the directory's listing digest.
+func DirectoryDownload(x *ChunkIndex, dir string) (*Download, error) {
+	files, at, err := directoryFiles(x, dir)
+	if err != nil {
+		return nil, err
 	}
 	d := &Download{Digest: dirtar.ListingDigest(files)}
 	add := func(s segment) {

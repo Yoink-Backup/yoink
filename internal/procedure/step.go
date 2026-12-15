@@ -353,6 +353,16 @@ func execute(ctx context.Context, s Step, pin string, streams stream.Endpoint, w
 	kill := func() { _ = cmd.Process.Kill() }
 	var input *inputStream
 	if s.Stdin != nil {
+		if s.Stdin.Directory {
+			name, err := writeListing(ctx, streams, *s.Stdin, workFiles)
+			if err != nil {
+				return err
+			}
+			if name != "" {
+				defer workFiles.Remove(name)
+				cmd.Env = append(cmd.Env, StdinListingEnv+"="+filepath.Join(work, name))
+			}
+		}
 		in, err := streams.Open(ctx, stream.Request{Direction: stream.Restore, Path: s.Stdin.Path, Directory: s.Stdin.Directory})
 		if err != nil {
 			return fmt.Errorf("the stream of %s: %w", s.Stdin.Path, err)

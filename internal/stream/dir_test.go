@@ -229,6 +229,17 @@ func TestStdioIsOneStream(t *testing.T) {
 	}
 }
 
+// A replay's standard input brings an artifact without the listing of its files, which a step then does without.
+func TestStdioHasNoListing(t *testing.T) {
+	e := &Stdio{In: strings.NewReader("in")}
+	if _, err := e.Open(t.Context(), Request{Direction: Listing, Path: "/point/repository", Directory: true}); !errors.Is(err, ErrNoListing) {
+		t.Fatal(err)
+	}
+	if err := (Request{Direction: Listing, Path: "/point/dump"}).Validate(); err == nil {
+		t.Fatal("a file has a listing")
+	}
+}
+
 // pipeSize is the buffer of the pipe f is an end of (fcntl F_GETPIPE_SZ).
 func pipeSize(t *testing.T, f *os.File) int {
 	t.Helper()

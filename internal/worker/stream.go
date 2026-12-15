@@ -324,8 +324,11 @@ func (j *Job) ServeRestore(ctx context.Context, point, streams string) error {
 		<-summarized
 	}()
 	handle := func(ctx context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		if req.Direction == stream.Listing {
+			return serveListing(pipe, x, strings.TrimPrefix(req.Path, "/point/"))
+		}
 		if req.Direction != stream.Restore {
-			return stream.Result{Error: "the fetch gives the point's artifacts only"}
+			return stream.Result{Error: "the fetch gives the point's artifacts and their listings only"}
 		}
 		var d *repository.Download
 		var err error
@@ -347,4 +350,23 @@ func (j *Job) ServeRestore(ctx context.Context, point, streams string) error {
 		return stream.Result{Bytes: n, Digest: d.Digest}
 	}
 	return stream.Serve(ctx, streams, RestoreServerParallel, handle)
+}
+
+// serveListing writes the listing of the point's directory artifact at dir (dirtar.Listing), as the point's index
+// records its files, to w; the step that reads the artifact checks it against the point's record before its program
+// may use it.
+func serveListing(w io.Writer, x *repository.ChunkIndex, dir string) stream.Result {
+	files, err := repository.DirectoryFiles(x, dir)
+	if err != nil {
+		return stream.Result{Error: err.Error(), Class: string(failure.VerifyMismatch)}
+	}
+	raw, err := json.Marshal(dirtar.Listing{Files: files})
+	if err != nil {
+		return stream.Result{Error: err.Error()}
+	}
+	c := stream.NewCounter()
+	if _, err := io.MultiWriter(w, c).Write(raw); err != nil {
+		return stream.Result{Bytes: c.Bytes(), Error: err.Error()}
+	}
+	return c.Result()
 }
