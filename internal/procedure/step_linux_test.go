@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/failure"
@@ -99,6 +100,22 @@ func TestFixtureTool(t *testing.T) {
 		}
 		if err := os.WriteFile("acted", nil, 0o600); err != nil {
 			os.Exit(16)
+		}
+	case "pipe-buffer":
+		// the pipe of its standard input or output (os.Args[4]) holds a repository chunk, about 1 MiB
+		fd := os.Stdin.Fd()
+		if os.Args[4] == "stdout" {
+			fd = os.Stdout.Fd()
+		}
+		size, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, fGetPipeSize, 0)
+		if errno != 0 || size < stream.PipeBuffer {
+			fmt.Fprintf(os.Stderr, "the %s pipe holds %d bytes\n", os.Args[4], size)
+			os.Exit(19)
+		}
+		if os.Args[4] == "stdin" {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+		} else {
+			fmt.Print("x")
 		}
 	case "fail":
 		fmt.Print("partial")
@@ -648,5 +665,40 @@ func TestASlowSealTakesTheWholeOutputOfAProgramThatEnded(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
 	if err != nil || got.Len() != 2<<20 || !strings.Contains(string(raw), fmt.Sprintf(`"bytes":%d`, 2<<20)) {
 		t.Fatalf("the seal took %d bytes: %s %v", got.Len(), raw, err)
+	}
+}
+
+// fGetPipeSize is Linux's fcntl F_GETPIPE_SZ.
+const fGetPipeSize = 1032
+
+// The program's own pipes hold a repository chunk, as a stream's pipe does: with the kernel's 64 KiB the runner and the
+// program took turns at every 64 KiB, a write and a wakeup each, within the step's CPU.
+func TestAProgramsPipesHoldARepositoryChunk(t *testing.T) {
+	exe, _ := os.Executable()
+	artifact := bytes.Repeat([]byte("point bytes "), 1<<18)
+	record := Input{Path: "/point/dump", Bytes: int64(len(artifact)), Digest: digest(artifact)}
+	streams := serveStreams(t, func(_ context.Context, req stream.Request, pipe io.ReadWriter) stream.Result {
+		c := stream.NewCounter()
+		if req.Direction == stream.Restore {
+			_, _ = pipe.Write(artifact)
+			return stream.Result{Bytes: record.Bytes, Digest: record.Digest}
+		}
+		_, _ = io.Copy(c, pipe)
+		return c.Result()
+	})
+	base := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Timeout: "10s", Env: map[string]string{"YOINK_FIXTURE": "yes"}}
+	restore := base
+	restore.Phase, restore.Stdin = "restore", &record
+	restore.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "pipe-buffer", "stdin"}
+	capture := base
+	capture.Phase, capture.Stdout = "capture", "/point/dump"
+	capture.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "pipe-buffer", "stdout"}
+	for name, s := range map[string]Step{"stdin": restore, "stdout": capture} {
+		t.Run(name, func(t *testing.T) {
+			if err := runStep(t.Context(), s, digest([]byte("fixture")), streams, t.TempDir(), t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 )
 
 // Dir is the endpoint of a directory a stream server serves, which only a Linux program, a step's or a Job's, serves
@@ -23,3 +24,6 @@ type Handler func(ctx context.Context, req Request, pipe io.ReadWriter) Result
 
 // Serve serves the requests of dir: on Linux only.
 func Serve(context.Context, string, int, Handler) error { return errLinux }
+
+// GrowPipe grows a pipe's buffer on Linux only.
+func GrowPipe(*os.File) {}

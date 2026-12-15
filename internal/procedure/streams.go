@@ -219,13 +219,15 @@ type programStreams struct {
 	fed, drained                     chan error
 }
 
-// attach gives the program the pipes of its streams.
+// attach gives the program the pipes of its streams, each grown to hold a chunk of the repository as a stream's pipe
+// does (stream.PipeBuffer).
 func (p *programStreams) attach(cmd *exec.Cmd) error {
 	if p.in != nil {
 		r, w, err := os.Pipe()
 		if err != nil {
 			return err
 		}
+		stream.GrowPipe(w)
 		p.inChild, p.inOwn, cmd.Stdin = r, w, r
 	}
 	if p.out != nil {
@@ -234,6 +236,7 @@ func (p *programStreams) attach(cmd *exec.Cmd) error {
 			p.close()
 			return err
 		}
+		stream.GrowPipe(w)
 		p.outChild, p.outOwn, cmd.Stdout = w, r, w
 	}
 	return nil
@@ -245,7 +248,7 @@ func (p *programStreams) started() {
 	if p.in != nil {
 		p.fed = make(chan error, 1)
 		go func() {
-			_, err := io.Copy(p.inOwn, p.in)
+			_, err := copyChunks(p.inOwn, p.in)
 			_ = p.inOwn.Close()
 			p.fed <- err
 		}()
@@ -253,7 +256,7 @@ func (p *programStreams) started() {
 	if p.out != nil {
 		p.drained = make(chan error, 1)
 		go func() {
-			_, err := io.Copy(p.out, p.outOwn)
+			_, err := copyChunks(p.out, p.outOwn)
 			p.drained <- err
 		}()
 	}
@@ -278,6 +281,13 @@ func (p *programStreams) ended(ctx context.Context) {
 		<-p.fed
 	}
 	p.close()
+}
+
+// copyChunks copies src to dst in pieces of up to stream.PipeBuffer bytes, so that the runner, its tally and the
+// program each wake once per chunk of the repository, not once per 32 KiB of io.Copy's buffer. It hides the pipes'
+// ReadFrom and WriteTo, which would copy through a buffer of their own.
+func copyChunks(dst io.Writer, src io.Reader) (int64, error) {
+	return io.CopyBuffer(struct{ io.Writer }{dst}, struct{ io.Reader }{src}, make([]byte, stream.PipeBuffer))
 }
 
 func (p *programStreams) closeChild() {

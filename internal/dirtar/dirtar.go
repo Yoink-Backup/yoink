@@ -223,6 +223,9 @@ type Result struct {
 	Files  []File
 }
 
+// countBuffer is the piece in which a Counter reads a file's bytes: a chunk of the repository.
+const countBuffer = 1 << 20
+
 // Counter reads a directory artifact's tar as it passes, a step's capture or a read-back, and finds its listing.
 type Counter struct {
 	w     *io.PipeWriter
@@ -238,9 +241,11 @@ func NewCounter() *Counter {
 	c := &Counter{w: w, done: make(chan struct{})}
 	go func() {
 		defer close(c.done)
+		buf := make([]byte, countBuffer)
 		files, err := Read(r, func(_ File, _ bool, body io.Reader) error {
 			if body != nil {
-				_, err := io.Copy(io.Discard, body)
+				// in pieces as large as the writer's, which io.Discard's own 8 KiB would split into many reads of the pipe
+				_, err := io.CopyBuffer(struct{ io.Writer }{io.Discard}, body, buf)
 				return err
 			}
 			return nil

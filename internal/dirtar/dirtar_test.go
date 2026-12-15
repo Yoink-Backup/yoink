@@ -181,3 +181,34 @@ func TestAListingsDigestIsTheDigestOfItsMarshaledSortedFiles(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkCounter counts a read-back of large and small files written in pieces of 1 MiB, as a step's runner writes
+// its input.
+func BenchmarkCounter(b *testing.B) {
+	var files []File
+	body := map[string][]byte{}
+	for i := range 64 {
+		size := 64 << 10
+		if i%8 == 0 {
+			size = 8 << 20
+		}
+		data := bytes.Repeat([]byte{byte(i)}, size)
+		f := File{Path: fmt.Sprintf("objects/%03d", i), Size: int64(size), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
+		files = append(files, f)
+		body[f.Path] = data
+	}
+	var tarred bytes.Buffer
+	if err := Write(&tarred, files, func(f File, w io.Writer) error { _, err := w.Write(body[f.Path]); return err }); err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(tarred.Len()))
+	for b.Loop() {
+		c := NewCounter()
+		if _, err := io.CopyBuffer(struct{ io.Writer }{c}, bytes.NewReader(tarred.Bytes()), make([]byte, 1<<20)); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := c.Result(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

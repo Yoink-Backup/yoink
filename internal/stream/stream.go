@@ -33,6 +33,11 @@ const (
 	Carryable = "carryable"
 )
 
+// PipeBuffer is the buffer each pipe of a stream asks for, the stream server's and the step program's, and the size of
+// the copies between them: a chunk of the repository is about 1 MiB, and the kernel's default of 64 KiB had the two
+// sides take turns at every 64 KiB, a write and a wakeup each.
+const PipeBuffer = 1 << 20
+
 // MaxListing bounds a Carryable stream's listing.
 const MaxListing = 256 << 20
 
