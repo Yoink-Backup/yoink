@@ -1012,6 +1012,15 @@ class Checks:
             raise StepError(f"object {entry['member']} differs from its SHA-256")
 
 
+def check_digest(entry: dict[str, Any], body: Hashing, digest: str) -> None:
+    """Reads body to its end and checks it against digest, in this thread: for procedures built on this script that
+    check one object at a time; Checks checks many."""
+    buf = bytearray(min(entry["size"], COPY_BUFFER))
+    while body.readinto(buf):
+        pass
+    require_digest(entry, body, digest)
+
+
 def sample(objects: list[dict[str, Any]], max_objects: int | None, max_bytes: int | None) -> set[str]:
     """The keys a restore writes: all, or within the limits those first in the order of their keys' SHA-256."""
     if max_objects is None and max_bytes is None:

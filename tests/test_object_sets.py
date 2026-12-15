@@ -1197,3 +1197,16 @@ def test_a_capture_writes_through_the_writer(s3: tuple[FakeS3, str], tmp_path: P
     expected_directory = capture_directory(endpoint, scratch)
     monkeypatch.setattr(tarfile, "open", refused)
     assert capture_directory(endpoint, scratch) == expected_directory
+
+
+def test_check_digest_checks_one_object_where_it_is_read() -> None:
+    data = ARCHIVES["pax records"]
+    with object_sets.TarReader(io.BytesIO(corrupt(data, BODIES[4][1000:1064]))) as archive:
+        while (info := archive.next()) is not None:
+            entry = {"member": info.name, "size": info.size}
+            hashing = object_sets.Hashing(archive.extractfile(info), info.size)
+            if info.name.endswith("4"):
+                with pytest.raises(object_sets.StepError, match="differs from its SHA-256"):
+                    object_sets.check_digest(entry, hashing, info.pax_headers["YOINK.sha256"])
+            else:
+                object_sets.check_digest(entry, hashing, info.pax_headers["YOINK.sha256"])
