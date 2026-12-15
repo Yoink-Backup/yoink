@@ -34,7 +34,7 @@ at all), so it does not ask the API server for each grant of a seal or a fetch t
 
 | Request | Caller | Answer |
 | --- | --- | --- |
-| `POST /v1/begin` | A seal of a `Backup` that finished its capture | The run's ID, the recipients (the escrow key and the namespace's), the part size, the namespace's chunker and object keys and the checksums the backend verifies on upload, which the seal computes for each object and no others |
+| `POST /v1/begin` | A seal of a `Backup` that finished its capture | The run's ID, the recipients (the namespace's key, then the escrow key, which a restore with the namespace's key tries first), the part size, the namespace's chunker and object keys and the checksums the backend verifies on upload, which the seal computes for each object and no others |
 | `POST /v1/upload` | A seal, only for a run of the last day | One presigned PUT of a part or the manifest under the data set's place in the in-region repository (a chunk in the objects repository). The broker signs `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5` |
 | `POST /v1/uploads` | A seal | The same grants for up to 64 objects of the run in one request. The seal asks for its chunks' grants a batch at a time |
 | `POST /v1/written` | A seal of its current run | Whether an object it uploaded exists with the given size and SHA-256 (the backend's stored checksum, or the object read back), and its version. The seal asks after a create-only upload was answered 412 following an attempt whose answer was lost; an object found this way counts as written |

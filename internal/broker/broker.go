@@ -380,9 +380,11 @@ func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAn
 		return BeginAnswer{}, err
 	}
 	s.Log.Info("begin", "dataSet", d.String(), "run", run)
+	// the namespace's key first: a restore opens every chunk with it, and age tries a file's stanzas in order, one X25519
+	// exchange each; the escrow's keys open a backup offline only
 	return BeginAnswer{
 		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,
-		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey,
+		Recipients: append([]string{id.Recipient().String()}, s.Config.Escrow...), ChunkKey: chunkKey,
 		Checksums: st.Capabilities().Checksums,
 	}, nil
 }
