@@ -1,0 +1,1 @@
+- A procedure step can report a scalar output from its own standard output file. The runner validates the scalar before publishing the file.
