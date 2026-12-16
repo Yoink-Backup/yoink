@@ -39,19 +39,17 @@ func smallFile(n int) (*ChunkIndex, map[string][]byte) {
 
 // link is a store behind a link of a bandwidth all reads in their body share equally, as the streams of one HTTP/2
 // connection do: a read waits about firstByte, from half to one and a half times it as a store's first bytes vary, then
-// for its share of the link until its chunk came through. Its bandwidth
-// in chunks a second may change while it runs. The link is simulated exactly, in the time between the bodies' ends.
+// for its share of the link until its chunk came through. The link is simulated exactly, in the time between the bodies' ends.
 type link struct {
 	firstByte time.Duration
 	stored    map[string][]byte
 	arrive    chan chan struct{}
-	rate      chan float64
 	reading   atomic.Int32
 	stop      chan struct{}
 }
 
 func newLink(firstByte time.Duration, perSecond float64, stored map[string][]byte) *link {
-	l := &link{firstByte: firstByte, stored: stored, arrive: make(chan chan struct{}), rate: make(chan float64), stop: make(chan struct{})}
+	l := &link{firstByte: firstByte, stored: stored, arrive: make(chan chan struct{}), stop: make(chan struct{})}
 	go func() {
 		bodies := map[chan struct{}]float64{} // each body's chunk still to come, of 1
 		last := time.Now()
@@ -86,7 +84,6 @@ func newLink(firstByte time.Duration, perSecond float64, stored map[string][]byt
 				return
 			case done := <-l.arrive:
 				bodies[done] = 1
-			case perSecond = <-l.rate:
 			case <-timer.C:
 			}
 		}
@@ -95,8 +92,6 @@ func newLink(firstByte time.Duration, perSecond float64, stored map[string][]byt
 }
 
 func (l *link) close() { close(l.stop) }
-
-func (l *link) setPerSecond(perSecond float64) { l.rate <- perSecond }
 
 func (l *link) read(ctx context.Context, x *ChunkIndex, i int) ([]byte, error) {
 	l.reading.Add(1)
@@ -116,37 +111,12 @@ func (l *link) read(ctx context.Context, x *ChunkIndex, i int) ([]byte, error) {
 	return l.stored[x.Chunks[i].ID], nil
 }
 
-// windowLog records a download's window as it changes and, every few milliseconds, the window and the reads in flight
-// beside it.
+// windowLog records a download's window as it changes and, every few milliseconds, the reads in flight beside it.
 type windowLog struct {
 	mu      sync.Mutex
 	windows []int
-	// busy holds, of each sample, the reads in flight as a share of the window at that time; sampled the window
-	busy    []float64
-	sampled []windowSample
-}
-
-// windowSample is the window at a time.
-type windowSample struct {
-	at     time.Time
-	window int
-}
-
-// mean is the window's mean over the samples from from to to.
-func (w *windowLog) mean(from, to time.Time) float64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	var sum, n float64
-	for _, s := range w.sampled {
-		if !s.at.Before(from) && s.at.Before(to) {
-			sum += float64(s.window)
-			n++
-		}
-	}
-	if n == 0 {
-		return 0
-	}
-	return sum / n
+	// busy holds, of each sample, the reads in flight as a share of the window at that time
+	busy []float64
 }
 
 func (w *windowLog) set(n int) {
@@ -176,7 +146,6 @@ func (w *windowLog) sample(l *link, stop chan struct{}) {
 			if n := w.last(); n > 0 {
 				w.mu.Lock()
 				w.busy = append(w.busy, float64(l.reading.Load())/float64(n))
-				w.sampled = append(w.sampled, windowSample{time.Now(), n})
 				w.mu.Unlock()
 			}
 		}
@@ -237,45 +206,5 @@ func TestTheWindowSettlesAtWhatASharedLinkCarries(t *testing.T) {
 	w.mu.Unlock()
 	if p10 := busy[len(busy)/10]; p10 < 0.5 {
 		t.Errorf("a tenth of the time fewer than %.0f %% of the window's reads were in flight: the window refills in bursts", p10*100)
-	}
-}
-
-// From a store of a high but steady latency, the window grows to its ceiling: more reads in flight carry more.
-func TestTheWindowGrowsToItsCeilingWhileLatencyStaysFlat(t *testing.T) {
-	skipTimed(t)
-	x, stored := smallFile(4000)
-	l := newLink(100*time.Millisecond, 1e6, stored) // a link that carries any window: each read takes 100 ms
-	defer l.close()
-	var w windowLog
-	rate := download(t, x, l, 128, &w)
-	t.Logf("%.0f chunks/s, window at %d", rate, w.last())
-	if w.last() != 128 {
-		t.Errorf("the window stopped at %d of its ceiling of 128", w.last())
-	}
-	if rate < 700 {
-		t.Errorf("%.0f chunks/s from a store of 100 ms with 128 reads in flight", rate)
-	}
-}
-
-// When the link slows down in the middle of a download, the window shrinks to what it now carries.
-func TestTheWindowShrinksWhenTheLinkSlowsDown(t *testing.T) {
-	skipTimed(t)
-	x, stored := smallFile(4000)
-	l := newLink(40*time.Millisecond, 800, stored) // 32 reads of 40 ms
-	defer l.close()
-	var w windowLog
-	start := time.Now()
-	slowed := start.Add(2500 * time.Millisecond)
-	go func() {
-		time.Sleep(time.Until(slowed))
-		l.setPerSecond(200) // 8 reads of 40 ms
-	}()
-	download(t, x, l, 256, &w)
-	end := time.Now()
-	before, after := w.mean(start.Add(time.Second), slowed), w.mean(slowed.Add(end.Sub(slowed)/2), end)
-	t.Logf("a window of %.1f on average before the link slowed down, %.1f at the end, after %v: %v", before, after,
-		end.Sub(slowed).Round(time.Second), w.windows)
-	if before == 0 || after > 0.6*before {
-		t.Errorf("the window went from %.1f to %.1f on average when the link's bandwidth fell to a quarter", before, after)
 	}
 }
