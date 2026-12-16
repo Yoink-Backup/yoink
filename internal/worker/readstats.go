@@ -283,5 +283,6 @@ func (p *pipeWriter) Write(b []byte) (int, error) {
 // their decompression and the writes into r's stats.
 func (r *chunkReader) serve(ctx context.Context, w io.Writer, x *repository.ChunkIndex, d *repository.Download) (int64, error) {
 	d.Decompressed = r.stats.decompressed
+	d.ReadAhead = readAhead(RestoreServerParallel)
 	return r.write(ctx, &pipeWriter{w: w, stats: r.stats}, x, d)
 }

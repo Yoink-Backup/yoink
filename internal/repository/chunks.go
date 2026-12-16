@@ -251,6 +251,38 @@ const (
 	ReadAheadBytes  = 64 << 20
 )
 
+// ReadAhead is how far a download reads ahead of the chunk it writes: at most Chunks reads in flight, whose plaintext
+// stays within Bytes. The zero ReadAhead is the default, ReadAheadChunks and ReadAheadBytes.
+type ReadAhead struct {
+	Chunks int
+	Bytes  int64
+}
+
+// MaxReadAhead bounds the window ReadAheadFor gives: a store that answers a read after a quarter of a second streams
+// about 1 GB/s of 1 MiB chunks with 256 reads in flight.
+var MaxReadAhead = ReadAhead{Chunks: 256, Bytes: 512 << 20}
+
+// ReadAheadFor is the window of each of streams downloads of a process whose heap may hold limit bytes (its soft
+// memory limit, 0 for none): a tenth of the limit for each of two streams, a fifth for one, of plaintext in flight.
+// Each chunk read is held about three times at most while it is read (sealed, compressed, restored), so the windows
+// stay within half the limit; a window holds a read per MiB, a chunk's average size, within MaxReadAhead. A limit
+// that gives less than the default gives the default, which a 512Mi worker holds.
+func ReadAheadFor(limit int64, streams int) ReadAhead {
+	bytes := min(limit/int64(5*max(streams, 1)), MaxReadAhead.Bytes)
+	if bytes <= ReadAheadBytes {
+		return ReadAhead{Chunks: ReadAheadChunks, Bytes: ReadAheadBytes}
+	}
+	return ReadAhead{Chunks: int(min(max(bytes>>20, ReadAheadChunks), int64(MaxReadAhead.Chunks))), Bytes: bytes}
+}
+
+// window is r, or the default for the zero ReadAhead.
+func (r ReadAhead) window() ReadAhead {
+	if r.Chunks <= 0 || r.Bytes <= 0 {
+		return ReadAhead{Chunks: ReadAheadChunks, Bytes: ReadAheadBytes}
+	}
+	return r
+}
+
 // Expand copies a point archive from r to w as a tar of the point's files: a chunked point's chunk index (checked
 // against the manifest) becomes the files it names, each as point/<path>, read through read, decompressed and checked
 // chunk by chunk and as a whole; every other entry passes unchanged. A point sealed before chunking, whose archive
