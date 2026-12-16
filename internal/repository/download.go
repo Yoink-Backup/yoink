@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/dirtar"
@@ -36,9 +37,12 @@ type Download struct {
 	Digest string
 	// Decompressed, when set, is told how long each chunk read for the download took to decompress and check.
 	Decompressed func(took time.Duration)
-	// ReadAhead is how far the download reads ahead of the chunk it writes; the zero ReadAhead is the default.
+	// ReadAhead bounds how far the download reads ahead of the chunk it writes; the zero ReadAhead is the default. Within
+	// it, the download keeps as many reads in flight as the store answers without its reads slowing down (readLimit).
 	ReadAhead ReadAhead
-	parts     []segment
+	// Window, when set, is told the reads the download keeps in flight each time that changes.
+	Window func(reads int)
+	parts  []segment
 }
 
 // segment is one stretch of a download: literal bytes (a tar header or padding) or one of the index's files.
@@ -150,30 +154,40 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 		data []byte
 		err  error
 	}
+	// pending holds each started read's result, under mu; reading counts the reads that have not ended, held the
+	// plaintext bytes of the chunks read or being read that the writer has not taken yet
+	var mu sync.Mutex
 	pending := make([]chan result, len(steps))
 	next := 0 // the next step whose chunk no read started for
-	var inFlight int
-	var inBytes int64
-	// fill starts reads ahead while fewer than the window's chunks are in flight and their plaintext stays within its
-	// bytes; one read always runs, however large its chunk
-	fill := func() {
-		for ; next < len(steps); next++ {
+	var reading int
+	var held int64
+	ended := false // the writer returned: start no more reads
+	limit := newReadLimit(window, d.Window)
+	// fill starts reads, in order, while fewer than the window's reads have not ended and the chunks held stay within
+	// its bytes; one chunk is always held, however large. It runs whenever a read ends and whenever the writer takes a
+	// chunk, so the reads in flight stay at the window instead of waiting for the chunk the writer needs next.
+	var fill func()
+	fill = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for ; next < len(steps) && !ended; next++ {
 			if steps[next].literal != nil {
 				continue
 			}
 			size := x.Chunks[steps[next].chunk].Size
-			if inFlight >= window.Chunks || (inFlight > 0 && inBytes+size > window.Bytes) {
+			if reading >= limit.chunks() || (held > 0 && held+size > window.Bytes) {
 				return
 			}
 			k := next
 			ch := make(chan result, 1)
 			pending[k] = ch
-			inFlight++
-			inBytes += size
+			reading++
+			held += size
 			go func() {
 				c := x.Chunks[steps[k].chunk]
 				stored, err := read(ctx, x, steps[k].chunk)
 				if err == nil {
+					limit.ended()
 					began := time.Now()
 					stored, err = Decompress(stored, c)
 					if d.Decompressed != nil {
@@ -181,9 +195,18 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 					}
 				}
 				ch <- result{stored, err}
+				mu.Lock()
+				reading--
+				mu.Unlock()
+				fill()
 			}()
 		}
 	}
+	defer func() {
+		mu.Lock()
+		ended = true
+		mu.Unlock()
+	}()
 	fill()
 	whole := newWholeHasher()
 	defer whole.stop()
@@ -192,10 +215,17 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 	for k, st := range steps {
 		part := st.literal
 		if part == nil {
-			res := <-pending[k]
+			mu.Lock()
+			ch := pending[k] // started: every chunk before it was taken, so neither the window nor its bytes held it back
+			mu.Unlock()
+			if ch == nil {
+				return written, errors.New("a download's next chunk was never read")
+			}
+			res := <-ch
+			mu.Lock()
 			pending[k] = nil
-			inFlight--
-			inBytes -= x.Chunks[st.chunk].Size
+			held -= x.Chunks[st.chunk].Size
+			mu.Unlock()
 			if res.err != nil {
 				return written, res.err
 			}
