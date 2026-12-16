@@ -405,3 +405,26 @@ func TestARestoresReadsAheadAreConcurrentThroughTheWorkersClient(t *testing.T) {
 		})
 	}
 }
+
+// The summary shows the reads the windows of the streams being served allow in flight at its end: where a restore's
+// adaptive read-ahead settled.
+func TestAReadSummaryShowsTheStreamsWindows(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	s := newReadStats(start)
+	first, endFirst := s.stream()
+	second, endSecond := s.stream()
+	first(32)
+	first(36)
+	second(24)
+	if got := s.take(start.Add(time.Minute)).Window; got != 60 {
+		t.Fatalf("two streams of 36 and 24 reads show a window of %d", got)
+	}
+	endFirst()
+	if got := s.take(start.Add(2 * time.Minute)); got.Window != 24 || got.attrs()[len(got.attrs())-1] != 24 {
+		t.Fatalf("the one stream left of 24 reads shows a window of %d", got.Window)
+	}
+	endSecond()
+	if got := s.take(start.Add(3 * time.Minute)).Window; got != 0 {
+		t.Fatalf("no stream shows a window of %d", got)
+	}
+}

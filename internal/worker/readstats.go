@@ -20,8 +20,8 @@ import (
 // A restore's stream server measures its chunk reads and logs a summary of them once each ReadSummaryEvery while it
 // reads (logReads): how many it read and at what rate, how many were in flight, how long each waited for its grant,
 // for the store's first byte and for the rest of its body, how long its decryption and decompression took, which
-// protocols and how many new and reused connections the reads took, how many connections they dialed, and how long
-// the stream waited on the step's pipe. The summary holds numbers and protocol names only: never a URL, an object's
+// protocols and how many new and reused connections the reads took, how many connections they dialed, how long
+// the stream waited on the step's pipe, and the reads its streams' windows allowed in flight at the window's end. The summary holds numbers and protocol names only: never a URL, an object's
 // name or its data.
 
 // DefaultReadSummaryEvery is how often a restore's stream server logs a summary of its chunk reads.
@@ -103,16 +103,37 @@ type readWindow struct {
 	pipeBlocked                                 time.Duration
 }
 
-// readStats gathers a restore's chunk reads for the summary of each window, and the reads in flight.
+// readStats gathers a restore's chunk reads for the summary of each window, the reads in flight, and the read-ahead
+// window of each stream being served (repository.Download.Window), by the stream's number.
 type readStats struct {
 	mu       sync.Mutex
 	inFlight int
 	w        readWindow
+	windows  map[int]int
+	streams  int
 }
 
 // newReadStats starts the first window at start.
 func newReadStats(start time.Time) *readStats {
-	return &readStats{w: readWindow{start: start, protocols: map[string]int{}}}
+	return &readStats{w: readWindow{start: start, protocols: map[string]int{}}, windows: map[int]int{}}
+}
+
+// stream numbers a stream being served and answers the function that tells its read-ahead window and the one that
+// ends it.
+func (s *readStats) stream() (func(reads int), func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.streams++
+	n := s.streams
+	return func(reads int) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.windows[n] = reads
+		}, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			delete(s.windows, n)
+		}
 }
 
 // begin counts a read in flight: its request was sent.
@@ -181,6 +202,8 @@ type readSummary struct {
 	Protocols                                map[string]int
 	NewConnections, ReusedConnections, Dials int
 	PipeBlocked                              time.Duration
+	// Window is the reads the windows of the streams being served allowed in flight at the window's end.
+	Window int
 }
 
 // take ends the window at now with its summary and starts the next, whose most reads in flight are those in flight.
@@ -189,6 +212,10 @@ func (s *readStats) take(now time.Time) readSummary {
 	w := s.w
 	s.w = readWindow{start: now, protocols: map[string]int{}, mostInFlight: s.inFlight}
 	inFlight := s.inFlight
+	window := 0
+	for _, n := range s.windows {
+		window += n
+	}
 	s.mu.Unlock()
 	seconds := now.Sub(w.start).Seconds()
 	rate := func(n float64) float64 {
@@ -204,7 +231,7 @@ func (s *readStats) take(now time.Time) readSummary {
 		GrantWait: w.grantWait.quantiles(), FirstByte: w.firstByte.quantiles(), Body: w.body.quantiles(),
 		Decrypt: w.decrypt.quantiles(), Decompress: w.decomp.quantiles(),
 		Protocols: w.protocols, NewConnections: w.newConnections, ReusedConnections: w.reusedConnections, Dials: w.dials,
-		PipeBlocked: w.pipeBlocked,
+		PipeBlocked: w.pipeBlocked, Window: window,
 	}
 }
 
@@ -231,7 +258,7 @@ func (r readSummary) attrs() []any {
 		ms("decryptMs", r.Decrypt), ms("decompressMs", r.Decompress),
 		"protocols", strings.Join(protocols, ","), "newConnections", r.NewConnections, "reusedConnections", r.ReusedConnections,
 		"dials", r.Dials,
-		"pipeBlockedSeconds", round(r.PipeBlocked.Seconds()),
+		"pipeBlockedSeconds", round(r.PipeBlocked.Seconds()), "window", r.Window,
 	}
 }
 
@@ -284,5 +311,8 @@ func (p *pipeWriter) Write(b []byte) (int, error) {
 func (r *chunkReader) serve(ctx context.Context, w io.Writer, x *repository.ChunkIndex, d *repository.Download) (int64, error) {
 	d.Decompressed = r.stats.decompressed
 	d.ReadAhead = readAhead(RestoreServerParallel)
+	window, end := r.stats.stream()
+	defer end()
+	d.Window = window
 	return r.write(ctx, &pipeWriter{w: w, stats: r.stats}, x, d)
 }

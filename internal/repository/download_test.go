@@ -366,9 +366,9 @@ func TestADownloadNamesItsChunksInTheOrderItReadsThem(t *testing.T) {
 	}
 }
 
-// A download keeps as many reads in flight as its window allows: a restore's stream server, whose memory allows a
-// larger window than the default, hides a store's latency behind more reads at once.
-func TestADownloadReadsAheadAsFarAsItsWindow(t *testing.T) {
+// The chunks a download holds, read or being read, stay within its window's bytes, however many reads its window
+// allows.
+func TestADownloadHoldsNoMoreThanItsWindowsBytes(t *testing.T) {
 	files := map[string][]byte{}
 	var names []string
 	for i := range 160 {
@@ -382,14 +382,8 @@ func TestADownloadReadsAheadAsFarAsItsWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target.ReadAhead = ReadAhead{Chunks: 128, Bytes: 256 << 20}
-	l := &latencyReader{read: readStored(stored), latency: 50 * time.Millisecond}
-	readRange(t, target, x, l.chunk, 0, target.Size)
-	if got := l.most.Load(); got != 128 {
-		t.Fatalf("at most %d chunk reads ran at once, want the window's 128", got)
-	}
 	target.ReadAhead = ReadAhead{Chunks: 128, Bytes: 40 << 10}
-	l = &latencyReader{read: readStored(stored), latency: 5 * time.Millisecond}
+	l := &latencyReader{read: readStored(stored), latency: 5 * time.Millisecond}
 	readRange(t, target, x, l.chunk, 0, target.Size)
 	if got := l.mostBytes.Load(); got > 40<<10 {
 		t.Fatalf("%d KiB of chunks were in flight at once, more than the window's 40 KiB", got>>10)
