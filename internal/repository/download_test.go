@@ -365,3 +365,54 @@ func TestADownloadNamesItsChunksInTheOrderItReadsThem(t *testing.T) {
 		t.Fatalf("a range past the end names chunks %v", got)
 	}
 }
+
+// A download keeps as many reads in flight as its window allows: a restore's stream server, whose memory allows a
+// larger window than the default, hides a store's latency behind more reads at once.
+func TestADownloadReadsAheadAsFarAsItsWindow(t *testing.T) {
+	files := map[string][]byte{}
+	var names []string
+	for i := range 160 {
+		name := "repository/" + strconv.Itoa(i)
+		files[name] = randomBytes(uint64(i+1), 4096)
+		names = append(names, name)
+	}
+	archive, checks, stored := chunkedPoint(t, files, names)
+	x := indexOf(t, archive, checks)
+	target, err := DirectoryDownload(x, "repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.ReadAhead = ReadAhead{Chunks: 128, Bytes: 256 << 20}
+	l := &latencyReader{read: readStored(stored), latency: 50 * time.Millisecond}
+	readRange(t, target, x, l.chunk, 0, target.Size)
+	if got := l.most.Load(); got != 128 {
+		t.Fatalf("at most %d chunk reads ran at once, want the window's 128", got)
+	}
+	target.ReadAhead = ReadAhead{Chunks: 128, Bytes: 40 << 10}
+	l = &latencyReader{read: readStored(stored), latency: 5 * time.Millisecond}
+	readRange(t, target, x, l.chunk, 0, target.Size)
+	if got := l.mostBytes.Load(); got > 40<<10 {
+		t.Fatalf("%d KiB of chunks were in flight at once, more than the window's 40 KiB", got>>10)
+	}
+}
+
+// The window of a process grows with its memory limit, from the default that a 512Mi worker holds to at most
+// MaxReadAhead, a tenth of the limit per stream.
+func TestTheReadAheadWindowFollowsTheMemoryLimit(t *testing.T) {
+	def := ReadAhead{Chunks: ReadAheadChunks, Bytes: ReadAheadBytes}
+	for _, c := range []struct {
+		limit   int64
+		streams int
+		want    ReadAhead
+	}{
+		{0, 2, def},                  // no limit known: the default
+		{512 << 20 * 9 / 10, 2, def}, // a 512Mi container
+		{2 << 30 * 9 / 10, 2, ReadAhead{Chunks: 184, Bytes: 2 << 30 * 9 / 10 / 10}},
+		{2 << 30 * 9 / 10, 1, ReadAhead{Chunks: MaxReadAhead.Chunks, Bytes: 2 << 30 * 9 / 10 / 5}},
+		{64 << 30, 2, MaxReadAhead},
+	} {
+		if got := ReadAheadFor(c.limit, c.streams); got != c.want {
+			t.Errorf("a limit of %d MiB for %d streams: %+v, want %+v", c.limit>>20, c.streams, got, c.want)
+		}
+	}
+}

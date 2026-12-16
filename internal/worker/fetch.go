@@ -180,6 +180,7 @@ func matchesEvidence(x *repository.ChunkIndex, rawEvidence []byte) (int, error) 
 func verifyArtifact(ctx context.Context, x *repository.ChunkIndex, f repository.ChunkedFile, read repository.ChunkReader) error {
 	d, err := repository.FileDownload(x, f.Path)
 	if err == nil {
+		d.ReadAhead = readAhead(1) // a fetch reads one file at a time
 		_, err = d.WriteRange(ctx, io.Discard, x, read, 0, f.Size)
 	}
 	if err != nil && failure.ClassOf(err) == "" {
@@ -201,6 +202,7 @@ func writePointFile(ctx context.Context, dir *os.Root, x *repository.ChunkIndex,
 	}
 	d, err := repository.FileDownload(x, f.Path)
 	if err == nil {
+		d.ReadAhead = readAhead(1) // a fetch reads one file at a time
 		_, err = d.WriteRange(ctx, file, x, read, 0, f.Size)
 	}
 	return errors.Join(err, file.Close())

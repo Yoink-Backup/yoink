@@ -3,7 +3,9 @@ package worker
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
@@ -22,9 +24,24 @@ func (j *Job) parts(answer broker.ReadAnswer) repository.Getter {
 	}
 }
 
-// ObjectClient is a worker's HTTP client for object storage, which it reaches through grants only.
+// ObjectClient is a worker's HTTP client for object storage, which it reaches through grants only. It keeps a
+// connection of each read a restore's streams have in flight at once for the next read: the default transport kept
+// two, and a store answering over HTTP/1.1 had nearly every read open a connection, with a TLS handshake, of its own.
 func ObjectClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Minute}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = RestoreServerParallel * repository.MaxReadAhead.Chunks
+	t.MaxIdleConns = t.MaxIdleConnsPerHost
+	return &http.Client{Timeout: 30 * time.Minute, Transport: t}
+}
+
+// readAhead is the window of each of streams downloads of this process (repository.ReadAheadFor), from the soft memory
+// limit the program set from its container's (internal/memlimit).
+func readAhead(streams int) repository.ReadAhead {
+	limit := debug.SetMemoryLimit(-1)
+	if limit == math.MaxInt64 {
+		limit = 0
+	}
+	return repository.ReadAheadFor(limit, streams)
 }
 
 // read reads one stored part through its grant and, when m is set, measures the time from its answer to the end of

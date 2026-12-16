@@ -36,7 +36,9 @@ type Download struct {
 	Digest string
 	// Decompressed, when set, is told how long each chunk read for the download took to decompress and check.
 	Decompressed func(took time.Duration)
-	parts        []segment
+	// ReadAhead is how far the download reads ahead of the chunk it writes; the zero ReadAhead is the default.
+	ReadAhead ReadAhead
+	parts     []segment
 }
 
 // segment is one stretch of a download: literal bytes (a tar header or padding) or one of the index's files.
@@ -128,9 +130,11 @@ func TarDownload(x *ChunkIndex) *Download {
 }
 
 // WriteRange writes length bytes of the download from offset to w: literal bytes as they are, a file's bytes from its
-// chunks, which it reads ahead of the one it writes across the download's files, as many as ReadAheadChunks and
-// ReadAheadBytes allow, and checks each file whose whole the range covers against its SHA-256. A download from a store
-// of high latency so streams at what many reads in flight carry, not at one read's latency per few chunks.
+// chunks, which it reads ahead of the one it writes across the download's files, as many as its ReadAhead allows, and
+// checks each file whose whole the range covers against its SHA-256. A download from a store of high latency so
+// streams at what many reads in flight carry, not at one read's latency per few chunks. Each chunk is decrypted,
+// decompressed and checked by its own read; a file's SHA-256 is taken in order beside the writes (wholeHasher), and
+// its last bytes are written only once it matched.
 func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, read ChunkReader, offset, length int64) (int64, error) {
 	if offset < 0 || length < 0 {
 		return 0, errors.New("a download's range starts and lasts at least at 0")
@@ -139,6 +143,7 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 		return 0, nil
 	}
 	steps := d.steps(x, offset, offset+min(length, d.Size-offset))
+	window := d.ReadAhead.window()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -149,15 +154,15 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 	next := 0 // the next step whose chunk no read started for
 	var inFlight int
 	var inBytes int64
-	// fill starts reads ahead while fewer than ReadAheadChunks are in flight and their plaintext stays within
-	// ReadAheadBytes; one read always runs, however large its chunk
+	// fill starts reads ahead while fewer than the window's chunks are in flight and their plaintext stays within its
+	// bytes; one read always runs, however large its chunk
 	fill := func() {
 		for ; next < len(steps); next++ {
 			if steps[next].literal != nil {
 				continue
 			}
 			size := x.Chunks[steps[next].chunk].Size
-			if inFlight >= ReadAheadChunks || (inFlight > 0 && inBytes+size > ReadAheadBytes) {
+			if inFlight >= window.Chunks || (inFlight > 0 && inBytes+size > window.Bytes) {
 				return
 			}
 			k := next
@@ -180,7 +185,9 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 		}
 	}
 	fill()
-	var whole hash.Hash
+	whole := newWholeHasher()
+	defer whole.stop()
+	hashing := false // whether the file being written is checked against its SHA-256
 	var written int64
 	for k, st := range steps {
 		part := st.literal
@@ -196,15 +203,14 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 			part = res.data[st.from:st.to]
 			f := x.Files[st.file]
 			if st.first {
-				whole = nil
-				if st.whole {
-					whole = sha256.New()
-				}
+				hashing = st.whole
 			}
-			if whole != nil {
-				whole.Write(part)
-				// A reader with the advertised length can finish before it sees a later error.
-				if st.last && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != f.Digest {
+			if hashing {
+				// A reader with the advertised length can finish before it sees a later error: the file's last bytes
+				// wait for its SHA-256, the bytes before them are written while it is taken.
+				if !st.last {
+					whole.add(part, st.first)
+				} else if whole.sum(part, st.first) != f.Digest {
 					return written, fmt.Errorf("file %s does not match its SHA-256 in the chunk index", f.Path)
 				}
 			}
@@ -280,4 +286,57 @@ func (d *Download) steps(x *ChunkIndex, start, end int64) []step {
 		}
 	}
 	return steps
+}
+
+// wholeHasher takes a file's SHA-256 in a goroutine of its own, over the parts it is given in order, so that a
+// download's writer, which writes every byte of the download one after the other, does not also hash them: the hash
+// of one part runs while the writer writes it. It holds at most wholeQueue parts that it has not hashed yet.
+type wholeHasher struct {
+	parts chan wholePart
+	done  chan struct{}
+}
+
+// wholePart is a part of a file for the hasher: first begins a file, and sum, when set, takes the file's digest
+// (sha256:<hex>) once part is hashed.
+type wholePart struct {
+	part  []byte
+	first bool
+	sum   chan string
+}
+
+// wholeQueue is how many parts the writer may be ahead of the hasher.
+const wholeQueue = 4
+
+func newWholeHasher() *wholeHasher {
+	w := &wholeHasher{parts: make(chan wholePart, wholeQueue), done: make(chan struct{})}
+	go func() {
+		defer close(w.done)
+		var h hash.Hash
+		for p := range w.parts {
+			if p.first || h == nil {
+				h = sha256.New()
+			}
+			h.Write(p.part)
+			if p.sum != nil {
+				p.sum <- fmt.Sprintf("sha256:%x", h.Sum(nil))
+			}
+		}
+	}()
+	return w
+}
+
+// add hashes part, the first of a file when first, after the parts given before it.
+func (w *wholeHasher) add(part []byte, first bool) { w.parts <- wholePart{part: part, first: first} }
+
+// sum hashes part, a file's last, after the parts given before it and answers the file's digest.
+func (w *wholeHasher) sum(part []byte, first bool) string {
+	sum := make(chan string, 1)
+	w.parts <- wholePart{part: part, first: first, sum: sum}
+	return <-sum
+}
+
+// stop ends the hasher once it hashed what it holds.
+func (w *wholeHasher) stop() {
+	close(w.parts)
+	<-w.done
 }
