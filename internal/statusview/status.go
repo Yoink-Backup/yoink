@@ -72,6 +72,8 @@ type DataSet struct {
 // ExternalPointPolicy, or the source an observed data set names), and the DataSet's status.external as the coordinator
 // recorded it. They hold no lock of the platform's and are no backup of record.
 type ExternalPoints struct {
+	// Retired marks an explicit operator decision for this specific external resource.
+	Retired bool `json:"-"`
 	// Policy is the ExternalPointPolicy whose listing holds the points; Source says where an observed data set's
 	// points are found instead, and ExpectedEvery how often one is expected there.
 	Policy        string `json:"policy,omitempty"`
@@ -392,6 +394,9 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 			x.RemovedEarly, x.Every, x.Retention, x.ScheduleDisabled = e.RemovedEarly, e.Schedule.Every, e.Schedule.Retention, e.Schedule.Disabled
 			x.LastListed, x.ListError, x.OpenCopies = e.LastListed, e.ListError, e.OpenCopies
 		}
+		annotations := o.GetAnnotations()
+		x.Retired = x.Policy != "" && x.ResourceID != "" && annotations[api.Key("external-resource")] == x.ResourceID &&
+			annotations[api.Key("retired-resource")] == x.ResourceID
 		d.ExternalPoints = x
 	}
 	if e := observed.Enrollment; e != nil && e.Generation == o.GetGeneration() && e.State != "" {

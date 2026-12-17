@@ -1,0 +1,1 @@
+- The console keeps replacement failures in Runs when their points leave the Backup inventory and recognizes explicitly retired external resources with empty listings.
