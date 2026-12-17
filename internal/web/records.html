@@ -33,23 +33,34 @@
 <div class="attention-filter" data-live="keep">{{template "filter-result"}}<button id="clear-filters" type="button" hidden>Clear health filter</button></div>
 <div class="attention-lists">
 <ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range $items.Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
-<a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span>
-{{template "overview-record-name" (dict "Location" .ScopeLabel "Name" .Name)}}
-<span class="op-health">{{template "health-chips" .}}</span>
-<span class="op-phase">{{with .Tier}}<small>Tier · {{upper .}}</small>{{end}}<span>{{if .Health.Unreadable}}Backup history unavailable{{else if .External}}{{with .Health.LastGood}}Newest point {{template "ago" .}}{{end}}{{else}}{{with .Health.LastGood}}Last good backup {{template "ago" .}}{{else}}No good backup yet{{end}}{{end}}</span></span></a></li>{{end}}</ul>
+<div class="operation problem"><div class="op-identity"><span class="op-type">Data set{{with .Tier}} · {{upper .}}{{end}}</span>
+<a href="{{.Page}}">{{template "overview-record-name" (dict "Location" .ScopeLabel "Name" .Name)}}</a></div>
+{{$run := .Failure}}{{$state := .AttentionState}}<div class="op-health">
+{{if .Health.Failed}}{{if eq $state.Tone "fail"}}{{template "status" (pill "fail" $state.Label)}}{{else}}{{template "status" (pill "fail" "Failed")}}{{end}}{{end}}
+{{with $run}}{{template "failure-time" .}}{{end}}
+{{with .Health}}{{if .Overdue}}{{template "status" (pill "warn" (or .ExternalWarning "Overdue"))}}{{end}}
+{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}
+{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{end}}{{end}}
+{{if $run}}{{template "failure-context" $run}}{{else if eq $state.Tone "fail"}}<span class="op-cause">{{diagnosticPreview $state.Sentence}}</span>{{end}}</div>
+<div class="op-next">{{if $run}}{{template "inspect" $run}}{{else if and .Storage .Storage.CaptureRefused}}<a href="{{.Page}}?tab=storage">Review quota</a>
+{{else if .External}}<a href="{{.Page}}">Review external points</a>{{else if .Health.Overdue}}<a href="{{.Page}}#backups">Check schedule</a>
+{{else}}<a href="{{.Page}}?tab=events">Review events</a>{{end}}
+<small>{{if .Health.Unreadable}}Backup history unavailable{{else if .External}}{{with .Health.LastGood}}Newest point {{template "ago" .}}{{end}}{{else}}{{with .Health.LastGood}}Last good backup {{template "ago" .}}{{else}}No good backup yet{{end}}{{end}}</small></div></div></li>{{end}}</ul>
 <ul class="attention-board" data-records="restores" aria-label="Restores">{{range $items.Restores}}<li data-record data-subject="{{.Namespace}}/{{.Name}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
-<a class="operation recover" href="{{.Link}}"><span class="op-type"><span class="op-icon" aria-hidden="true">↓</span>Restore</span>{{template "status" (status .State)}}
+{{$run := .Failure}}<div class="operation recover"><div class="op-identity"><span class="op-type">{{$run.KindLabel}}</span>
 {{template "overview-record-name" (dict "Location" ($.LocationLabel .Cluster .Namespace) "Name" .Name)}}
-<span class="op-phase"><small>Data set · {{.DataSet}}</small>{{with steps .Steps}}<span>{{.}} steps complete</span>{{end}}</span></a></li>{{end}}</ul>
+<small>Data set · {{.DataSet}}</small></div>
+<div class="op-health">{{template "status" (status .State)}}{{template "failure-time" $run}}{{template "failure-context" $run}}</div>
+<div class="op-next">{{template "inspect" $run}}{{with steps .Steps}}<small>{{.}} steps complete</small>{{end}}</div></div></li>{{end}}</ul>
 </div><p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
 </section>{{end}}
 
-{{define "health-chips"}}{{$state := .AttentionState}}{{with .Health}}
-{{if .Failed}}{{if eq $state.Tone "fail"}}{{template "status" (pill "fail" $state.Label)}}{{else}}{{template "status" (pill "fail" "Failed")}}{{end}}{{end}}
-{{if .Overdue}}{{template "status" (pill "warn" (or .ExternalWarning "Overdue"))}}{{end}}
-{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}
-{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{end}}
-{{if eq $state.Tone "fail"}}<span class="op-cause">{{diagnosticPreview $state.Sentence}}</span>{{end}}{{end}}{{end}}
+{{define "failure-time"}}<span class="op-failure-time">{{if not .At.IsZero}}{{if .StepTime}}Step failed {{end}}{{template "ago" .At}}{{else}}Failure time unknown{{if not .Created.Time.IsZero}} · Requested {{template "ago" (ref .Created)}}{{end}}{{end}}</span>{{end}}
+
+{{define "failure-context"}}<span class="op-cause">{{diagnosticPreview .Cause.Sentence}}</span>
+{{with .Explanation}}<span class="op-advice">{{.Action}}</span>{{else}}{{with .FailedStep}}<span class="op-advice">Check step {{.Number}} in the run.</span>{{end}}{{end}}{{end}}
+
+{{define "inspect"}}<a href="{{.Link}}">{{.Inspect}}<span class="sr-only"> {{.Name}}</span></a>{{end}}
 
 {{/* The Data sets list's filters: the state chips, the tier and the kind, and the search, all in the URL (records.js).
      Without scripts every row shows. */}}

@@ -1,0 +1,1 @@
+- Needs attention shows when backups and restores failed, explains the failure and links directly to the affected run.

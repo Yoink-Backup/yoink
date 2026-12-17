@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
@@ -85,7 +86,7 @@ def test_the_fleet_overview_lists_what_needs_attention_in_every_cluster(page: Pa
     assert attention(page, "datasets") == sorted([*INFRA_ATTENTION, "product/translator-db"])
     item = page.locator('#attention [data-subject="product/translator-db"]')
     expect(item).to_contain_text("west")
-    item.get_by_role("link").click()
+    item.get_by_role("link", name="product · west translator-db", exact=True).click()
     expect(page).to_have_url(re.compile(r"/clusters/west/namespaces/product/datasets/translator-db$"))
 
 
@@ -105,7 +106,7 @@ def test_wide_overview_gives_the_populated_panel_more_room(page: Page, width: in
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"/?cluster=east&namespace={namespace}")
     expect(page.locator(f"{idle} .idle")).to_be_visible()
-    expect(page.locator(f"{busy} a.operation").first).to_be_visible()
+    expect(page.locator(f"{busy} .operation").first).to_be_visible()
     empty_panel = page.locator(idle).bounding_box()
     populated_panel = page.locator(busy).bounding_box()
     assert empty_panel is not None
@@ -151,7 +152,7 @@ def test_an_attention_item_opens_its_record(page: Page, console: Console) -> Non
     page.locator('#attention [data-subject="wiki/manual-drill"]').get_by_role("link").click()
     expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/wiki/runs/manual-drill$"))
     page.goto("/?cluster=east&namespace=idp")
-    page.locator('#attention [data-subject="idp/postgresql"]').get_by_role("link").click()
+    page.locator('#attention [data-subject="idp/postgresql"]').get_by_role("link", name="postgresql", exact=True).click()
     expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/idp/datasets/postgresql$"))
 
 
@@ -348,8 +349,8 @@ def test_overview_places_related_attention_cards_side_by_side_when_they_fit(page
     page.set_viewport_size({"width": width, "height": 900})
     page.goto("/?cluster=east&namespace=wiki")
     panel = page.get_by_role("region", name="Needs attention")
-    dataset = panel.get_by_role("list", name="Data sets").get_by_role("link").bounding_box()
-    restore = panel.get_by_role("list", name="Restores").get_by_role("link").bounding_box()
+    dataset = panel.get_by_role("list", name="Data sets").locator(".operation").bounding_box()
+    restore = panel.get_by_role("list", name="Restores").locator(".operation").bounding_box()
     assert dataset is not None
     assert restore is not None
     if width == 390:
@@ -357,3 +358,91 @@ def test_overview_places_related_attention_cards_side_by_side_when_they_fit(page
     else:
         assert abs(restore["y"] - dataset["y"]) <= 1
         assert restore["x"] >= dataset["x"] + dataset["width"]
+
+
+@pytest.mark.parametrize("hours", [1, 24 * 365])
+def test_restore_attention_shows_the_failure_time_and_opens_the_run(page: Page, console: Console, hours: int) -> None:
+    add_independent_failed_drill(console)
+    cluster = console.clusters["east"]
+    failed = datetime.now(UTC) - timedelta(hours=hours, minutes=5)
+    stamp = failed.strftime("%Y-%m-%dT%H:%M:%SZ")
+    for run in ("manual-drill", "postgresql-drill-20261126"):
+        status = deepcopy(cluster.find("Restore", "wiki", run)["status"])
+        status["conditions"][0]["lastTransitionTime"] = stamp
+        cluster.update("Restore", "wiki", run, {"status": status})
+    page.goto("/?cluster=east&namespace=wiki")
+    for subject, run in (("manual-drill", "manual-drill"), ("postgresql", "postgresql-drill-20261126")):
+        row = page.locator(f'#attention [data-subject="wiki/{subject}"]')
+        when = row.locator(".op-failure-time time[data-rel]")
+        expect(when).to_have_attribute("datetime", stamp)
+        expect(when).to_have_text("1 hour ago" if hours == 1 else f"{failed.day} {failed:%b %Y}")
+        expect(when).to_have_attribute("title", failed.strftime("%Y-%m-%d %H:%M:%S UTC"))
+        expect(row).to_contain_text("The checks of the restored data failed.")
+        action = row.get_by_role("link", name="Inspect restore test")
+        expect(action).to_have_attribute("href", f"/clusters/east/namespaces/wiki/runs/{run}")
+    page.locator('#attention [data-subject="wiki/postgresql"]').get_by_role("link", name="Inspect restore test").click()
+    expect(page.locator(".run-failure")).to_be_visible()
+
+
+def test_restore_attention_never_dates_a_failure_by_a_successful_step(phone: Page, console: Console) -> None:
+    add_independent_failed_drill(console)
+    cluster = console.clusters["east"]
+    status = deepcopy(cluster.find("Restore", "wiki", "manual-drill")["status"])
+    status["conditions"][0].pop("lastTransitionTime")
+    status["steps"].pop()
+    cluster.update("Restore", "wiki", "manual-drill", {"status": status})
+    phone.goto("/")
+    row = phone.locator('#attention [data-subject="wiki/manual-drill"]')
+    expect(row).to_contain_text("Failure time unknown")
+    expect(row).to_contain_text("Requested")
+    expect(row.get_by_role("link", name="Inspect restore test")).to_be_visible()
+    assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_failed_backup_does_not_hide_the_failed_restore_test(page: Page, console: Console) -> None:
+    set_backup_phase(console.clusters["east"], "wiki", "postgresql", "Failed")
+    page.goto("/?cluster=east&namespace=wiki")
+    attention_panel = page.locator("#attention")
+    expect(attention_panel.get_by_role("link", name="Inspect backup")).to_be_visible()
+    expect(attention_panel.get_by_role("link", name="Inspect restore test")).to_have_attribute(
+        "href", "/clusters/east/namespaces/wiki/runs/postgresql-drill-20261126"
+    )
+
+
+def test_a_failed_step_is_labelled_as_such_if_the_restore_has_no_outcome_time(page: Page, console: Console) -> None:
+    add_independent_failed_drill(console)
+    cluster = console.clusters["east"]
+    status = deepcopy(cluster.find("Restore", "wiki", "manual-drill")["status"])
+    status["conditions"][0].pop("lastTransitionTime")
+    cluster.update("Restore", "wiki", "manual-drill", {"status": status})
+    page.goto("/")
+    row = page.locator('#attention [data-subject="wiki/manual-drill"]')
+    expect(row).to_contain_text("Step failed")
+    expect(row.locator("time")).to_have_attribute("datetime", status["steps"][-1]["finished"])
+
+
+def test_failed_backup_offers_the_catalog_advice_and_run_link(page: Page) -> None:
+    page.goto("/")
+    row = page.locator('#attention [data-subject="shop/payments"]')
+    expect(row).to_contain_text("Check the credential")
+    row.get_by_role("link", name="Inspect backup").click()
+    expect(page).to_have_url(re.compile("/clusters/east/namespaces/shop/runs/payments-20261127t1100z$"))
+
+
+def test_a_failed_restore_links_to_its_own_run_and_keeps_its_time(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    restore = cluster.find("Restore", "idp", "postgresql-beside-20261127")
+    status = deepcopy(restore["status"])
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    status["phase"] = "Failed"
+    status["conditions"] = [
+        {"type": "Succeeded", "status": "False", "lastTransitionTime": stamp, "message": "Target unavailable"}
+    ]
+    cluster.update("Restore", "idp", restore["metadata"]["name"], {"status": status})
+    page.goto("/")
+    row = page.locator('#attention [data-subject="idp/postgresql-beside-20261127"]')
+    expect(row.locator("time")).to_have_attribute("datetime", stamp)
+    expect(row).to_contain_text("Target unavailable")
+    expect(row.get_by_role("link", name="Inspect separate copy")).to_have_attribute(
+        "href", "/clusters/east/namespaces/idp/runs/postgresql-beside-20261127"
+    )

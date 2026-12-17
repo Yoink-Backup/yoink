@@ -292,8 +292,7 @@ func (v fleetView) Heading() heading {
 	return viewHeading(v.View, sets)
 }
 
-// attention is what an overview lists below its live activity: the data sets with a problem and the restores that failed or
-// are in progress.
+// attention contains data sets with problems and failed restores needing investigation.
 type attention struct {
 	Sets     dataSetRecords
 	Restores []linkedRestore
@@ -345,7 +344,7 @@ func currentAttention(records dataSetRecords, restores []linkedRestore) attentio
 	type run struct{ cluster, namespace, name string }
 	listed := make(map[run]bool)
 	for _, set := range sets {
-		if drill := set.Procedure.Drill; drill != nil && drill.Phase == api.Failed {
+		if drill := set.Procedure.Drill; drill != nil && drill.Phase == api.Failed && set.AttentionState().RunName == drill.Name {
 			listed[run{set.Cluster, drill.Namespace, drill.Name}] = true
 		}
 	}
@@ -431,6 +430,50 @@ type linkedRestore struct {
 
 // State is the phase the restore shows.
 func (r linkedRestore) State() string { return restorePhase(r.Restore) }
+
+// attentionRun identifies the failed run and the evidence for its time. A successful
+// step's finish and the request's creation are never treated as the failure time.
+type attentionRun struct {
+	runView
+	Link     string
+	At       *metav1.Time
+	StepTime bool
+}
+
+func failedRun(run runView, link string, at *metav1.Time) attentionRun {
+	f := attentionRun{runView: run, Link: link, At: at}
+	if at.IsZero() {
+		if step := run.FailedStep(); step != nil && !step.Finished.IsZero() {
+			f.StepTime, f.At = true, step.Finished
+		}
+	}
+	return f
+}
+
+// Inspect names the run that the operator can investigate.
+func (r attentionRun) Inspect() string { return "Inspect " + strings.ToLower(r.KindLabel()) }
+
+// Failure is the independent restore's failure, linked to its own record.
+func (r linkedRestore) Failure() attentionRun {
+	return failedRun(runView{Run: r.Run(r.Cluster)}, r.Link, r.FailedAt)
+}
+
+// Failure is the run responsible for this data set's attention badge, if any.
+func (r dataSetRecord) Failure() *attentionRun {
+	name := r.AttentionState().RunName
+	if name == "" {
+		return nil
+	}
+	if b := r.LastBackupRun(); b != nil && b.Name == name && b.Phase == api.RunFailed {
+		run := failedRun(*b, r.RunHref(name), b.Finished)
+		return &run
+	}
+	if test := r.LastTestRun(); test != nil && test.Name == name {
+		run := failedRun(*test, r.RunHref(name), r.Procedure.Drill.FailedAt)
+		return &run
+	}
+	return nil
+}
 
 // restores are the retained restore requests of every available cluster in the fleet's scope, newest first.
 func (v fleetView) restores() []linkedRestore {
