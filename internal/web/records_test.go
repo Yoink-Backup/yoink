@@ -151,10 +151,11 @@ func TestAttentionKeepsOnlyOutstandingRestoreFailures(t *testing.T) {
 
 func TestAttentionShowsTheFailedScheduledTestOnlyOnce(t *testing.T) {
 	scheduled := statusview.Restore{Namespace: "db", Name: "nightly", DataSet: "orders", Phase: api.Failed, Mode: api.ModeDrill, Schedule: &api.RunSchedule{Rule: 1}}
+	scheduled.Outcome.Status = metav1.ConditionFalse
 	manual := scheduled
 	manual.Name = "point-check"
 	manual.Schedule = nil
-	set := dataSetRecord{Cluster: "east", Health: dataSetHealth{Failed: true}, Procedure: procedureEvidence{Drill: &scheduled}}
+	set := dataSetRecord{DataSet: statusview.DataSet{Binding: &statusview.ProcedureBinding{State: "Registered"}}, Cluster: "east", Health: dataSetHealth{Failed: true}, Procedure: procedureEvidence{Drill: &scheduled}}
 	got := currentAttention(dataSetRecords{set}, []linkedRestore{{Cluster: "east", Restore: scheduled}, {Cluster: "east", Restore: manual}, {Cluster: "west", Restore: scheduled}})
 	if len(got.Sets) != 1 || len(got.Restores) != 2 || got.Restores[0].Name != "point-check" || got.Restores[1].Cluster != "west" {
 		t.Fatalf("attention: %+v", got)

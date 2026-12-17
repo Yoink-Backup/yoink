@@ -228,6 +228,8 @@ type Restore struct {
 	// Stop is a person's stop of a procedure Restore, as admission recorded it.
 	Stop    *api.RunStop `json:"-"`
 	Outcome Condition    `json:"-"`
+	// FailedAt is when Succeeded became false. A step can finish before the restore reports its outcome.
+	FailedAt *metav1.Time `json:"-"`
 }
 
 // Step reports when a restore step ran, how it ended with its message, and the attempts, the Pods that ran it.
@@ -451,7 +453,13 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 	// the tier rule the scheduler records, which only it may write
 	r.Schedule, r.ChangeTest = who.Schedule, who.ChangeTest
 	r.ReplacementCheck = who.ReplacementCheck != nil
-	r.Outcome = condition(st.Conditions, "Succeeded")
+	r.Outcome.Status = metav1.ConditionUnknown
+	if c := meta.FindStatusCondition(st.Conditions, "Succeeded"); c != nil {
+		r.Outcome = Condition{Status: c.Status, Reason: c.Reason, Message: c.Message}
+		if c.Status == metav1.ConditionFalse && !c.LastTransitionTime.IsZero() {
+			r.FailedAt = &c.LastTransitionTime
+		}
+	}
 	if r.Outcome.Status == metav1.ConditionFalse {
 		r.Explanation = explain(r.Outcome.Reason)
 	}
@@ -460,11 +468,4 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 			Reason: step.Reason, Explanation: explain(step.Reason), Attempts: step.Attempts})
 	}
 	return r, true, nil
-}
-
-func condition(conditions []metav1.Condition, kind string) Condition {
-	if c := meta.FindStatusCondition(conditions, kind); c != nil {
-		return Condition{Status: c.Status, Reason: c.Reason, Message: c.Message}
-	}
-	return Condition{Status: metav1.ConditionUnknown}
 }

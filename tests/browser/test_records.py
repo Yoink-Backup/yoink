@@ -106,7 +106,7 @@ def test_empty_health_filter_can_be_cleared_from_needs_attention(page: Page) -> 
     clear = panel.get_by_role("button", name="Clear health filter")
     clear.focus()
     page.keyboard.press("Enter")
-    expect(panel.get_by_role("link", name=re.compile("postgresql"))).to_be_visible()
+    expect(panel.get_by_role("link", name="postgresql", exact=True)).to_be_visible()
     expect(tile(page, "Overdue")).to_be_focused()
     expect(clear).to_be_hidden()
     expect(status).to_be_empty()
