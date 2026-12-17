@@ -67,7 +67,10 @@ def test_a_running_duration_counts_on_in_its_element_without_reading_the_page(br
     context = open_context(browser, console, BACKUP_OPERATOR)
     page = context.new_page()
     page.clock.install()
-    page.goto("/clusters/east/namespaces/relay-engine/runs/relay-backup-29929558")
+    # The stream's ready event reads the page once. Measure only requests after that initial refresh.
+    path = "/clusters/east/namespaces/relay-engine/runs/relay-backup-29929558"
+    with page.expect_response(lambda response: response.request.resource_type == "fetch" and response.url.endswith(path)):
+        page.goto(path)
     took = page.locator("#main .banner time[data-elapsed]")
     expect(took).to_have_text(re.compile(r"^\d+ (min \d+ )?s$"))
     reads: list[str] = []

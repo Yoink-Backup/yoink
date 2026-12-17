@@ -100,6 +100,12 @@ def test_a_new_backup_reaches_the_page_live(page: Page, console: Console) -> Non
 def test_an_operator_who_may_not_read_backups_sees_them_as_unreadable(browser: Browser, console: Console) -> None:
     context = open_context(browser, console, NO_BACKUPS)
     page = context.new_page()
+    page.goto("/?cluster=east&namespace=shop")
+    other = page.get_by_role("link", name="Not readable 3")
+    expect(other).to_be_visible()
+    other.click()
+    expect(page.locator("#datasets tbody[data-record]:visible")).to_have_count(3)
+    expect(page.get_by_role("button", name="Other states 3")).to_have_attribute("aria-pressed", "true")
     page.goto("/datasets?cluster=east")
     expect(cell(page, "shop/orders", "Last backup")).to_have_text("Not readable")
     expect(cell(page, "shop/orders", "State")).to_have_text("Not readable")

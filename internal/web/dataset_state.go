@@ -28,6 +28,8 @@ func (r dataSetRecord) State() dataSetState {
 		return externalState(r.DataSet, now)
 	}
 	switch {
+	case r.Binding == nil:
+		return dataSetState{"off", "Not registered", "No procedure binding was reported.", ""}
 	case r.Binding.State != "Registered":
 		return dataSetState{"warn", "Registration problem", "Its enrollment is " + r.Binding.State + ": the platform backs it up only once it is Registered.", ""}
 	case h.Unreadable:
@@ -57,6 +59,15 @@ func (r dataSetRecord) State() dataSetState {
 		sentence = words + "; " + strings.ToLower(sentence[:1]) + sentence[1:]
 	}
 	return dataSetState{"ok", "Protected", sentence, ""}
+}
+
+// AttentionState leaves the age of a failed data set's last good backup to the
+// overview's separate time field and overdue badge.
+func (r dataSetRecord) AttentionState() dataSetState {
+	if r.Health.Failed {
+		r.Health.Overdue = false
+	}
+	return r.State()
 }
 
 // backupFailure is the state of a data set whose newest backup failed.
