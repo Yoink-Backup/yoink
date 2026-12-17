@@ -229,6 +229,10 @@ func externalState(d statusview.DataSet, now time.Time) dataSetState {
 		return dataSetState{"off", "Not listed yet", "Its points have not been listed yet; " + by + " lists them. " + externalNote, ""}
 	case x.ScheduleDisabled:
 		return dataSetState{"warn", "Schedule off", "The schedule that makes its points is switched off at their maker's, so no new point comes. The platform reads that schedule and never sets it.", ""}
+	case x.Retired && x.Newest == nil && x.Oldest == nil && x.Points == 0 && x.StoredBytes == 0 &&
+		x.Every == "" && x.ExpectedEvery == "" && x.Retention == "" && len(x.OpenCopies) == 0 &&
+		(x.LastRemovedEarly == nil || now.Sub(x.LastRemovedEarly.Time) >= time.Hour):
+		return dataSetState{"off", "Retired", "The operator marked this resource as retired. Its latest listing has no points.", ""}
 	case x.Newest == nil:
 		return dataSetState{"warn", "No point", "The listing of " + age(x.LastListed, now) + " holds no point of it. " + externalNote, ""}
 	case overdue(interval, x.Newest, d.Created, now):

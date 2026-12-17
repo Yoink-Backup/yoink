@@ -95,7 +95,11 @@ see on them.
   kind, the page says so instead of showing an empty list. A data set without results shows "No results yet", never
   OK.
 - **Needs attention** on the Overview shows the newest outstanding failure of each restore check. A successful retry
-  clears it; a running or stopped retry leaves it visible.
+  clears it. A running or stopped retry leaves it visible. For a replacement check, the console also compares the
+  requested point with the successful Backups of that data set. A failure moves off the overview when the point
+  is absent from a complete, readable listing that contains another sealed point for the same data set. If the
+  data set UID no longer matches or the inventory is unavailable, the failure stays visible. Runs keeps the
+  original outcome.
 - **Overdue** is measured against the tier's cadence (`BackupTier` `captureEvery`). The next due times are those the
   coordinator records on the DataSet, in slots counted from midnight UTC.
 - **Backups refused** is the state of a data set whose backups a [quota](storage-quotas.md) refuses; it counts as
@@ -116,6 +120,15 @@ a color only when a person should act:
 | `Listing failed`, `Schedule off`, `No point` | As named |
 | `Overdue` | The newest point is older than one and a half times the maker's interval |
 | `Points removed early` | For one hour after the listing detects an increase; the total stays on the data set |
+
+### Retired external resources
+
+After retiring an external resource, an operator can set the DataSet annotation `yoink-backup.org/retired-resource`
+to the exact resource ID in `yoink-backup.org/external-resource`. The console shows **Retired** outside Needs attention
+only when the policy last listed that same resource successfully with no points, stored bytes, schedule or open
+copies. A recent early removal still needs attention for one hour. A new resource ID, a listing error or returning
+points restore the usual checks. Remove the annotation to undo the decision. The marker changes only the display.
+The coordinator continues listing points and retains the history.
 
 ### Recovery points
 

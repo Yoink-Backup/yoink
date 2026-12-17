@@ -33,6 +33,8 @@ type procedureEvidence struct {
 	Drill          *statusview.Restore
 	Cadence        time.Duration
 	Unreadable     bool
+	// Points is non-nil only for a complete, readable Backup inventory with a sealed point.
+	Points map[string]bool
 }
 
 // procedureEvidences collects every procedure-bound data set's evidence of a status, by namespace/name.
@@ -53,6 +55,12 @@ func procedureEvidences(s Status) map[string]procedureEvidence {
 		}
 		if b.Phase == api.RunSucceeded && b.Finished != nil && (e.Sealed == nil || b.Finished.After(e.Sealed.Finished.Time)) {
 			e.Sealed = b
+		}
+		if s.BackupVersion != "" && !s.BackupsUnreadable && b.Phase == api.RunSucceeded && b.Point != nil && b.Point.ID != "" {
+			if e.Points == nil {
+				e.Points = make(map[string]bool)
+			}
+			e.Points[b.Point.ID] = true
 		}
 		found[key] = e
 	}
@@ -348,8 +356,25 @@ func currentAttention(records dataSetRecords, restores []linkedRestore) attentio
 			listed[run{set.Cluster, drill.Namespace, drill.Name}] = true
 		}
 	}
+	// A replacement tests a particular retained Backup. Keep its failure in Runs
+	// but stop asking for action once the coordinator no longer has that point.
+	type source struct{ cluster, namespace, name, uid string }
+	points := make(map[source]map[string]bool)
+	for _, set := range records {
+		if !set.External && set.UID != "" && set.Procedure.Points != nil {
+			points[source{set.Cluster, set.Namespace, set.Name, set.UID}] = set.Procedure.Points
+		}
+	}
 	failures := needAttention(restores)
-	failures = slices.DeleteFunc(failures, func(r linkedRestore) bool { return listed[run{r.Cluster, r.Namespace, r.Name}] })
+	failures = slices.DeleteFunc(failures, func(r linkedRestore) bool {
+		if r.ReplacementCheck && r.Mode == api.ModeDrill && r.RequestedPoint != "" {
+			held := points[source{r.Cluster, r.Namespace, r.DataSet, r.SourceUID}]
+			if held != nil && !held[r.RequestedPoint] {
+				return true
+			}
+		}
+		return listed[run{r.Cluster, r.Namespace, r.Name}]
+	})
 	return attention{sets, failures}
 }
 
