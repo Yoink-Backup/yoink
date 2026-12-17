@@ -463,11 +463,11 @@ def test_ultrawide_overview_places_activity_beside_attention(page: Page) -> None
     assert activity is not None
     assert attention is not None
     assert abs(activity["y"] - attention["y"]) <= 1
-    assert attention["x"] >= activity["x"] + activity["width"]
+    assert activity["x"] >= attention["x"] + attention["width"]
     storage = page.locator(".storage-attention").first.bounding_box()
     assert storage is not None
     assert abs(storage["y"] - attention["y"]) <= 1
-    assert storage["x"] >= attention["x"] + attention["width"]
+    assert storage["x"] >= activity["x"] + activity["width"]
 
 
 @pytest.mark.parametrize("width", [390, 1920, 3440])

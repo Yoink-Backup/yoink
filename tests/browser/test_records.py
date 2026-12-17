@@ -131,3 +131,41 @@ def test_a_departed_data_set_keeps_focus_without_counting_as_current(page: Page,
     expect(link).to_be_focused()
     page.get_by_role("searchbox").focus()
     expect(row).to_have_count(0)
+
+
+def test_overview_protection_links_to_the_same_scope(page: Page) -> None:
+    page.goto("/?cluster=east&namespace=shop")
+    protected = page.get_by_role("link", name=re.compile("^Protected"))
+    expect(protected).to_contain_text("1 of 3")
+    protected.click()
+    expect(page).to_have_url(re.compile(r"/datasets\?cluster=east&namespace=shop&status=ok$"))
+    assert rows(page) == ["shop/orders"]
+
+
+def test_overview_distinguishes_backup_and_restore_test_failures(phone: Page) -> None:
+    phone.goto("/")
+    attention = phone.locator("#attention")
+    expect(attention.locator('[data-subject="shop/payments"]')).to_contain_text("Backup failed")
+    expect(attention.locator('[data-subject="wiki/postgresql"]')).to_contain_text("Restore test failed")
+    assert attention.evaluate("panel => panel.offsetTop < document.querySelector('#activity').offsetTop")
+
+
+def test_overview_explains_a_failed_backup_before_opening_it(page: Page) -> None:
+    page.goto("/?cluster=east")
+    payments = page.locator('#attention [data-subject="shop/payments"]')
+    expect(payments).to_contain_text("The step could not sign in to the data store.")
+    expect(payments).to_contain_text("Last good backup")
+
+
+def test_overview_updates_protection_without_counting_a_failure_twice(page: Page, console: Console) -> None:
+    page.goto("/?cluster=east&namespace=shop")
+    following(page)
+    protected = page.get_by_role("link", name=re.compile("^Protected"))
+    expect(protected).to_contain_text("1 of 3")
+    expect(tile(page, "Failed")).to_contain_text("1")
+    expect(tile(page, "Overdue")).to_contain_text("1")
+    set_backup_phase(console.clusters["east"], "shop", "payments", "Succeeded")
+    expect(protected).to_contain_text("2 of 3")
+    expect(protected.locator("meter")).to_have_attribute("value", "2")
+    expect(tile(page, "Failed")).to_contain_text("0")
+    expect(tile(page, "Overdue")).to_contain_text("0")

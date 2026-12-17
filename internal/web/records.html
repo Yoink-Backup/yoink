@@ -5,10 +5,13 @@
 {{/* The health tiles of a view's data sets: each filters its list (Controls) to the data sets with that problem (records.js).
      On the overview the running tile counts the runs that run now and opens them in the Runs. */}}
 {{define "health"}}<section class="health" aria-label="Health" data-filter-key="health">
-<button type="button" class="tile fail" data-filter="failed" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Failed}} data-zero{{end}}><span>Failed</span> <strong data-count>{{.Failed}}</strong></button>
-<button type="button" class="tile warn" data-filter="overdue" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Overdue}} data-zero{{end}}><span>Overdue</span> <strong data-count>{{.Overdue}}</strong></button>
+{{with .ProtectedHref}}<a class="tile coverage ok" href="{{.}}"><span>Protected data sets</span>
+{{if $.Total}}<strong>{{$.Protected}} <small>of {{$.Total}}</small></strong><meter aria-hidden="true" min="0" max="{{$.Total}}" value="{{$.Protected}}"></meter>{{else}}<strong><small>No data sets</small></strong>{{end}}</a>{{end}}
+<button type="button" class="tile fail" data-filter="failed" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Failed}} data-zero{{end}}><span>Failed data sets</span> <strong data-count>{{.Failed}}</strong></button>
+<button type="button" class="tile warn" data-filter="overdue" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Overdue}} data-zero{{end}}><span>Overdue data sets</span> <strong data-count>{{.Overdue}}</strong></button>
 {{with .RunningHref}}<a class="tile run" href="{{.}}"{{if not $.Running}} data-zero{{end}}><span>Running now</span> <strong>{{$.Running}}</strong></a>
 {{else}}<button type="button" class="tile run" data-filter="running" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Running}} data-zero{{end}}><span>Running</span> <strong data-count>{{.Running}}</strong></button>{{end}}
+{{with .Other}}<div class="other-states">Other states · <a href="{{$.OtherHref}}">{{.}}</a></div>{{end}}
 </section>{{end}}
 
 {{define "filter-result"}}<p id="filter-result" role="status"></p>{{end}}
@@ -30,9 +33,10 @@
 <div class="attention-filter" data-live="keep">{{template "filter-result"}}<button id="clear-filters" type="button" hidden>Clear health filter</button></div>
 <div class="attention-lists">
 <ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range $items.Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
-<a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span><span class="op-health">{{template "health-chips" .Health}}</span>
+<a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span>
 {{template "overview-record-name" (dict "Location" .ScopeLabel "Name" .Name)}}
-<span class="op-phase">{{with .Tier}}<small>Tier · {{upper .}}</small>{{end}}<span>{{with .Health.LastGood}}Last good backup {{template "ago" .}}{{else}}No good backup yet{{end}}</span></span></a></li>{{end}}</ul>
+<span class="op-health">{{template "health-chips" .}}</span>
+<span class="op-phase">{{with .Tier}}<small>Tier · {{upper .}}</small>{{end}}<span>{{if .Health.Unreadable}}Backup history unavailable{{else if .External}}{{with .Health.LastGood}}Newest point {{template "ago" .}}{{end}}{{else}}{{with .Health.LastGood}}Last good backup {{template "ago" .}}{{else}}No good backup yet{{end}}{{end}}</span></span></a></li>{{end}}</ul>
 <ul class="attention-board" data-records="restores" aria-label="Restores">{{range $items.Restores}}<li data-record data-subject="{{.Namespace}}/{{.Name}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
 <a class="operation recover" href="{{.Link}}"><span class="op-type"><span class="op-icon" aria-hidden="true">↓</span>Restore</span>{{template "status" (status .State)}}
 {{template "overview-record-name" (dict "Location" ($.LocationLabel .Cluster .Namespace) "Name" .Name)}}
@@ -40,7 +44,12 @@
 </div><p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
 </section>{{end}}
 
-{{define "health-chips"}}{{if .Failed}}{{template "status" (pill "fail" "Failed")}}{{end}}{{if .Overdue}}{{template "status" (pill "warn" (or .ExternalWarning "Overdue"))}}{{end}}{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{else if eq .Rank 3}}{{template "status" (pill "off" "No results yet")}}{{else if eq .Rank 4}}{{template "status" (pill "ok" "OK")}}{{end}}{{end}}
+{{define "health-chips"}}{{$state := .AttentionState}}{{with .Health}}
+{{if .Failed}}{{if eq $state.Tone "fail"}}{{template "status" (pill "fail" $state.Label)}}{{else}}{{template "status" (pill "fail" "Failed")}}{{end}}{{end}}
+{{if .Overdue}}{{template "status" (pill "warn" (or .ExternalWarning "Overdue"))}}{{end}}
+{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}
+{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{end}}
+{{if eq $state.Tone "fail"}}<span class="op-cause">{{diagnosticPreview $state.Sentence}}</span>{{end}}{{end}}{{end}}
 
 {{/* The Data sets list's filters: the state chips, the tier and the kind, and the search, all in the URL (records.js).
      Without scripts every row shows. */}}

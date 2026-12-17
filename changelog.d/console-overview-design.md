@@ -1,0 +1,1 @@
+- Overview links the protected data set count to the filtered list and distinguishes backup failures from restore test failures. The console puts problems first and uses a new sidebar and table design.

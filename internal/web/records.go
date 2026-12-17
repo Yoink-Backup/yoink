@@ -149,8 +149,9 @@ func overdue(interval time.Duration, lastGood *metav1.Time, created metav1.Time,
 // healthCounts are the health tiles: how many data sets have each problem. Controls is the id of the list they filter.
 // RunningHref is the overview's: its running tile counts runs, not data sets, and opens them.
 type healthCounts struct {
-	Failed, Overdue, Running, Total int
-	Controls, RunningHref           string
+	Failed, Overdue, Running, Total, Protected int
+	Controls, RunningHref, ProtectedHref       string
+	Other, OtherHref                           string
 }
 
 // dataSetRecord is one data set of a page, on a cluster's page (with its actions) or on the fleet's (Fleet). Place is where
@@ -188,6 +189,25 @@ func tiles(records dataSetRecords, view string, running int, runs string) health
 	counts.Controls = view
 	if view == "overview" {
 		counts.Controls = "attention"
+		// Failed and overdue can overlap. Count protection by the list's own state instead.
+		other := make(map[string]int)
+		for _, record := range records {
+			state := record.State()
+			switch state.StatusKey() {
+			case "ok":
+				counts.Protected++
+			case "off":
+				other[state.Label]++
+			}
+		}
+		// The off filter includes unreadable backups and externally observed points.
+		// Spell out the states present instead of calling all of them missing backups.
+		var labels []string
+		for label, count := range other {
+			labels = append(labels, label+" "+strconv.Itoa(count))
+		}
+		slices.Sort(labels)
+		counts.Other = strings.Join(labels, " · ")
 		counts.Running, counts.RunningHref = running, runs
 	}
 	return counts
@@ -230,7 +250,7 @@ type listFilters struct {
 // filtersOf are the filters of a list of data sets.
 func filtersOf(records dataSetRecords) listFilters {
 	f := listFilters{Chips: []stateChip{{"fail", "Failing", 0}, {"late", "Overdue", 0},
-		{"ok", "Protected", 0}, {"off", "Not backed up", 0}, {"running", "Running now", 0}}}
+		{"ok", "Protected", 0}, {"off", "Other states", 0}, {"running", "Running now", 0}}}
 	for _, r := range records {
 		for i := range f.Chips {
 			if slices.Contains(strings.Fields(r.Statuses()), f.Chips[i].Key) {
@@ -358,9 +378,16 @@ func (d dashboard) Records() dataSetRecords {
 	return records
 }
 
+func (p place) overviewTiles(records dataSetRecords, view, cluster, namespace string, running int) healthCounts {
+	counts := tiles(records, view, running, p.listHref("runs", cluster, namespace, url.Values{"outcome": {"running"}}, ""))
+	counts.ProtectedHref = p.listHref("datasets", cluster, namespace, url.Values{"status": {"ok"}}, "")
+	counts.OtherHref = p.listHref("datasets", cluster, namespace, url.Values{"status": {"off"}}, "")
+	return counts
+}
+
 // Tiles are the health tiles of the cluster's view.
 func (d dashboard) Tiles() healthCounts {
-	return tiles(d.Records(), d.View, runningNow(d.Activity), d.Place.listHref("runs", d.Cluster, d.Namespace, url.Values{"outcome": {"running"}}, ""))
+	return d.Place.overviewTiles(d.Records(), d.View, d.Cluster, d.Namespace, runningNow(d.Activity))
 }
 
 // Attention is what the cluster's overview lists.
@@ -427,7 +454,7 @@ func (v fleetView) Tiles() healthCounts {
 	for _, r := range v.Results {
 		running += runningNow(r.Activity)
 	}
-	return tiles(v.Records(), v.View, running, place{Fleet: true}.listHref("runs", v.Selected, v.Namespace, url.Values{"outcome": {"running"}}, ""))
+	return place{Fleet: true}.overviewTiles(v.Records(), v.View, v.Selected, v.Namespace, running)
 }
 
 // Attention is what the fleet's overview lists.
