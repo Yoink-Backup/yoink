@@ -505,14 +505,37 @@ func TestAStepWritesItsStandardOutputToAWorkFile(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(work, "lists"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err != nil {
+			plan.Outputs = map[string]string{"listing": plan.StdoutFile}
+			attempt := t.TempDir()
+			if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, attempt); err != nil {
 				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var r result
+			if err := json.Unmarshal(raw, &r); err != nil || r.Outputs["listing"] != "the listing" {
+				t.Fatalf("scalar output: %v, %v", r.Outputs, err)
+			}
+			if plan.Outputs["listing"] != plan.StdoutFile {
+				t.Fatal("the runner changed the plan")
 			}
 			if b, err := os.ReadFile(filepath.Join(work, "lists", "target.list")); err != nil || string(b) != "the listing" {
 				t.Fatalf("%q %v", b, err)
 			}
 			if entries, _ := os.ReadDir(filepath.Join(work, "lists")); len(entries) != 1 {
 				t.Fatalf("a temporary file stayed: %v", entries)
+			}
+			invalid := plan
+			invalid.StdoutFile = "/work/invalid"
+			invalid.Outputs = map[string]string{"listing": invalid.StdoutFile}
+			invalid.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "two\nlines"}
+			if err := runStep(t.Context(), invalid, digest(nil), points(t, point), work, t.TempDir()); err == nil {
+				t.Fatal("accepted a multiline scalar")
+			}
+			if _, err := os.Lstat(filepath.Join(work, "invalid")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("published invalid output: %v", err)
 			}
 			// an existing file is never replaced
 			if err := runStep(t.Context(), plan, digest([]byte("step")), points(t, point), work, t.TempDir()); err == nil {

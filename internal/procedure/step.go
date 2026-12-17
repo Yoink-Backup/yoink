@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -449,7 +450,18 @@ func execute(ctx context.Context, s Step, pin string, streams stream.Endpoint, w
 		}
 	}
 	if len(s.Outputs) > 0 {
-		record.Outputs, err = scalarOutputs(workFiles, s.Outputs)
+		// A scalar may name this step's stdout. Read the staged file so validation
+		// still precedes publication, without changing the caller's plan.
+		paths := s.Outputs
+		if workOutput != nil {
+			paths = maps.Clone(paths)
+			for key, file := range paths {
+				if file == s.StdoutFile {
+					paths[key] = "/work/" + tmp
+				}
+			}
+		}
+		record.Outputs, err = scalarOutputs(workFiles, paths)
 		if err != nil {
 			return err
 		}
