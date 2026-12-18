@@ -20,8 +20,21 @@ import (
 )
 
 func TestAPostgreSQLPointReplaysIntoItsRecoveryServiceAndIntoAnExistingServer(t *testing.T) {
+	testPostgresReplay(t, false)
+}
+
+func TestParallelRestoreWithPartitionTriggers(t *testing.T) {
+	testPostgresReplay(t, true)
+}
+
+func testPostgresReplay(t *testing.T, parallel bool) {
 	l := replaytest.NewLab(t)
 	objs := recipe.Objects(t, "postgres")
+	restoreSteps := 4
+	if parallel {
+		objs = parallelObjects(t)
+		restoreSteps = 7
+	}
 	image := recipe.Image(t, objs, "postgres-17-server")
 	password := rand.Text()
 	source := recipe.Postgres(l, image, password)
@@ -29,6 +42,20 @@ func TestAPostgreSQLPointReplaysIntoItsRecoveryServiceAndIntoAnExistingServer(t 
 	recipe.SQL(l, source, "orders", `SET ROLE shop_owner;
 CREATE TABLE orders (id serial PRIMARY KEY, item text NOT NULL, placed timestamptz NOT NULL DEFAULT now());
 INSERT INTO orders (item) SELECT 'item ' || g FROM generate_series(1, 500) g;`)
+	if parallel {
+		// A single parallel pass can install the parent trigger before a worker finishes COPY into a partition.
+		recipe.SQL(l, source, "orders", `SET ROLE shop_owner;
+CREATE TABLE p (i int) PARTITION BY LIST (i);
+CREATE TABLE p1 PARTITION OF p FOR VALUES IN (1);
+CREATE TABLE p2 PARTITION OF p FOR VALUES IN (2);
+CREATE TABLE p3 PARTITION OF p FOR VALUES IN (3);
+INSERT INTO p SELECT 1 FROM generate_series(1,100000);
+INSERT INTO p SELECT 2 FROM generate_series(1,100000);
+INSERT INTO p VALUES (3);
+CREATE FUNCTION reject_insert() RETURNS trigger LANGUAGE plpgsql
+AS $$ BEGIN RAISE EXCEPTION 'trigger fired'; END $$;
+CREATE TRIGGER t BEFORE INSERT ON p FOR EACH ROW EXECUTE FUNCTION reject_insert();`)
+	}
 	catalog := replaytest.Catalog(t, objs, "region-a-cluster", "shop", "orders", "postgres-logical-v2", nil)
 	captured, err := replay.Capture(t.Context(), replay.CaptureOptions{
 		Catalog: catalog, Parent: l.Dir, Worker: l.Worker, Engine: l.Engine, Network: l.Network, Out: replaytest.Writer{T: t}, Err: replaytest.Writer{T: t},
@@ -53,7 +80,7 @@ INSERT INTO orders (item) SELECT 'item ' || g FROM generate_series(1, 500) g;`)
 		t.Fatalf("replay: exit %d", code)
 	}
 	report := replaytest.ReadReport(t, out)
-	if report.Outcome != replay.Succeeded || report.Target != "services" || replaytest.Phases(report)["restore"] != 4 || replaytest.Phases(report)["verify"] != 8 || report.Kept {
+	if report.Outcome != replay.Succeeded || report.Target != "services" || replaytest.Phases(report)["restore"] != restoreSteps || replaytest.Phases(report)["verify"] != 8 || report.Kept {
 		t.Fatalf("report: %+v", report)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(report.Directory, "point")); len(entries) != 0 {
@@ -76,6 +103,12 @@ INSERT INTO orders (item) SELECT 'item ' || g FROM generate_series(1, 500) g;`)
 	}
 	if got := recipe.SQL(l, empty, "restored", "SELECT count(*) FROM orders;"); got != "500" {
 		t.Fatalf("the existing server holds %s orders", got)
+	}
+
+	if parallel {
+		if got := recipe.SQL(l, empty, "restored", "SELECT count(*), (SELECT count(*) FROM pg_trigger WHERE tgrelid='p'::regclass AND tgname='t' AND tgenabled='O') FROM p;"); got != "200001|1" {
+			t.Fatalf("rows and enabled parent triggers: %s", got)
+		}
 	}
 
 	// a point whose restore fails is the report's outcome, and the command's exit code

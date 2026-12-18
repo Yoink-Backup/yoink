@@ -1,0 +1,33 @@
+# Optional Helm values for the postgres recipe. The entire dump must fit in /work.
+# This list replaces the restore action, including its three bootstrap steps.
+procedureCatalog:
+  sharedProcedures:
+    postgres-logical-v2:
+      actions:
+        restore:
+          - bind: targetWriter
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/procedure/empty.sql, --file=/procedure/here.sql]
+            stdout: {file: /work/offer.json}
+            resources: &stepSize {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+          - runtimeRef: {kind: ClusterBackupRuntime, name: python-3}
+            exec: [python3, /procedure/bootstrap.py, /point/database.json, /work/offer.json, /work/bootstrap.sql]
+            resources: *stepSize
+          - bind: targetWriter
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/work/bootstrap.sql]
+            resources: *stepSize
+          - stdin: {artifact: dump}
+            exec: [cat]
+            stdout: {file: /work/database.dump}
+            resources: *stepSize
+          # Finish every COPY before installing triggers on partitioned parents.
+          - bind: targetWriter
+            exec: [pg_restore, --no-password, --exit-on-error, '--dbname=$(target.database)', --jobs=2,
+              --section=pre-data, --section=data, /work/database.dump]
+            resources: *stepSize
+          - bind: targetWriter
+            env: {PGOPTIONS: "-c maintenance_work_mem=32MB -c max_parallel_maintenance_workers=0"}
+            exec: [pg_restore, --no-password, --exit-on-error, '--dbname=$(target.database)', --jobs=2,
+              --section=post-data, /work/database.dump]
+            resources: *stepSize
+          - exec: [rm, --, /work/database.dump]
+            resources: *stepSize
