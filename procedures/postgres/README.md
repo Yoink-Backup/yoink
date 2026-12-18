@@ -179,14 +179,28 @@ Then:
 | Size the steps for your databases: the recipe's sizes were measured against a small dump | A step's `resources` |
 | Change the SQL or the scripts | Change them here and copy them into the recipe file, or copy the recipe and its files under names of your own |
 
+## Optional parallel restore
+
+[parallel.values.yaml](./parallel.values.yaml) is a Helm values file for installations with room for a full
+uncompressed custom archive in the private `/work` volume. It replaces only the `restore` list of
+`postgres-logical-v2`, including the three bootstrap steps. The default streams the dump. The example fails if
+the archive does not fit. The `into` action still uses one transaction.
+
+Parallel `pg_restore` needs a seekable input. The example
+stages the dump, runs two jobs for pre-data and data, then two for post-data. The second pass starts after all
+table loads finish so a trigger on a partitioned parent cannot fire during a child's `COPY`. The final step
+removes the staged archive before verification. If a step fails, the archive can remain until the workspace
+is removed. Staging costs an extra write and read, so the two jobs may take longer than streaming.
+
 ## How it is tested
 
 | Test | What it checks | Runs |
 | --- | --- | --- |
 | `tests/test_postgres_bootstrap.py`, `tests/test_postgres_compare.py` | The scripts' unit tests | Always |
 | `recipe_test.go` | The recipe file embeds the SQL and Python files unchanged | Always |
+| `parallel_test.go` | The parallel example preserves bootstrap, separates data and post-data, and passes the procedure schema and rules | Always |
 | `procedure_test.go` | Both procedures step by step as their Jobs run them: each step in its runtime's image, as the step's user on a read-only root file system, against a source server and the recovery service's server | With `YOINK_PROCEDURE_IMAGES=1` |
-| `e2e_test.go` | A real point, sealed and read back by the offline restore, replays with `yoink --offline replay` into the recovery service and into an existing server | With `YOINK_PROCEDURE_IMAGES=1` |
+| `e2e_test.go` | A real point, sealed and read back by the offline restore, replays with `yoink --offline replay` into the recovery service and into an existing server, including a parallel restore with a partition trigger | With `YOINK_PROCEDURE_IMAGES=1` |
 | `tutorial_test.go` | Every YAML block of [Write a procedure](../../docs/write-a-procedure.md) is part of this recipe as it is | Always |
 | `cluster_loss_test.go` | The [PostgreSQL cluster-loss exercise](../../docs/how-to/run-the-cluster-loss-exercise.md) | With `YOINK_KIND_LAB=1` |
 
