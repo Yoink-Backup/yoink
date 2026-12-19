@@ -3,6 +3,8 @@ package enrollment
 import (
 	"testing"
 
+	"github.com/Yoink-Backup/yoink/internal/failure"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -38,11 +40,20 @@ func TestCaptureRequiresEachOriginalInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := as(c, captureAPI).checkCaptureInputs(t.Context(), "app", inputs, tc.pins)
+			if (failure.ClassOf(err) == "CaptureInputUpdated") != (tc.name == "updated") {
+				t.Fatalf("unexpected failure class: %v", err)
+			}
 			if (err == nil) != tc.ok {
 				t.Fatalf("unexpected check: %v", err)
 			}
 		})
 	}
+	inputs["second"] = inputs["archive"]
+	pins := map[string]InputPin{"archive": {UID: "first", ResourceVersion: "old"}, "second": {UID: "other", ResourceVersion: "snapshot"}}
+	if err := as(c, captureAPI).checkCaptureInputs(t.Context(), "app", inputs, pins); err == nil || failure.ClassOf(err) != "" {
+		t.Fatalf("an update must not mask a replacement: %v", err)
+	}
+	delete(inputs, "second")
 	obj.DeletionTimestamp = &metav1.Time{}
 	if as(c, captureAPI).checkCaptureInputs(t.Context(), "app", inputs, map[string]InputPin{"archive": original}) == nil {
 		t.Fatal("accepted deleting input")

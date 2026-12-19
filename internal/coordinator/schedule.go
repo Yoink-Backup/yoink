@@ -38,8 +38,8 @@ var (
 // hold; the annotation of the same key says why.
 var LabelHold = api.Key("hold")
 
-// Scheduler creates one Backup per registered DataSet and tier slot. A slot whose Backup cannot start because an
-// earlier run of the same DataSet is still going waits for it; once the slot has passed without its Backup it is
+// Scheduler creates a Backup per registered DataSet and tier slot and may retry once after an input update.
+// A slot whose Backup cannot start because an earlier run of the same DataSet is still going waits for it; once the slot has passed without its Backup it is
 // recorded as skipped: the gap is visible, nothing piles up. Each DataSet's status says when its next backup and
 // restore test are due and which slot waits or was skipped, naming the run that held it up.
 type Scheduler struct {
@@ -157,6 +157,8 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 	active := map[string]string{}
 	points := map[types.NamespacedName]api.SealedPoint{}
 	exists := map[string]bool{}
+	retry := map[string]captureRetry{}
+	succeeded := map[string]time.Time{}
 	refused, refusedLabels := map[string]float64{}, map[string]map[string]string{}
 	unknown, unknownLabels := map[string]float64{}, map[string]map[string]string{}
 	notReady, notReadyLabels := map[string]float64{}, map[string]map[string]string{}
@@ -176,8 +178,15 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		if !terminal(status.Phase) {
 			active[own] = b.GetName()
 		}
+		if status.Phase == PhaseSucceeded && status.FinishedAt != nil && status.FinishedAt.After(succeeded[own]) {
+			succeeded[own] = status.FinishedAt.Time
+		}
 		if spec.Trigger != "schedule" || spec.Schedule == nil {
 			continue
+		}
+		if owner := metav1.GetControllerOf(&b); owner != nil && status.Phase == PhaseFailed &&
+			status.Reason == string(failure.CaptureInputUpdated) && status.FinishedAt != nil && spec.Stop == nil {
+			retry[b.GetNamespace()+"/"+b.GetName()] = captureRetry{owner.UID, *spec.Schedule, status.FinishedAt.Time}
 		}
 		if waitsForSubject(status) {
 			waiting[own] = true
@@ -295,6 +304,14 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
+		schedule := api.RunSchedule{Slot: metav1.NewTime(slot), Tier: name, Every: t.CaptureEvery}
+		// Keep the failed run and its frozen approval intact. Only the original name can trigger the
+		// retry. Its distinct suffix cannot collide with another DataSet's ordinary slot name.
+		if r, ok := retry[ds.GetNamespace()+"/"+own]; ok && r.owner == ds.GetUID() &&
+			r.schedule.Slot.Time.Equal(slot) && r.schedule.Tier == name && r.schedule.Every == t.CaptureEvery &&
+			!now.Before(r.finished.Add(time.Minute)) && succeeded[key].Before(r.finished) {
+			own = api.RunName(ds.GetName(), slot.UTC().Format("20060102t1504z")+"-retry")
+		}
 		why := ""
 		if s.CaptureRefused != nil && !exists[ds.GetNamespace()+"/"+own] {
 			why = s.CaptureRefused(ds.GetNamespace(), ds.GetName())
@@ -303,7 +320,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			// a quota refuses: the slot's Backup is not made, and the DataSet says which quota and that nothing is deleted
 			next.RefusedBackup = &api.RefusedRun{Slot: metav1.NewTime(slot), Class: failure.StorageQuotaExceeded, Message: why}
 		} else if !running {
-			errs = append(errs, s.create(ctx, &ds, own, api.RunSchedule{Slot: metav1.NewTime(slot), Tier: name, Every: t.CaptureEvery}))
+			errs = append(errs, s.create(ctx, &ds, own, schedule))
 		} else if blocking != own && !exists[ds.GetNamespace()+"/"+own] {
 			next.WaitingSlot = &api.BlockedSlot{Slot: metav1.NewTime(slot), BlockedBy: blocking}
 		}
@@ -329,6 +346,12 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		s.SubjectNotReady.Replace(notReady, notReadyLabels)
 	}
 	return errors.Join(errs...)
+}
+
+type captureRetry struct {
+	owner    types.UID
+	schedule api.RunSchedule
+	finished time.Time
 }
 
 // endedRun is a DataSet's newest finished scheduled Backup: its slot and how it ended.

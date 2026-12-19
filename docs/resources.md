@@ -9,7 +9,7 @@ with its type and description. The [concepts](concepts.md) explain how the kinds
 
 | Kind | API version | Scope | Description |
 | --- | --- | --- | --- |
-| [Backup](resources/backup.v1alpha2.md) | `backup.yoink-backup.org/v1alpha2` | Namespace | One run that captures a data set's point: the coordinator's scheduler creates one per slot of the tier, a person one with yoink backup or the console. |
+| [Backup](resources/backup.v1alpha2.md) | `backup.yoink-backup.org/v1alpha2` | Namespace | One run that captures a data set's point. |
 | [BackupEnrollmentPolicy](resources/backupenrollmentpolicy.v1alpha2.md) | `backup.yoink-backup.org/v1alpha2` | Cluster | An administrator's rule that registers a DataSet for every subject it selects: the subjects (instances of a store kind), the procedure that backs them up, whether they are enrolled by default, which annotations may opt a subject or its namespace in or out, and the tier each gets. |
 | [BackupPlan](resources/backupplan.v1alpha2.md) | `backup.yoink-backup.org/v1alpha2` | Cluster | Where a tier's points lie: the copy the worker writes at the cluster's capture site, the copies the copier makes of it at other sites, each in a store class of its site, the sites the records are copied to, and how many independent failure domains must hold a point. |
 | [BackupProcedure](resources/backupprocedure.v1alpha2.md) | `backup.yoink-backup.org/v1alpha2` | Namespace | How the data sets of a kind of store are backed up, restored and verified, for the DataSets of this namespace: the artifacts of a point, the steps of each action with their runtimes, and the bindings through which the steps reach the subject and the target. |

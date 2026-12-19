@@ -23,7 +23,7 @@ yoink coordinator --cluster <name> --journal <namespace> --image <repository@sha
 
 ## A Backup
 
-1. **Schedule.** The coordinator creates one `Backup` per slot of the tier's `captureEvery`.
+1. **Schedule.** The coordinator schedules a `Backup` per slot of the tier's `captureEvery`.
 2. **Wait.** The Backup waits while another run of its DataSet is unfinished.
 3. **Freeze.** The Backup's first move freezes the registered declarations into a catalog.
 4. **Capture.** Each capture step runs in a Job in the DataSet's namespace. Once every one succeeded, the Backup is
@@ -44,9 +44,13 @@ failure message, and the sealed point's repository run.
 
 ### Scheduling
 
-- **Slots.** For every Registered DataSet the coordinator creates one `Backup` per slot, named
+- **Slots.** For every Registered DataSet the coordinator schedules a `Backup` per slot, named
   `<dataset>-<yyyymmddthhmmz>`. Slots are counted in UTC from midnight: a day's slot starts at midnight and a week's
   on a Monday.
+- **Input update.** If the original scheduled capture fails with `CaptureInputUpdated`, the scheduler can
+  start one fresh Backup at least one minute later in the same slot. The name ends in `-retry`. The DataSet,
+  tier and cadence must still match, no later capture may have succeeded, and the same holds and quotas apply.
+  The coordinator collects a new catalog and checks each new approval. The failed Backup keeps its own history.
 - **On request.** An operator who may create Backups in a namespace can request a capture by creating a `Backup`.
 - **No piling up.** While a DataSet's previous run is unfinished, its next slot gets no Backup: the gap stays visible
   instead of runs piling up.
@@ -572,6 +576,7 @@ A failed step, Backup and procedure Restore each name a class of the platform's 
 | `InputMissing` | A granted Secret, ConfigMap or key that did not appear within the step deadline |
 | `TargetNotIsolated` | A restore test's target that did not prove its isolation |
 | `ToolFailed` | The tool's failure |
+| `CaptureInputUpdated` | A capture input kept its UID but changed resource version before release of a Job |
 | `PlatformError` | The platform's own failure |
 
 What only the tool's words tell apart, a step of a procedure's action declares:

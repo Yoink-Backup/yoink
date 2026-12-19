@@ -822,3 +822,59 @@ func TestLongDataSetNamesGetDistinctScheduledRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyAnUpdatedInputGetsOneFreshScheduledCapture(t *testing.T) {
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"), registered("other", "t1", "Registered"))
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	pass := func(want int) []unstructured.Unstructured {
+		t.Helper()
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		l, err := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+		if err != nil || len(l.Items) != want {
+			t.Fatalf("want %d backups, got %d: %v", want, len(l.Items), err)
+		}
+		return l.Items
+	}
+	fail := func(b unstructured.Unstructured, reason string) {
+		b.Object["status"] = map[string]any{"phase": PhaseFailed, "reason": reason, "finishedAt": now.Format(time.RFC3339)}
+		if _, err := platform.Resource(Backups).Namespace("shop").UpdateStatus(t.Context(), &b, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range pass(2) {
+		if b.GetName() == "orders-20261127t1200z" {
+			fail(b, "CaptureInputUpdated")
+		} else {
+			fail(b, "PlatformError")
+		}
+	}
+	pass(2)
+	now = now.Add(time.Minute)
+	s.CaptureRefused = func(string, string) string { return "quota" }
+	pass(2)
+	s.CaptureRefused = nil
+	found := false
+	for _, b := range pass(3) {
+		if b.GetName() == "orders-20261127t1200z-retry" {
+			found = true
+			slot, _, _ := unstructured.NestedString(b.Object, "spec", "schedule", "slot")
+			if slot != "2026-11-27T12:00:00Z" {
+				t.Fatal(slot)
+			}
+			fail(b, "CaptureInputUpdated")
+		}
+	}
+	if !found {
+		t.Fatal("missing retry of orders")
+	}
+	now = now.Add(time.Minute)
+	pass(3)
+	now = now.Add(6 * time.Hour)
+	pass(5)
+}

@@ -1,0 +1,1 @@
+- The scheduler can retry a scheduled backup once in the same slot with a fresh catalog when a capture input changes resource version before a step starts.

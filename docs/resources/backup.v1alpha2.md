@@ -4,7 +4,7 @@
 
 ## Overview
 
-One run that captures a data set's point: the coordinator's scheduler creates one per slot of the tier, a person one with yoink backup or the console. The coordinator freezes the procedure's declarations, runs the capture steps as Jobs in the data's namespace and seals the point; the status shows the steps and the sealed point.
+One run that captures a data set's point. The scheduler starts a run for each tier slot and can retry once after a capture input update. An operator can start a run with yoink backup or the console. The coordinator freezes the procedure's declarations, runs the capture steps as Jobs in the data's namespace and seals the point; the status shows the steps and the sealed point.
 
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `Backup`
