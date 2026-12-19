@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 
@@ -46,7 +47,8 @@ const replacementLabel = "replacement-check"
 // the failed ones per declaration.
 type Replacements struct {
 	*Runner
-	Failed *metrics.Family
+	Failed     *metrics.Family
+	objectSets map[string]bool // by frozen procedure spec digest, for as long as a point retains it
 }
 
 // NewReplacementMetrics registers the replacement checks' family.
@@ -90,6 +92,7 @@ func (r *Replacements) Pass(ctx context.Context) error {
 		}
 	}
 	if len(decls) == 0 {
+		r.objectSets = nil
 		r.Failed.Replace(nil, nil)
 		return nil
 	}
@@ -106,12 +109,12 @@ func (r *Replacements) Pass(ctx context.Context) error {
 	for i, d := range decls {
 		statuses[i] = r.read(d)
 		if statuses[i].ObservedGeneration != d.obj.GetGeneration() {
-			statuses[i] = api.ReplacementStatusView{ObservedGeneration: d.obj.GetGeneration(), ReplacementChecks: r.plan(d, points, testing)}
+			statuses[i] = api.ReplacementStatusView{ObservedGeneration: d.obj.GetGeneration(), ReplacementChecks: r.plan(ctx, d, points, testing)}
 		} else {
-			statuses[i].ReplacementChecks = r.stillTakenOver(d, points, statuses[i].ReplacementChecks)
-		}
-		if err := r.progress(ctx, &statuses[i]); err != nil {
-			return err
+			if err := r.progress(ctx, &statuses[i]); err != nil {
+				return err
+			}
+			statuses[i].ReplacementChecks = r.stillTakenOver(ctx, d, points, statuses[i].ReplacementChecks)
 		}
 		running = running || slices.ContainsFunc(statuses[i].ReplacementChecks, func(c api.ReplacementCheckView) bool { return c.Result == CheckRunning })
 	}
@@ -147,6 +150,7 @@ func (r *Replacements) points(ctx context.Context) ([]frozenPoint, error) {
 	if err != nil {
 		return nil, err
 	}
+	retained := map[string]bool{}
 	var out []frozenPoint
 	for _, item := range list.Items {
 		var s RunStatus
@@ -159,12 +163,18 @@ func (r *Replacements) points(ctx context.Context) ([]frozenPoint, error) {
 			} `json:"dataSetRef"`
 		}
 		_ = api.Decode(item.Object, &spec, "spec")
+		if f := s.Procedure; f != nil {
+			if old, ok := r.objectSets[f.Digest]; ok {
+				retained[f.Digest] = old
+			}
+		}
 		started := item.GetCreationTimestamp().Time
 		if s.StartedAt != nil {
 			started = s.StartedAt.Time
 		}
 		out = append(out, frozenPoint{namespace: item.GetNamespace(), dataSet: spec.DataSetRef.Name, id: s.Point.ID, run: s.Point.Run, started: started, status: s})
 	}
+	r.objectSets = retained
 	slices.SortFunc(out, func(a, b frozenPoint) int { return a.started.Compare(b.started) })
 	return out, nil
 }
@@ -199,24 +209,56 @@ func (r *Replacements) testingTiers(ctx context.Context) (map[string]bool, error
 	return out, nil
 }
 
-// plan lists the checks of a declaration: per data set and replaced generation or image, the oldest and the newest
-// retained point it takes over.
+// objectSetPoint recognizes the retired archive format by the artifact that made the seal write
+// objectsets/ entries. Read the original procedure, before any replacement. A catalog read failure
+// proves nothing about the format, so leave the point subject to the normal restore check.
+func (r *Replacements) objectSetPoint(ctx context.Context, p frozenPoint) bool {
+	f := p.status.Procedure
+	if f != nil {
+		if old, ok := r.objectSets[f.Digest]; ok {
+			return old
+		}
+	}
+	declared, err := r.Catalogs.PointCatalog(ctx, p.namespace, p.dataSet, p.id)
+	if err != nil {
+		return false
+	}
+	var c enrollment.CaptureCatalog
+	if json.Unmarshal(declared.Catalog, &c) != nil || c.Procedure == nil {
+		return false
+	}
+	artifacts, _, _ := unstructured.NestedMap(c.Procedure.Object, "spec", "artifacts")
+	old := false
+	for _, a := range artifacts {
+		if artifact, ok := a.(map[string]any); ok && artifact["type"] == "versionedObjectSet" {
+			old = true
+			break
+		}
+	}
+	if digest, err := procedure.SpecDigest(c.Procedure); err == nil && f != nil && f.Digest == digest {
+		r.objectSets[digest] = old
+	}
+	return old
+}
+
 // stillTakenOver keeps the recorded checks of a declaration whose generation is unchanged that test a point it still
 // takes over, or that are running (their Restore ends first). A check of a point it no longer takes over, recorded by
 // an earlier build's matching or of a point gone since, says nothing about the declaration any more and is dropped,
 // so its failure stops counting; no check is added.
-func (r *Replacements) stillTakenOver(d replacer, points []frozenPoint, checks []api.ReplacementCheckView) []api.ReplacementCheckView {
+func (r *Replacements) stillTakenOver(ctx context.Context, d replacer, points []frozenPoint, checks []api.ReplacementCheckView) []api.ReplacementCheckView {
 	return slices.DeleteFunc(checks, func(c api.ReplacementCheckView) bool {
 		if c.Result == CheckRunning {
 			return false
 		}
 		return !slices.ContainsFunc(points, func(p frozenPoint) bool {
-			return p.namespace+"/"+p.dataSet == c.DataSet && p.id == c.Point && r.replaced(d, p) == c.Replaced
+			return p.namespace+"/"+p.dataSet == c.DataSet && p.id == c.Point && r.replaced(d, p) == c.Replaced && !r.objectSetPoint(ctx, p)
 		})
 	})
 }
 
-func (r *Replacements) plan(d replacer, points []frozenPoint, testing map[string]bool) []api.ReplacementCheckView {
+// plan lists the checks of a declaration: per data set and replaced generation or image, the oldest and the newest
+// retained point it takes over.
+func (r *Replacements) plan(ctx context.Context, d replacer, points []frozenPoint, testing map[string]bool) []api.ReplacementCheckView {
 	type group struct{ replaced, dataSet string }
 	byGroup := map[group][]frozenPoint{}
 	var order []group
@@ -234,6 +276,15 @@ func (r *Replacements) plan(d replacer, points []frozenPoint, testing map[string
 	var checks []api.ReplacementCheckView
 	for _, g := range order {
 		ps := byGroup[g]
+		for len(ps) > 0 && r.objectSetPoint(ctx, ps[0]) {
+			ps = ps[1:]
+		}
+		if len(ps) == 0 {
+			continue
+		}
+		for len(ps) > 1 && r.objectSetPoint(ctx, ps[len(ps)-1]) {
+			ps = ps[:len(ps)-1]
+		}
 		picks := []struct {
 			which string
 			p     frozenPoint
@@ -422,7 +473,7 @@ func (r *Replacements) write(ctx context.Context, d replacer, s api.ReplacementS
 	case pending > 0:
 		status, reason, message = metav1.ConditionUnknown, "RestoreTestsRunning", fmt.Sprintf("%d restore test(s) of points this declaration takes over still to run.", pending)
 	case len(s.ReplacementChecks) == 0:
-		reason, message = "NoPoints", "No retained point is frozen with what this declaration replaces."
+		reason, message = "NoPoints", "No retained point is eligible for a replacement check of this declaration."
 	}
 	before := r.read(d)
 	previous := slices.IndexFunc(before.Conditions, func(c api.ConditionView) bool { return c.Type == "ReplacementsVerified" })
