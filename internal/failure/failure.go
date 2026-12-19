@@ -40,6 +40,8 @@ const (
 	InputMissing Class = "InputMissing"
 	// ToolFailed: the step's program exited with an error none of the procedure's declared messages matched.
 	ToolFailed Class = "ToolFailed"
+	// CaptureInputUpdated: a pinned input changed before the capture Job could start.
+	CaptureInputUpdated Class = "CaptureInputUpdated"
 	// PlatformError: the platform's own program failed.
 	PlatformError Class = "PlatformError"
 	// TargetNotIsolated: a restore test's target reached the network or held an API token, or did not prove it could
@@ -132,6 +134,10 @@ var catalog = map[Class]entry{
 	ToolFailed: {Explanation: Explanation{
 		Summary: "The step's program failed.",
 		Action:  "Read what the program logged for this attempt.",
+	}},
+	CaptureInputUpdated: {Explanation: Explanation{
+		Summary: "A capture input changed after approval and before the step started.",
+		Action:  "Check what updated the input. The scheduler can start one fresh capture in the same slot. For a requested backup, request another when the input is stable.",
 	}},
 	PlatformError: {Explanation: Explanation{
 		Summary: "The backup platform's own program failed at this step.",

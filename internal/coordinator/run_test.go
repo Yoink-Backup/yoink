@@ -43,9 +43,10 @@ func object(apiVersion, kind, ns, name string, spec map[string]any) *unstructure
 }
 
 type registrations struct {
-	catalog enrollment.CaptureCatalog
-	subject *unstructured.Unstructured
-	frozen  int
+	captureErr error
+	catalog    enrollment.CaptureCatalog
+	subject    *unstructured.Unstructured
+	frozen     int
 	// recreated answers for a recreated store and DataSet: of the catalog's identity, with other UIDs
 	recreated bool
 	// target is the existing store an into writes into, a binding source besides the subject
@@ -58,7 +59,7 @@ func (f *registrations) FreezeCapture(context.Context, string, string) (enrollme
 }
 
 func (f *registrations) CaptureSubject(context.Context, string, string, map[string]enrollment.InputPin) (enrollment.RestoreSource, error) {
-	return enrollment.RestoreSource{Cluster: "east", SubjectUID: f.catalog.SubjectUID, DataSetUID: f.catalog.DataSet.GetUID(), DataSetGeneration: 1}, nil
+	return enrollment.RestoreSource{Cluster: "east", SubjectUID: f.catalog.SubjectUID, DataSetUID: f.catalog.DataSet.GetUID(), DataSetGeneration: 1}, f.captureErr
 }
 
 func (f *registrations) RestoreSubject(context.Context, string, string) (enrollment.RestoreSource, error) {
@@ -598,5 +599,21 @@ func TestAStepsPodCarriesItsDataSet(t *testing.T) {
 	}
 	if job.Labels[api.Key("data-set")] != "orders" || job.Spec.Template.Labels[api.Key("data-set")] != "orders" {
 		t.Fatalf("job labels %v, pod labels %v", job.Labels, job.Spec.Template.Labels)
+	}
+}
+
+func TestInputUpdateAtReleaseFailsTheFrozenRun(t *testing.T) {
+	e := newEnv(t)
+	e.reg.captureErr = failure.Classed(failure.CaptureInputUpdated, errors.New("input version changed"))
+	for range 4 {
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+		if e.status().Phase == PhaseFailed {
+			break
+		}
+	}
+	if s := e.status(); s.Phase != PhaseFailed || s.Reason != string(failure.CaptureInputUpdated) || s.Point != nil {
+		t.Fatalf("want a failed capture with its input update reason and no point: %+v", s)
 	}
 }

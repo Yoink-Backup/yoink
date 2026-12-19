@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Yoink-Backup/yoink/internal/failure"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,6 +30,8 @@ func (c Controller) checkCaptureInputs(ctx context.Context, namespace string, in
 	if len(inputs) != len(pins) {
 		return errors.New("capture approval must identify every registered input")
 	}
+	// An update must not hide another input that was replaced or cannot be checked.
+	var updated error
 	for key, input := range inputs {
 		pin := pins[key]
 		if pin.UID == "" || pin.ResourceVersion == "" {
@@ -38,10 +42,14 @@ func (c Controller) checkCaptureInputs(ctx context.Context, namespace string, in
 			return fmt.Errorf("read capture input %q: %w", key, err)
 		}
 		if got != pin {
-			return fmt.Errorf("capture input %q differs from the approved object version", key)
+			err := fmt.Errorf("capture input %q differs from the approved object version", key)
+			if got.UID != pin.UID {
+				return err
+			}
+			updated = failure.Classed(failure.CaptureInputUpdated, err)
 		}
 	}
-	return nil
+	return updated
 }
 
 func (c Controller) captureInput(ctx context.Context, namespace string, input subject) (InputPin, error) {
