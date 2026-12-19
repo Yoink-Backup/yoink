@@ -482,7 +482,9 @@ also tests that the replacement restores the points it takes over:
 2. Whenever a procedure or runtime declares replacements, new or changed (its generation), the coordinator lists per
    data set the retained points (succeeded Backups) whose frozen generation or image the declaration replaces, as a
    restore would decide it. A runtime takes over only the points frozen with itself (its kind, namespace and name),
-   never those of another runtime that shares the image.
+   never those of another runtime that shares the image. Before choosing the oldest and newest points, the coordinator
+   excludes points whose frozen procedure declares a `versionedObjectSet` artifact. Yoink! can no longer restore that
+   archive format. The coordinator also drops earlier checks of these points once their Restores have ended.
 3. It starts a restore test of the oldest and of the newest point of each replaced generation or image. The Restore's
    `spec.replacementCheck` holds the declaration's kind, namespace, name and generation, what it replaces and which
    point; restore admission admits it from the coordinator only, never beside a tier rule.

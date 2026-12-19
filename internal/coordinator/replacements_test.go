@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
@@ -67,7 +69,7 @@ func newReplacementEnv(t *testing.T) *replacementEnv {
 	}, objects...)
 	e := &replacementEnv{t: t, platform: platform, now: now}
 	e.checks = &Replacements{
-		Runner: &Runner{Cluster: "east", Platform: coordinatorAPI.Dynamic(platform), Journal: testJournal, Now: func() time.Time { return e.now },
+		Runner: &Runner{Cluster: "east", Catalogs: catalogs{}, Platform: coordinatorAPI.Dynamic(platform), Journal: testJournal, Now: func() time.Time { return e.now },
 			Log: slog.New(slog.NewTextHandler(io.Discard, nil))},
 		Failed: NewReplacementMetrics(&metrics.Registry{}),
 	}
@@ -327,5 +329,124 @@ func TestAWithdrawnReplacementLeavesNoChecksBehind(t *testing.T) {
 	s := e.status(ClusterProcedures, "", "postgres")
 	if len(s.ReplacementChecks) != 0 || condition(s).Type != "" {
 		t.Fatalf("a withdrawn replacement keeps %+v", s)
+	}
+}
+
+type replacementCatalogs struct {
+	Catalogs
+	raw   map[string][]byte
+	reads int
+}
+
+func (c *replacementCatalogs) PointCatalog(_ context.Context, _, _, id string) (PointDeclarations, error) {
+	c.reads++
+	return PointDeclarations{Catalog: c.raw[id]}, nil
+}
+
+// frozenCatalogs gives the numbered Backups in legacy the retired artifact type and the rest a file.
+func (e *replacementEnv) frozenCatalogs(legacy string) *replacementCatalogs {
+	c := &replacementCatalogs{raw: map[string][]byte{}}
+	t := e.t
+	t.Helper()
+	backups := e.platform.Resource(Backups).Namespace("shop")
+	for _, n := range []string{"1", "2", "3", "4", "5"} {
+		name := "orders-" + n
+		if n == "5" {
+			name = "quiet-5"
+		}
+		b, err := backups.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifact := map[string]any{"path": "/point/objects.tar"}
+		if strings.Contains(legacy, n) {
+			artifact = map[string]any{"type": "versionedObjectSet", "inventory": "/point/objects.json", "source": "repository"}
+		}
+		proc := object(g, "ClusterBackupProcedure", "", "postgres", map[string]any{"artifacts": map[string]any{"repository": artifact}})
+		raw, err := json.Marshal(map[string]any{"procedure": proc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _, _ := unstructured.NestedString(b.Object, "status", "point", "id")
+		c.raw[id] = raw
+		if err := unstructured.SetNestedField(b.Object, frozenProcedure(raw).Digest, "status", "procedure", "digest"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backups.UpdateStatus(t.Context(), b, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+func TestOnlyObjectSetPointsNeedNoReplacementChecks(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.checks.Catalogs = e.frozenCatalogs("12345")
+	e.pass()
+	s := e.status(ClusterProcedures, "", "postgres")
+	if len(e.restores()) != 0 || len(s.ReplacementChecks) != 0 || condition(s).Reason != "NoPoints" {
+		t.Fatalf("checked an unsupported point: %+v", s)
+	}
+}
+
+func TestReplacementChecksExcludeObjectSetsBeforePickingEndpoints(t *testing.T) {
+	e := newReplacementEnv(t)
+	rt := object(g, "ClusterBackupRuntime", "", "postgres-client", map[string]any{
+		"replaces": []any{map[string]any{"digest": oldImage, "reason": "a fixed compare"}},
+	})
+	if _, err := e.platform.Resource(Runtimes).Create(t.Context(), rt, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c := e.frozenCatalogs("12")
+	e.checks.Catalogs = c
+	e.pass()
+	proc := e.status(ClusterProcedures, "", "postgres")
+	third := "sha256:" + strings.Repeat("3", 64)
+	if len(proc.ReplacementChecks) != 2 || proc.ReplacementChecks[0].Point != third || proc.ReplacementChecks[0].Result != CheckRunning {
+		t.Fatalf("allEarlier picked an object set: %+v", proc)
+	}
+	image := e.status(Runtimes, "", "postgres-client")
+	if len(image.ReplacementChecks) != 3 || image.ReplacementChecks[0].Point != third || image.ReplacementChecks[1].Point != "sha256:"+strings.Repeat("4", 64) {
+		t.Fatalf("runtime endpoints: %+v", image)
+	}
+	e.pass()
+	if c.reads != 2 {
+		t.Fatalf("read %d catalogs for two distinct frozen specs", c.reads)
+	}
+}
+
+func TestExistingObjectSetFailureStopsCounting(t *testing.T) {
+	e := newReplacementEnv(t)
+	c := e.frozenCatalogs("12")
+	// A previous coordinator attempted the first two points without checking their format.
+	e.pass()
+	first := e.restores()[0]
+	e.end(first.GetName(), api.Failed, "fetch failed")
+	e.pass()
+	s := e.status(ClusterProcedures, "", "postgres")
+	if condition(s).Status != "False" {
+		t.Fatal(s)
+	}
+	e.checks.Catalogs = c
+	e.pass()
+	s = e.status(ClusterProcedures, "", "postgres")
+	if condition(s).Status != "Unknown" || len(s.ReplacementChecks) != 3 || s.ReplacementChecks[0].Result != CheckRunning {
+		t.Fatalf("obsolete failure stayed: %+v", s)
+	}
+	labels := map[string]string{"kind": "ClusterBackupProcedure", "namespace": "", "name": "postgres"}
+	if v, ok := e.checks.Failed.Value(labels); !ok || v != 0 {
+		t.Fatalf("failed checks: %v", v)
+	}
+	// Let the second object-set check finish before starting a check of a file point.
+	e.end(s.ReplacementChecks[0].Restore, api.Failed, "fetch failed")
+	e.pass()
+	s = e.status(ClusterProcedures, "", "postgres")
+	if len(s.ReplacementChecks) != 2 || s.ReplacementChecks[0].Result != CheckRunning || condition(s).Status != "Unknown" {
+		t.Fatalf("counted an obsolete check as it ended: %+v", s)
+	}
+	e.end(s.ReplacementChecks[0].Restore, api.Failed, "fetch failed")
+	e.pass()
+	if v, _ := e.checks.Failed.Value(labels); v != 1 {
+		t.Fatalf("lost genuine failure: %v", v)
 	}
 }
