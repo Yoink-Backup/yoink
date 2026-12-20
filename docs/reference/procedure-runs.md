@@ -44,6 +44,11 @@ failure message, and the sealed point's repository run.
 
 ### Scheduling
 
+The coordinator schedules captures and restore tests by default. With `--periodic-runs=false` it clears the
+schedule fields on DataSets and starts no tier-based runs, including restore tests of external points.
+Existing runs continue. Enrollment, external point discovery, manual runs, change tests, replacement checks and
+history pruning continue. The flag does not change a provider's snapshot schedule or the reader's age metrics.
+
 - **Slots.** For every Registered DataSet the coordinator schedules a `Backup` per slot, named
   `<dataset>-<yyyymmddthhmmz>`. Slots are counted in UTC from midnight: a day's slot starts at midnight and a week's
   on a Monday.

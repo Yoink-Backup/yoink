@@ -878,3 +878,43 @@ func TestOnlyAnUpdatedInputGetsOneFreshScheduledCapture(t *testing.T) {
 	now = now.Add(6 * time.Hour)
 	pass(5)
 }
+
+func TestDisablingPeriodicRunsClearsSchedulesAndPreservesEnrollment(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h",
+		"externalPoints": map[string]any{"restoreTests": []any{map[string]any{"every": "7d", "select": []any{"latest"}}}}})
+	store := map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders"}
+	sealed := registered("orders", "t1", "Registered")
+	if err := unstructured.SetNestedMap(sealed.Object, store, "spec", "subjectRef"); err != nil {
+		t.Fatal(err)
+	}
+	external := object(g, "DataSet", "shop", "snapshots", map[string]any{"points": "External", "subjectRef": store,
+		"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "snapshots"}})
+	external.SetLabels(map[string]string{LabelExternalPolicy: "database-snapshots"})
+	external.Object["status"] = map[string]any{"external": map[string]any{"newestPoint": "snap-2"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, sealed, external)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	pass := func(want bool) {
+		t.Helper()
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if (schedule(t, platform, "orders").NextBackup != nil) != want || (schedule(t, platform, "snapshots").NextRestoreTest != nil) != want {
+			t.Fatalf("want scheduled runs: %t", want)
+		}
+	}
+	pass(true)
+	now = now.Add(8 * 24 * time.Hour)
+	s.DisablePeriodicRuns = true
+	platform.ClearActions()
+	pass(false)
+	for _, action := range platform.Actions() {
+		if action.GetVerb() == "create" || action.GetVerb() == "delete" {
+			t.Fatalf("unexpected action while disabled: %v", action)
+		}
+	}
+	s.DisablePeriodicRuns = false
+	pass(true)
+}
