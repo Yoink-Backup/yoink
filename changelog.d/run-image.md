@@ -1,0 +1,1 @@
+- After a coordinator upgrade, later jobs of an active backup or restore use its recorded platform image, including during transfers and external restores.

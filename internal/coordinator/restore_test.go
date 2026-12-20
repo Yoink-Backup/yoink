@@ -204,6 +204,8 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	}
 
 	reconcile()
+	originalImage := e.image
+	e.image = "registry.example/yoink@sha256:" + strings.Repeat("d", 64) // leader changes during fetch
 	fetch := shortName(uid, "fetch")
 	job, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), fetch, metav1.GetOptions{})
 	if err != nil || job.Spec.Template.Spec.ServiceAccountName != FetchAccount || !strings.Contains(strings.Join(job.Spec.Template.Spec.Containers[0].Args, " "), point) {
@@ -233,6 +235,7 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	}
 	reconcile()
 	restoreJob := shortName(uid, "r1")
+	checkRunImage(t, e.kube, restoreJob, originalImage)
 	plan, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), restoreJob, metav1.GetOptions{})
 	if err != nil || !strings.Contains(stepPlan(plan), `"target.database":"restored"`) || !strings.Contains(stepPlan(plan), point) {
 		t.Fatalf("restore step plan must pin the target and the point: %v", err)
@@ -247,6 +250,7 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	finish(restoreJob, "step", map[string]any{"stepDigest": planDigest(restoreJob)})
 	reconcile()
 	verifyJob := shortName(uid, "v1")
+	checkRunImage(t, e.kube, verifyJob, originalImage)
 	finish(verifyJob, "step", map[string]any{"stepDigest": planDigest(verifyJob)})
 	reconcile()
 	s := status()

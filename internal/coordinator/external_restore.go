@@ -274,6 +274,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 	if spec.ChangeTest != nil {
 		run.image = spec.ChangeTest.StepImage
 	}
+	run.image = cmp.Or(run.image, status.StepImage)
 	if err == nil && status.ProcedureDigest == "" && r.External != nil {
 		// what the steps run with, recorded once before the first of them starts
 		status.StepImage = cmp.Or(run.image, r.External.PlatformImage)

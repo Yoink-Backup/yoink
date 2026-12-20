@@ -208,10 +208,11 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 		Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
 		api.Imports: "ClusterBackupImportList",
 	}, platformObjects...)
+	image := "registry.example/yoink@sha256:" + strings.Repeat("c", 64)
 	newRunner := func() *Runner {
 		return &Runner{
 			Cluster: "east", Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Registrations: reg, Journal: "yoink-journal",
-			PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"),
+			PlatformImage: image, RunVolume: resource.MustParse("1Gi"),
 			Broker: "http://broker", StepDeadline: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		}
 	}
@@ -286,7 +287,9 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 	if s.Phase != PhaseRunning || s.Catalog == "" || len(s.Steps) != 1 || s.Steps[0].State != StepReleased || reg.frozen != 1 {
 		t.Fatalf("after release of step 1: %+v (frozen %d)", s, reg.frozen)
 	}
-	reconcile() // an unfinished Job changes nothing
+	originalImage := image
+	image = "registry.example/yoink@sha256:" + strings.Repeat("d", 64) // new leader during capture
+	reconcile()                                                        // an unfinished Job changes nothing
 	if status().Steps[0].State != StepReleased {
 		t.Fatal("a running step changed state")
 	}
@@ -303,6 +306,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 	if len(s.Steps) != 2 || s.Steps[0].State != StepSucceeded || s.Steps[1].State != StepReleased {
 		t.Fatalf("after step 1: %+v", s)
 	}
+	checkRunImage(t, kube, s.Steps[1].Job, originalImage)
 	plan, err := kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[1].Job, metav1.GetOptions{})
 	if err != nil || !strings.Contains(stepPlan(plan), `"point.outputs.server":"17"`) {
 		t.Fatalf("step 2 must read step 1's pinned output: %v", err)
@@ -314,6 +318,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 	if s = status(); s.Phase != PhaseCaptured || len(s.Steps) != 3 || s.Steps[2].Phase != "seal" || reg.frozen != 1 {
 		t.Fatalf("run did not finish its capture and start its seal: %+v", s)
 	}
+	checkRunImage(t, kube, s.Steps[2].Job, originalImage)
 	seal, err := kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[2].Job, metav1.GetOptions{})
 	if err != nil || !strings.Contains(seal.Data["evidence.json"], `"bytes":4711`) || seal.Data["catalog.json"] == "" {
 		t.Fatalf("the seal must receive the frozen catalog and step 1's evidence: %v", err)
@@ -377,6 +382,7 @@ func TestCaptureRunFailsOnAForeignResult(t *testing.T) {
 
 // env is one fake cluster with the fixture's registration, its clients and a controllable clock.
 type env struct {
+	image    string
 	t        *testing.T
 	reg      *registrations
 	kube     *fake.Clientset
@@ -396,13 +402,13 @@ func newEnv(t *testing.T) *env {
 	}, platformObjects...)
 	events := record.NewFakeRecorder(256)
 	events.IncludeObject = true
-	return &env{t: t, reg: reg, kube: kube, platform: platform, backup: backup.GetName(), now: time.Now(), events: events}
+	return &env{image: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), t: t, reg: reg, kube: kube, platform: platform, backup: backup.GetName(), now: time.Now(), events: events}
 }
 
 func (e *env) runner() *Runner {
 	return &Runner{
 		Cluster: "east", Kube: coordinatorAPI.Kube(e.kube), Platform: coordinatorAPI.Dynamic(e.platform), Registrations: e.reg, Journal: "yoink-journal",
-		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"),
+		PlatformImage: e.image, RunVolume: resource.MustParse("1Gi"),
 		Broker: "http://broker", StepDeadline: time.Hour, Now: func() time.Time { return e.now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Events: e.events, Isolation: testIsolation(),
 	}
@@ -615,5 +621,26 @@ func TestInputUpdateAtReleaseFailsTheFrozenRun(t *testing.T) {
 	}
 	if s := e.status(); s.Phase != PhaseFailed || s.Reason != string(failure.CaptureInputUpdated) || s.Point != nil {
 		t.Fatalf("want a failed capture with its input update reason and no point: %+v", s)
+	}
+}
+
+func checkRunImage(t *testing.T, kube *fake.Clientset, name, want string) {
+	t.Helper()
+	job, err := kube.BatchV1().Jobs("shop").Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := job.Spec.Template.Spec
+	found := false
+	for _, c := range append(spec.InitContainers, spec.Containers...) {
+		if len(c.Command) == 1 && c.Command[0] == "/yoink" {
+			if c.Image != want {
+				t.Errorf("%s %s uses %s, want %s", name, c.Name, c.Image, want)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("%s has no platform worker", name)
 	}
 }

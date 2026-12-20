@@ -1268,3 +1268,27 @@ func TestAListStepsDeclaredFailureClassesTheListStage(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalRestoreKeepsTheImageRecordedBeforeListing(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	first := e.move()
+	if first.StepImage == "" {
+		t.Fatal("missing initial step image")
+	}
+	e.lister.PlatformImage = "registry.example/yoink@sha256:" + strings.Repeat("7", 64)
+	e.listed()
+	e.move()
+	job := e.job("restore")
+	found := false
+	for _, c := range append(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers...) {
+		if len(c.Command) == 1 && c.Command[0] == "/yoink" {
+			found = true
+			if c.Image != first.StepImage {
+				t.Fatalf("restore uses %q after upgrade, want %q", c.Image, first.StepImage)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no platform containers")
+	}
+}
