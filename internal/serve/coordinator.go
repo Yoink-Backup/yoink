@@ -46,6 +46,7 @@ import (
 // one leader through a Lease in the journal namespace; only the leader acts.
 func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flagset.New("coordinator", flag.ContinueOnError)
+	periodicRuns := fs.Bool("periodic-runs", true, "schedule tier-based captures and restore tests")
 	cluster := fs.String("cluster", "", "the cluster identity supplied by the administrator")
 	journal := fs.String("journal", "", "the platform's namespace for catalogs, approvals and step tickets")
 	brokerURL := fs.String("broker", "http://backup-broker.backup.svc:8080", "the broker's address, for seal Jobs")
@@ -154,7 +155,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	subjectNotReady := reg.New("yoink_backup_subject_not_ready", "gauge",
 		"1 for a DataSet whose subject has never been Ready and whose first slot waits for it (state Waiting) or whose newest finished scheduled Backup ended SubjectNotReady (state Ended).")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused, UnknownTier: unknownTier,
-		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady}
+		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady, DisablePeriodicRuns: !*periodicRuns}
 	// the data sets' sizes and the storage quotas, from the age reader's measurements: evaluated before the runs are
 	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
 	first := extraPass{"storage quotas", func(context.Context) error { return nil }}

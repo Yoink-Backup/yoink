@@ -1,0 +1,1 @@
+- The coordinator accepts `--periodic-runs=false` to stop tier-based captures and restore tests while keeping manual runs and change tests available.

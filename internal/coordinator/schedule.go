@@ -43,9 +43,11 @@ var LabelHold = api.Key("hold")
 // recorded as skipped: the gap is visible, nothing piles up. Each DataSet's status says when its next backup and
 // restore test are due and which slot waits or was skipped, naming the run that held it up.
 type Scheduler struct {
-	Platform dynamic.Interface
-	Now      func() time.Time
-	Log      *slog.Logger
+	// DisablePeriodicRuns stops tier-based captures and restore tests while retaining normal history pruning.
+	DisablePeriodicRuns bool
+	Platform            dynamic.Interface
+	Now                 func() time.Time
+	Log                 *slog.Logger
 	// Events reports a waiting and a skipped slot on the DataSet; nil reports none.
 	Events record.EventRecorder
 	// Refused serves yoink_restore_test_refused: 1 for each DataSet whose scheduled restore test the cluster refused
@@ -213,6 +215,10 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			} `json:"enrollment"`
 		}
 		if api.Decode(ds.Object, &reg, "spec") != nil || api.Decode(ds.Object, &status, "status") != nil {
+			continue
+		}
+		if s.DisablePeriodicRuns {
+			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, api.ScheduleStatus{}))
 			continue
 		}
 		if reg.Points == api.PointsExternal && ds.GetLabels()[LabelExternalPolicy] != "" && api.Decode(ds.Object, &reg, "spec") == nil {
