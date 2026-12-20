@@ -1,0 +1,1 @@
+- Operators can select a candidate worker image for change tests in one namespace with a mounted SHA-256 digest file. Other namespaces keep their configured image.

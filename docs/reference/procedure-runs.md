@@ -518,11 +518,25 @@ decides how a procedure's steps run:
 - its spec (with `points` defaulted);
 - the spec of every runtime a `runtimeRef` anywhere in it names: their files, image digest and platform, not the
   image's `sources`, which only say where a cluster pulls from;
-- the digest of the platform image the steps' program comes from. That is `--change-test-platform-image`, else
+- the digest of the platform image the steps' program comes from. By default that is `--change-test-platform-image`, else
   `--image`, so a cluster can test the build another cluster will run.
 
 A deployment may carry the value as the annotation `yoink-backup.org/content-digest` on its procedures; `yoink
-check-deployment` refuses one that differs from what the build computes from the render.
+check-deployment` checks it against the configured image in the render. It cannot verify a mounted candidate.
+
+**Candidate workers.** Set both coordinator flags to test another build in one namespace:
+
+- `--change-test-candidate-namespace=fixtures` selects the namespace of the labelled DataSets.
+- `--change-test-platform-digest-file=/candidate/digest` names a file containing `sha256:` and 64 lowercase hexadecimal
+  digits, optionally followed by one newline. Mount the directory read-only. A ConfigMap mounted with `subPath`
+  does not receive updates.
+
+Only trusted release operators should be able to write the file or its source. They can select executable code
+with the workers' access. The coordinator reads the file once per pass and keeps the configured repository,
+dropping any tag. The candidate determines both the content digest and the step image recorded on new change tests.
+A missing or invalid file prevents new change tests in the selected namespace for that pass and logs an error.
+Other namespaces and ordinary runs keep their configured images. Verify the candidate with the successful restore
+test's content digest. To return to the original build, write its digest to the file.
 
 | DataSet labelled `yoink-backup.org/change-test: "true"` | What the coordinator starts when the digest changes |
 | --- | --- |

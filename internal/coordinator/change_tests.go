@@ -62,6 +62,8 @@ type ChangeTester struct {
 	// Image is the platform image whose program the change tests' steps run with, repository@sha256: the
 	// coordinator's --change-test-platform-image, else its own image.
 	Image string
+	// CandidateDigestFile supplies a worker digest for change tests in CandidateNamespace only.
+	CandidateDigestFile, CandidateNamespace string
 	// Identity is the coordinator's username, the requester of the stops it adds.
 	Identity string
 	Now      func() time.Time
@@ -240,10 +242,24 @@ func (c *ChangeTester) Pass(ctx context.Context) error {
 		key := t.obj.GetNamespace() + "/" + t.dataSet
 		byDataSet[key] = append(byDataSet[key], t)
 	}
+	// A pass shares its bookkeeping maps, but never changes the configured image.
+	candidate := *c
 	var errs []error
+	if c.CandidateDigestFile != "" {
+		candidate.Image, err = candidateImage(c.Image, c.CandidateDigestFile)
+		errs = append(errs, err)
+	}
 	for i := range sets.Items {
-		key := sets.Items[i].GetNamespace() + "/" + sets.Items[i].GetName()
-		errs = append(errs, c.dataSet(ctx, &sets.Items[i], byDataSet[key], active[key]))
+		ds := &sets.Items[i]
+		tester := c
+		if c.CandidateDigestFile != "" && ds.GetNamespace() == c.CandidateNamespace {
+			if err != nil {
+				continue
+			}
+			tester = &candidate
+		}
+		key := ds.GetNamespace() + "/" + ds.GetName()
+		errs = append(errs, tester.dataSet(ctx, ds, byDataSet[key], active[key]))
 	}
 	c.serve(tests)
 	return errors.Join(errs...)
