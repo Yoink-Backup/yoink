@@ -44,6 +44,8 @@ func mountsAt(c core.Container, sub string) string {
 // removes the server and reads its records.
 func TestACaptureStreamsItsArtifactsThroughItsStreamServer(t *testing.T) {
 	e := newEnv(t)
+	previous := e.image
+	e.image = "registry.example/yoink@sha256:" + strings.Repeat("d", 64)
 	for range 3 {
 		if err := e.reconcile(); err != nil {
 			t.Fatal(err)
@@ -79,6 +81,8 @@ func TestACaptureStreamsItsArtifactsThroughItsStreamServer(t *testing.T) {
 			t.Fatalf("%s mounts %+v", c.Name, c.VolumeMounts)
 		}
 	}
+	// Roll back the leader while the stream server is active.
+	e.image = previous
 	// the capture ends: the seal removes the server and reads its records
 	finish := func(st StepStatus, outputs string) {
 		endGroup(t, e, st.Job, map[string]core.ContainerState{fmt.Sprintf("capture-%d", st.Index): reported(t, st.Digest, outputs)}, false)
@@ -102,6 +106,9 @@ func TestACaptureStreamsItsArtifactsThroughItsStreamServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	sc := seal.Spec.Template.Spec.Containers[0]
+	if sc.Image != c.Image || sc.Image == previous {
+		t.Fatalf("stream used %s but seal after rollback used %s", c.Image, sc.Image)
+	}
 	if !slices.Contains(sc.Args, "--records") || mountsAt(sc, streamRecordSubPath) != api.StreamRecordDir {
 		t.Fatalf("the seal reads no records: %v %+v", sc.Args, sc.VolumeMounts)
 	}

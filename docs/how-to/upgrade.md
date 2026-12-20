@@ -13,6 +13,12 @@ about a backup in a newer format and goes on.
 - You have the new build's workstation program: get and verify it as [Install Yoink!](install.md#steps), step 1,
   describes.
 
+- Check that the old platform and runtime images remain available by digest while runs are active. A coordinator
+  with support for `status.stepImage` reuses that image for later jobs of the same run. New runs use the new
+  default image unless a change test specifies its own. Only the coordinator may write run status.
+- Before rolling back, check that the destination build honors the recorded step image and supports the installed
+  CRDs, broker protocol and run records. If it does not, let active runs finish before changing builds.
+
 ## Steps
 
 1. Read the changelog entries between the two builds ([releasing](../releasing.md)).

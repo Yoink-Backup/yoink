@@ -32,10 +32,11 @@ func catalogContentDigest(c enrollment.CaptureCatalog, image string) (string, er
 }
 
 // platformImageOf is the platform image whose program a run's Jobs and Pods run, the run a Backup or a Restore: a change
-// test's step image (spec.changeTest.stepImage), else the coordinator's own.
+// test's step image, else the image recorded by the first leader, else the current coordinator's own.
 func (r *Runner) platformImageOf(run *unstructured.Unstructured) string {
 	image, _, _ := unstructured.NestedString(run.Object, "spec", "changeTest", "stepImage")
-	return cmp.Or(image, r.PlatformImage)
+	recorded, _, _ := unstructured.NestedString(run.Object, "status", "stepImage")
+	return cmp.Or(image, recorded, r.PlatformImage)
 }
 
 // recordStepImage records once, before a restore of a sealed point starts its first step, what its steps run with: the
