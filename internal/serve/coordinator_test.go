@@ -262,3 +262,18 @@ func TestAMoveThatLostARaceIsNoError(t *testing.T) {
 		t.Fatalf("another failure: %s", out.String())
 	}
 }
+
+func TestCandidateFlags(t *testing.T) {
+	base := []string{"--cluster", "c", "--journal", "j", "--image", "registry.example/i@sha256:" + strings.Repeat("a", 64)}
+	file := "--change-test-platform-digest-file=/candidate/digest"
+	ns := "--change-test-candidate-namespace=fixtures"
+	for _, args := range [][]string{{file}, {ns}, {file, "--change-test-candidate-namespace=*"}, {file, ns, "--change-test-platform-image=sha256:" + strings.Repeat("b", 64)}} {
+		if err := runCoordinator(t.Context(), append(base, args...), nil); err == nil || !strings.Contains(err.Error(), "--change-test-platform-digest-file") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	// Parsing the flags must not open the mounted file on a deployment checker.
+	if err := runCoordinator(t.Context(), append(base, file, ns), nil); err == nil || !strings.Contains(err.Error(), "--isolation-probe") {
+		t.Fatalf("expected probe validation, got %v", err)
+	}
+}

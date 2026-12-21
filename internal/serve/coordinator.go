@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
@@ -68,6 +69,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
 	changeImage := fs.String("change-test-platform-image", "", "the platform image, repository@sha256, whose program the change tests' steps run "+
 		"with (a DataSet labelled "+api.LabelChangeTest+"); empty, --image. Its digest is part of each procedure's content digest")
+	candidateFile := fs.String("change-test-platform-digest-file", "", "file containing a candidate sha256 digest for change tests in --change-test-candidate-namespace")
+	candidateNS := fs.String("change-test-candidate-namespace", "", "namespace whose change tests use --change-test-platform-digest-file")
 	every := fs.Duration("every", 15*time.Second, "how often to look at the runs")
 	listen := fs.String("listen", ":9090", "the metrics' address")
 	bundleConfig := fs.String("bundle-config", "", "the recovery bundle's configuration (coordinator.BundleConfig, JSON): the coordinator keeps the bundle when given")
@@ -90,6 +93,11 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	if _, err := contentdigest.PlatformImageDigest(*changeImage); err != nil {
 		return fmt.Errorf("--change-test-platform-image: %w", err)
+	}
+	if *candidateFile != "" || *candidateNS != "" {
+		if *candidateFile == "" || len(kvalidation.IsDNS1123Label(*candidateNS)) != 0 || !strings.Contains(*changeImage, "@") {
+			return errors.New("--change-test-platform-digest-file requires --change-test-candidate-namespace and a repository image pinned by digest")
+		}
 	}
 	probes, err := isolationProbes(probeFlags)
 	if err != nil {
@@ -183,7 +191,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		return fmt.Errorf("the coordinator's username, from its own token: %w", err)
 	}
 	// the change tests: a restore test of each labelled DataSet whose procedure's content digest changed
-	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, Identity: username, Now: time.Now, Log: log,
+	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, CandidateDigestFile: *candidateFile, CandidateNamespace: *candidateNS, Identity: username, Now: time.Now, Log: log,
 		CaptureRefused: captureRefused, Subjects: registrations.StoreResource}
 	changes.Register(reg)
 	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}, {"change tests", changes.Pass}}
