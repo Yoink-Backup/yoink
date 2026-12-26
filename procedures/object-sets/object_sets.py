@@ -41,6 +41,9 @@ AWS_SESSION_TOKEN. Requests are signed with AWS Signature Version 4 and address 
   list
       reads that archive from standard input and prints its index.
 
+Every read of an object goes on over a new connection, from the byte it reached, when its connection fails or delivers less
+than 256 KiB/s in 60 seconds of waiting for the store. A read whose connections fail five times in a row fails the command.
+
 Standard library only: the steps run in the upstream Python image."""
 
 # ruff: noqa: INP001
@@ -96,6 +99,11 @@ ATTEMPTS = 5
 # an answer of S3 from this status on is an error, and from SERVER_ERROR on worth another attempt
 ERROR_STATUS = 300
 SERVER_ERROR = 500
+# a read of an object replaces a connection that delivered less than MIN_RATE bytes per second in RATE_WINDOW seconds of
+# waiting for it: a timeout alone never ends a connection that keeps delivering a little
+MIN_RATE = 256 << 10
+RATE_WINDOW = 60.0
+PARTIAL_CONTENT = 206
 COPY_BUFFER = 1 << 20
 # a tar block: every header and every body's padding is a whole number of them
 BLOCK = 512
@@ -239,18 +247,22 @@ class Bucket:
         raise AssertionError  # unreachable
 
     def open(
-        self, method: str, key: str = "", query: Mapping[str, str] | None = None
+        self, method: str, key: str = "", query: Mapping[str, str] | None = None, headers: Mapping[str, str] | None = None
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
         """A request without a body whose answer's body the caller streams: sent again on a failed connection or a
         status of 500 or more until its answer begins, so before the caller read anything of it."""
         for attempt in range(ATTEMPTS):
             try:
-                return self.send(method, key, query)
+                return self.send(method, key, query, headers=headers)
             except (OSError, http.client.HTTPException, StatusError) as e:
                 if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
                     raise
                 time.sleep(min(2**attempt, 30))
         raise AssertionError  # unreachable
+
+    def read(self, key: str, version: str | None = None) -> ObjectBody:
+        """Opens an object, or one version of it, whose bytes the caller reads and which it then closes."""
+        return ObjectBody(self, key, {} if version is None else {"versionId": version})
 
     def create(self) -> None:
         """Creates the bucket in its region; one that exists already counts as made."""
@@ -326,6 +338,98 @@ class StatusError(StepError):
         self.status = status
 
 
+class SlowConnectionError(OSError):
+    """A connection that delivers far less than a store does."""
+
+
+class ObjectBody:
+    """An object's bytes, read over as many connections as it takes: one that fails, ends early or delivers less than
+    MIN_RATE is replaced by one that goes on at the byte the read reached. ATTEMPTS connections in a row that fail
+    before they delivered at MIN_RATE for one RATE_WINDOW fail the read. Only the time spent waiting for the store
+    counts, so a caller that takes its time does not make its connection a slow one."""
+
+    def __init__(self, bucket: Bucket, key: str, query: Mapping[str, str]) -> None:
+        self.bucket, self.key, self.query = bucket, key, query
+        self.conn, self.response = bucket.open("GET", key, query)
+        self.headers = self.response.headers
+        length = self.headers.get("Content-Length")
+        self.size = None if length is None else int(length)
+        self.offset = self.failures = self.received = 0
+        self.waited = 0.0
+
+    def close(self) -> None:
+        self.response.close()
+        self.conn.close()
+
+    def read(self, n: int = -1) -> bytes:
+        """Reads n bytes, or fewer at the object's end; without n all that is left."""
+        pieces, left = [], n
+        while left != 0 and (piece := self.receive(COPY_BUFFER if n < 0 else left)):
+            pieces.append(piece)
+            left -= len(piece) if n >= 0 else 0
+        return b"".join(pieces)
+
+    def readinto(self, b: bytearray | memoryview) -> int:
+        """Fills b, or as much of it as is left of the object."""
+        view, filled = memoryview(b).cast("B"), 0
+        while filled < len(view) and (piece := self.receive(len(view) - filled)):
+            view[filled : filled + len(piece)] = piece
+            filled += len(piece)
+        return filled
+
+    def receive(self, n: int) -> bytes:
+        """The next bytes the store delivers, at most n; none at the object's end."""
+        while True:
+            try:
+                started = time.monotonic()
+                data = self.response.read1(n)
+                self.waited += time.monotonic() - started
+                if not data and self.size is not None and self.offset < self.size:
+                    raise ConnectionResetError(f"the connection ended {self.size - self.offset} bytes before the object's end")
+            except (OSError, http.client.HTTPException) as e:
+                self.replace(e)
+                continue
+            self.offset += len(data)
+            self.received += len(data)
+            if data and self.offset != self.size and self.waited >= RATE_WINDOW:
+                self.judge()
+            return data
+
+    def judge(self) -> None:
+        """Replaces the connection if it was too slow since it was last judged."""
+        rate = self.received / self.waited
+        if rate < MIN_RATE:
+            self.replace(
+                SlowConnectionError(
+                    f"the connection delivered {rate / 1024:.0f} KiB/s in {self.waited:.0f} s of waiting,"
+                    f" less than the {MIN_RATE >> 10} KiB/s a read needs"
+                )
+            )
+            return
+        self.failures = self.received = 0
+        self.waited = 0.0
+
+    def replace(self, failure: Exception) -> None:
+        """Goes on at offset over a new connection, or raises the failure when it is one too many."""
+        self.close()
+        self.failures += 1
+        if self.failures == ATTEMPTS:
+            raise failure
+        print(f"reading on at byte {self.offset} of {self.size} over a new connection: {failure}", file=sys.stderr)
+        time.sleep(min(2 ** (self.failures - 1), 30))
+        # the version, or else the ETag, keeps the bytes those of the same object
+        headers = {"Range": f"bytes={self.offset}-"}
+        if (etag := self.headers.get("ETag")) is not None:
+            headers["If-Match"] = etag
+        self.conn, self.response = self.bucket.open("GET", self.key, self.query, headers)
+        start = self.response.headers.get("Content-Range", "").removeprefix("bytes ").partition("-")[0]
+        if self.response.status != PARTIAL_CONTENT or start != str(self.offset):
+            self.close()
+            raise StepError(f"the store does not continue an object at byte {self.offset}")
+        self.received = 0
+        self.waited = 0.0
+
+
 def decode_key(key: str, *, encoded: bool) -> str:
     return urllib.parse.unquote_plus(key) if encoded else key
 
@@ -347,39 +451,28 @@ def member_of(key: str, version: str) -> str:
 def download(bucket: Bucket, entry: dict[str, Any], scratch: str, stage_below: int) -> Fetched:
     """Reads one version: its path in the scratch directory (None for an object of stage_below bytes or more, which only
     its SHA-256 is read of now), its SHA-256 and its metadata. A body of another size than the listing's fails."""
-    staged = entry["size"] < stage_below
-    for attempt in range(ATTEMPTS):
-        name = None
-        try:
-            digest = hashlib.sha256()
-            size = 0
-            # the file is closed on every path, also when the request fails before a byte is read
-            with contextlib.ExitStack() as stack:
-                f = None
-                if staged:
-                    fd, name = tempfile.mkstemp(dir=scratch)
-                    f = stack.enter_context(os.fdopen(fd, "wb"))
-                conn, response = bucket.send("GET", entry["key"], {"versionId": entry["versionId"]})
-                with contextlib.closing(conn):
-                    metadata = metadata_of(response.headers)
-                    while chunk := response.read(COPY_BUFFER):
-                        if f is not None:
-                            f.write(chunk)
-                        digest.update(chunk)
-                        size += len(chunk)
-            require_size(entry, size)
-            return Fetched(name, digest.hexdigest(), metadata)
-        except (OSError, http.client.HTTPException, StatusError) as e:
-            if name is not None:
-                Path(name).unlink()
-            if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
-                raise
-            time.sleep(min(2**attempt, 30))
-        except BaseException:
-            if name is not None:
-                Path(name).unlink()
-            raise
-    raise AssertionError  # unreachable
+    name = None
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        # the file is closed on every path, also when the request fails before a byte is read
+        with contextlib.ExitStack() as stack:
+            f = None
+            if entry["size"] < stage_below:
+                fd, name = tempfile.mkstemp(dir=scratch)
+                f = stack.enter_context(os.fdopen(fd, "wb"))
+            body = stack.enter_context(contextlib.closing(bucket.read(entry["key"], entry["versionId"])))
+            while chunk := body.read(COPY_BUFFER):
+                if f is not None:
+                    f.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+        require_size(entry, size)
+    except BaseException:
+        if name is not None:
+            Path(name).unlink()
+        raise
+    return Fetched(name, digest.hexdigest(), metadata_of(body.headers))
 
 
 def require_size(entry: dict[str, Any], size: int) -> None:
@@ -649,9 +742,8 @@ def write_object(archive: TarWriter | tarfile.TarFile, bucket: Bucket, entry: di
             return
         # a large object streams from a second read of its version, which must bring the bytes the first one hashed: a
         # body that differs fails the capture, whose stream then never becomes a point
-        conn, response = bucket.open("GET", entry["key"], {"versionId": entry["versionId"]})
-        with contextlib.closing(conn):
-            body = Hashing(response, entry["size"])
+        with contextlib.closing(bucket.read(entry["key"], entry["versionId"])) as version:
+            body = Hashing(version, entry["size"])
             add_member(archive, entry["member"], entry["size"], mtime, {SHA256_RECORD: digest}, body)  # type: ignore[arg-type]
         require_digest(entry, body, digest)
     finally:
@@ -675,13 +767,12 @@ def write_directory_object(archive: TarWriter | tarfile.TarFile, bucket: Bucket,
         else:
             # the index comes last, so a large object needs no SHA-256 before its bytes: one read, hashed as it streams;
             # a body of another size than the listing's fails the capture
-            conn, response = bucket.open("GET", entry["key"], {"versionId": entry["versionId"]})
-            with contextlib.closing(conn):
-                body = Hashing(response, entry["size"])
+            with contextlib.closing(bucket.read(entry["key"], entry["versionId"])) as version:
+                body = Hashing(version, entry["size"])
                 add_member(archive, entry["member"], entry["size"], mtime, {}, body)  # type: ignore[arg-type]
-                if response.read(1):
+                if version.read(1):
                     raise StepError(f"object {entry['member']} changed while it was read: longer than listed")
-                entry["sha256"], entry["metadata"] = body.digest.hexdigest(), metadata_of(response.headers)
+                entry["sha256"], entry["metadata"] = body.digest.hexdigest(), metadata_of(version.headers)
     finally:
         if fetched.name is not None:
             Path(fetched.name).unlink()
@@ -929,7 +1020,7 @@ def member_body(archive: TarReader, info: tarfile.TarInfo, entry: dict[str, Any]
 class Hashing:
     """A reader that hashes what it hands on and counts it."""
 
-    def __init__(self, body: IO[bytes], limit: int) -> None:
+    def __init__(self, body: IO[bytes] | ObjectBody, limit: int) -> None:
         self.body, self.left, self.digest = body, limit, hashlib.sha256()
 
     def read(self, n: int = -1) -> bytes:
@@ -946,7 +1037,7 @@ class Hashing:
         if self.left <= 0:
             return 0
         view = memoryview(b).cast("B")[: min(len(b), self.left)]
-        n = self.body.readinto(view)  # type: ignore[attr-defined]
+        n = self.body.readinto(view)  # type: ignore[union-attr]
         self.left -= n
         self.digest.update(view[:n])
         return int(n)
@@ -1137,23 +1228,14 @@ def restore(  # noqa: PLR0913 the archive, the bucket and how much to write
 
 
 def read_back(bucket: Bucket, key: str) -> tuple[int, str, dict[str, str]]:
-    """An object's size, SHA-256 and metadata as the bucket holds it. It keeps nothing of the bytes, so a read that
-    fails on a failed connection or a status of 500 or more, also partway through, is read again whole."""
-    for attempt in range(ATTEMPTS):
-        try:
-            conn, response = bucket.open("GET", key)
-            with contextlib.closing(conn):
-                metadata = metadata_of(response.headers)
-                copy = Hashing(response, 1 << 62)
-                size = 0
-                while chunk := copy.read(COPY_BUFFER):
-                    size += len(chunk)
-            return size, copy.digest.hexdigest(), metadata
-        except (OSError, http.client.HTTPException, StatusError) as e:
-            if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
-                raise
-            time.sleep(min(2**attempt, 30))
-    raise AssertionError  # unreachable
+    """An object's size, SHA-256 and metadata as the bucket holds it."""
+    digest = hashlib.sha256()
+    size = 0
+    with contextlib.closing(bucket.read(key)) as body:
+        while chunk := body.read(COPY_BUFFER):
+            digest.update(chunk)
+            size += len(chunk)
+    return size, digest.hexdigest(), metadata_of(body.headers)
 
 
 def verify(bucket: Bucket, source: IO[bytes], written: set[str], *, listed: Mapping[str, Listed] | None = None) -> int:

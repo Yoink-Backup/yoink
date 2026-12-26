@@ -17,6 +17,7 @@ import re
 import sys
 import tarfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -62,6 +63,13 @@ class FakeS3:
         # (bucket, key) -> the GETs of it, counted from 1, that answer 503 SlowDown
         self.slow_reads: dict[tuple[str, str], set[int]] = {}
         self.gets: dict[tuple[str, str], int] = {}
+        # key -> for each GET of it in turn, how its body arrives: ("trickle", n) sends n bytes at once and the rest a
+        # few bytes at a time, ("cut", n) closes the connection after n bytes; a GET beyond the list sends the whole body
+        self.faults: dict[str, list[tuple[str, int]]] = {}
+        # the Range header of every GET of a key in faults
+        self.ranges: list[str | None] = []
+        # whether a GET answers a Range with the whole object, as a store without ranges does
+        self.ignores_ranges = False
 
     def put(self, bucket: str, key: str, body: bytes, metadata: dict[str, str] | None = None) -> str:
         self.counter += 1
@@ -118,7 +126,7 @@ def handler(s3: FakeS3) -> type[BaseHTTPRequestHandler]:  # noqa: C901 one fake 
             bucket, key, query = self.parse()
             return self.get(bucket, key, query)
 
-        def get(self, bucket: str, key: str, query: dict[str, str]) -> None:  # noqa: RET503 the handlers return None
+        def get(self, bucket: str, key: str, query: dict[str, str]) -> None:  # noqa: C901, RET503 one GET; the handlers return None
             versions = s3.buckets.get(bucket, {}).get(key, [])
             if "versionId" in query:
                 found = [v for v in versions if v is not None and v[0] == query["versionId"]]
@@ -138,7 +146,33 @@ def handler(s3: FakeS3) -> type[BaseHTTPRequestHandler]:  # noqa: C901 one fake 
             if self.command == "GET" and key in s3.broken_once:
                 s3.broken_once.discard(key)
                 return self.error(503, "SlowDown")
-            self.answer(200, body, {"Content-Type": "binary/octet-stream"} | metadata)
+            headers = {"Content-Type": "binary/octet-stream", "ETag": f'"{hashlib.sha256(body).hexdigest()}"'} | metadata
+            if self.command == "GET" and self.headers["If-Match"] not in {None, headers["ETag"]}:
+                return self.error(412, "PreconditionFailed")
+            status, asked = 200, self.headers["Range"]
+            if self.command == "GET" and asked is not None and not s3.ignores_ranges:
+                start = int(asked.removeprefix("bytes=").removesuffix("-"))
+                status, headers["Content-Range"] = 206, f"bytes {start}-{len(body) - 1}/{len(body)}"
+                body = body[start:]
+            if self.command == "GET" and key in s3.faults:
+                s3.ranges.append(asked)
+                if s3.faults[key]:
+                    return self.faulty(status, body, headers, *s3.faults[key].pop(0))
+            self.answer(status, body, headers)
+
+        def faulty(self, status: int, body: bytes, headers: dict[str, str], fault: str, at_once: int) -> None:
+            """Answers with the whole body's length, sends at_once bytes, then trickles the rest or ends the connection."""
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.close_connection = True
+            with contextlib.suppress(OSError):
+                self.wfile.write(body[:at_once])
+                for i in range(at_once, len(body) if fault == "trickle" else 0, 8):
+                    threading.Event().wait(0.005)
+                    self.wfile.write(body[i : i + 8])
 
         def versions(self, bucket: str, query: dict[str, str]) -> None:
             entries = []
@@ -383,6 +417,114 @@ def test_capture_retries_the_streaming_read_of_a_large_object(s3: tuple[FakeS3, 
     assert fake.gets["source", "large"] == 4
 
 
+LARGE = bytes(range(256)) * 1024
+
+
+@pytest.fixture
+def quick_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A connection is judged after 50 ms of waiting, in which the fake store's trickle sends less than 256 KiB/s."""
+    monkeypatch.setattr(object_sets, "RATE_WINDOW", 0.05)
+
+
+def large_source(fake: FakeS3, *faults: tuple[str, int]) -> None:
+    fake.buckets["source"] = {}
+    fake.put("source", "large", LARGE)
+    fake.faults["large"] = list(faults)
+
+
+@pytest.mark.usefixtures("quick_window")
+@pytest.mark.parametrize("fault", ["trickle", "cut"])
+def test_a_streamed_read_goes_on_over_a_new_connection(
+    s3: tuple[FakeS3, str], tmp_path: Path, capsys: pytest.CaptureFixture[str], fault: str
+) -> None:
+    # the writer's read has bytes in the archive already, so the new connection must bring exactly the rest
+    fake, endpoint = s3
+    large_source(fake, (fault, 100_000))
+    store, out = bucket(endpoint, "source"), io.BytesIO()
+    with patch_sleep():
+        object_sets.capture_directory(store, store.current_versions(""), 1, str(tmp_path), out, carryable={}, stage_below=8)
+    with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as archive:
+        member, last = archive.getmembers()
+        assert archive.extractfile(member).read() == LARGE  # type: ignore[union-attr]
+        index = json.loads(archive.extractfile(last).read())  # type: ignore[union-attr]
+    assert index["objects"][0]["sha256"] == hashlib.sha256(LARGE).hexdigest()
+    first, second = fake.ranges
+    assert first is None
+    assert second is not None
+    assert 100_000 <= int(second.removeprefix("bytes=").removesuffix("-")) < len(LARGE)
+    told = capsys.readouterr().err
+    assert "new connection" in told
+    assert "large" not in told
+
+
+@pytest.mark.usefixtures("quick_window")
+@pytest.mark.parametrize("stage_below", [8, object_sets.STAGE_BELOW])
+def test_both_reads_of_a_capture_replace_a_slow_connection(s3: tuple[FakeS3, str], tmp_path: Path, stage_below: int) -> None:
+    fake, endpoint = s3
+    large_source(fake)
+    expected = capture(endpoint, tmp_path, stage_below=stage_below)
+    fake.faults["large"] = [("trickle", 1000)]
+    with patch_sleep():
+        assert capture(endpoint, tmp_path, stage_below=stage_below) == expected
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("quick_window")
+def test_a_capture_whose_every_connection_is_slow_fails_and_names_the_rate(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
+    fake, endpoint = s3
+    large_source(fake, *[("trickle", 0)] * 20)
+    with patch_sleep(), pytest.raises(OSError, match=r"delivered \d+ KiB/s .* less than the 256 KiB/s"):
+        capture(endpoint, tmp_path)
+    assert len(fake.ranges) == object_sets.ATTEMPTS
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("quick_window")
+def test_verify_replaces_a_slow_connection(s3: tuple[FakeS3, str]) -> None:
+    fake, endpoint = s3
+    large_source(fake, ("trickle", 1000))
+    with patch_sleep():
+        size, digest, _ = object_sets.read_back(bucket(endpoint, "source"), "large")
+    assert (size, digest) == (len(LARGE), hashlib.sha256(LARGE).hexdigest())
+    assert len(fake.ranges) == 2
+
+
+def test_a_slow_reader_does_not_make_its_connection_slow(s3: tuple[FakeS3, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    # only the time a read waits for the store counts, not the time its caller takes between two reads
+    monkeypatch.setattr(object_sets, "RATE_WINDOW", 0.2)
+    fake, endpoint = s3
+    large_source(fake)
+    fake.faults["large"] = []
+    with contextlib.closing(bucket(endpoint, "source").read("large")) as body:
+        read = b""
+        while chunk := body.read(16 << 10):
+            read += chunk
+            time.sleep(0.05)
+    assert read == LARGE
+    assert fake.ranges == [None]
+
+
+def test_a_store_that_ignores_the_range_fails_the_read(s3: tuple[FakeS3, str]) -> None:
+    fake, endpoint = s3
+    large_source(fake, ("cut", 1000))
+    fake.ignores_ranges = True
+    with (
+        patch_sleep(),
+        contextlib.closing(bucket(endpoint, "source").read("large")) as body,
+        pytest.raises(object_sets.StepError, match="does not continue"),
+    ):
+        body.read(len(LARGE))
+
+
+def test_an_object_written_over_while_it_is_read_fails_the_read(s3: tuple[FakeS3, str]) -> None:
+    fake, endpoint = s3
+    large_source(fake, ("cut", 1000))
+    with patch_sleep(), contextlib.closing(bucket(endpoint, "source").read("large")) as body:
+        fake.put("source", "large", LARGE[::-1])
+        with pytest.raises(object_sets.StatusError, match="412"):
+            body.read(len(LARGE))
+
+
 def test_verify_retries_a_failed_read(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
     fake, endpoint = s3
     current = source(fake)
@@ -568,7 +710,7 @@ def patch_sleep() -> Iterator[None]:
 
 
 def test_a_failed_read_closes_its_scratch_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A GET the bucket refuses closes the scratch file download opened for it, on every attempt."""
+    """A GET the bucket refuses closes the scratch file download opened for it."""
     opened: list[int] = []
     mkstemp = object_sets.tempfile.mkstemp
 
@@ -586,7 +728,7 @@ def test_a_failed_read_closes_its_scratch_file(tmp_path: Path, monkeypatch: pyte
     entry = {"key": "k", "versionId": "v1", "size": 1, "member": object_sets.member_of("k", "v1")}
     with patch_sleep(), pytest.raises(object_sets.StatusError):
         object_sets.download(store, entry, str(tmp_path), object_sets.STAGE_BELOW)
-    assert len(opened) == object_sets.ATTEMPTS
+    assert len(opened) == 1
     for fd in opened:
         with pytest.raises(OSError, match="Bad file descriptor"):
             os.fstat(fd)
