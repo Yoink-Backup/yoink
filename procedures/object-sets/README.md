@@ -33,6 +33,9 @@ SDK) and reads and writes the buckets through their bindings.
 The `into` steps run on a person's request only: a Restore of `mode` `into` or `beside`. The script never writes over
 an object: the bucket it writes into must be empty.
 
+A read of an object goes on over a new connection, from the byte it reached, when its connection fails or delivers less
+than 256 KiB/s in 60 seconds of waiting for the store. The step fails when five connections in a row do.
+
 The archive holds `index.json` (the bucket, and each object's key, version, size, Last-Modified, metadata and
 SHA-256), then every object in key order. The platform knows no object store and stores the archive like any file:
 the seal cuts it into chunks by its content and reuses the chunks the data set's newest point holds. The same version

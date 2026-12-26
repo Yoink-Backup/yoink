@@ -1,0 +1,1 @@
+- The object-set recipe reads an object on over a new connection when its connection fails partway or delivers less than 256 KiB/s in 60 seconds of waiting, and fails with the measured rate when five connections in a row do.
