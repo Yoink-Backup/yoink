@@ -32,6 +32,10 @@ import (
 // Usage lists the commands against a cluster, for cmd/yoink's usage text.
 const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   evaluate registration against live resource metadata
   status --cluster <cluster> [--namespace <namespace>]  registered DataSets and retained Restores as JSON, including procedure enrollment
+  report --cluster <cluster> [--namespace <namespace>] [--format json|markdown]
+                                                   audit report on every registered data set's protection, control by
+                                                   control; it exits 0 when all hold, 3 when one does not, 4 when data
+                                                   is insufficient
   backup <namespace>/<data set> --cluster <cluster> [--reason <why>]
                                                    start the data set's backup now: a Backup of the procedure-bound data set
   test   <namespace>/<data set> --cluster <cluster> [--reason <why>]
@@ -49,6 +53,8 @@ const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   eval
   <why> is your reason in your words, which the run shows to everyone who may read it; a restore beside or a recover
   needs one. Run a
   command with -h for its options.`
+
+const kubeconfigHelp = "kubeconfig (default: $YOINK_KUBE_DIR/<cluster>.yaml, else $KUBECONFIG or ~/.kube/config with the context $YOINK_KUBE_CONTEXT names with {cluster} replaced, else the context <cluster>)"
 
 // Commands are the names of the commands against a cluster.
 var Commands = []string{"status", "backup", "test", "restore", "stop", "preview-enrollment"}
@@ -83,7 +89,7 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 	fs := flagset.New("yoink "+command, flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	cluster := fs.String("cluster", "", "the cluster")
-	kubeconfig := fs.String("kubeconfig", "", "kubeconfig (default: $YOINK_KUBE_DIR/<cluster>.yaml, else $KUBECONFIG or ~/.kube/config with the context $YOINK_KUBE_CONTEXT names with {cluster} replaced, else the context <cluster>)")
+	kubeconfig := fs.String("kubeconfig", "", kubeconfigHelp)
 	kubeContext := fs.String("context", "", "kubeconfig context")
 	var namespace string
 	var mode, point, requestName, reason, confirm string

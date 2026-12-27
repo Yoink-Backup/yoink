@@ -138,6 +138,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	switch {
+	case args[0] == "report":
+		return cli.Report(ctx, args[1:], stdout, stderr, cli.Cluster, version)
 	case slices.Contains(cli.Commands, args[0]):
 		return cli.Main(ctx, args, stdout, stderr, cli.Cluster)
 	case slices.Contains(serve.Commands, args[0]):
