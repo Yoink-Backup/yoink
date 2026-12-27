@@ -4,6 +4,8 @@
 
 Yoink! is a backup platform for Kubernetes clusters: one program, `yoink`, backs up, copies, tests and restores a
 cluster's databases, buckets, repositories, secrets and other stored data.
+It is written in Go to ship as one static binary, because a restore has to run where nothing of the platform is
+available ([concepts](docs/concepts.md)).
 
 - **Proven by restore tests**: scheduled restore tests run each procedure's restore and verify steps against targets
   that can reach nothing, and leave a dated record.
