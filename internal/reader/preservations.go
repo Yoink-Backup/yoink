@@ -1,7 +1,9 @@
 package reader
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +23,11 @@ import (
 // each copy that is Preserved and whose status.until is not reached, lists what the copy's prefix holds and reads the lock
 // of every object it has not read before. The promise judged is the status's: at least status.objects objects of
 // status.bytes, each locked in compliance mode until status.until.
+//
+// A poll does this last, after everything of the repositories is served, and for at most Reader.PreservationBudget: a
+// large copy or a bucket that hangs must not delay the ages and findings a missing backup is paged from. What it has read
+// by then is kept, and the copy tried longest ago comes first, so that the next polls go on from there and one copy that
+// takes all the time does not keep the others from their turn.
 
 // preservationSeries are the series of the preservations.
 type preservationSeries struct {
@@ -39,6 +46,7 @@ func (s *preservationSeries) register(reg *metrics.Registry) {
 // preservedCopy is what the reader knows of one Preserved preservation's copy.
 type preservedCopy struct {
 	measured time.Time
+	tried    uint64          // when it was last measured or tried to, in preservationState.turn's order
 	listed   bool            // complete and wrong are of a listing
 	complete bool            //
 	wrong    int             // the listed objects whose lock is wrong
@@ -49,6 +57,7 @@ type preservationState struct {
 	items  []v1alpha2.Preservation // the last list
 	listed time.Time
 	copies map[string]*preservedCopy // by UID
+	turn   uint64
 }
 
 // pollPreservations measures the preservations and serves their series. A failed list keeps the last one's series and
@@ -69,6 +78,11 @@ func (r *Reader) pollPreservations(ctx context.Context) {
 	if s.copies == nil {
 		s.copies, s.listed = map[string]*preservedCopy{}, r.Now()
 	}
+	if r.PreservationBudget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.PreservationBudget)
+		defer cancel()
+	}
 	items, err := r.listPreservations(ctx)
 	if err != nil {
 		r.Log.Warn("list preservations failed", "error", err.Error())
@@ -78,6 +92,14 @@ func (r *Reader) pollPreservations(ctx context.Context) {
 	failed, since, complete, wrong, measured := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}
 	labels, failedLabels := map[string]map[string]string{}, map[string]map[string]string{}
 	held := map[string]bool{}
+	type due struct {
+		k      string
+		p      *v1alpha2.Preservation
+		status v1alpha2.PreservationStatus
+		until  time.Time
+		c      *preservedCopy
+	}
+	var copies []due
 	for i := range s.items {
 		p := &s.items[i]
 		k := p.Namespace + "/" + p.Name
@@ -102,15 +124,25 @@ func (r *Reader) pollPreservations(ctx context.Context) {
 				c = &preservedCopy{measured: r.Now(), locks: map[lockID]bool{}}
 				s.copies[string(p.UID)] = c
 			}
-			if err == nil && parseErr == nil {
-				r.measureCopy(ctx, p, status, until, c)
+			if parseErr != nil {
+				until = time.Time{}
 			}
-			measured[k] = float64(c.measured.Unix())
-			if c.listed {
-				complete[k], wrong[k] = boolValue(c.complete), float64(c.wrong)
-			}
+			copies = append(copies, due{k, p, status, until, c})
 		default:
 			since[k] = float64(p.CreationTimestamp.Unix())
+		}
+	}
+	slices.SortStableFunc(copies, func(a, b due) int { return cmp.Compare(a.c.tried, b.c.tried) })
+	for _, d := range copies {
+		// a copy whose turn does not come keeps its place for the next poll
+		if err == nil && !d.until.IsZero() && ctx.Err() == nil {
+			s.turn++
+			d.c.tried = s.turn
+			r.measureCopy(ctx, d.p, d.status, d.until, d.c)
+		}
+		measured[d.k] = float64(d.c.measured.Unix())
+		if d.c.listed {
+			complete[d.k], wrong[d.k] = boolValue(d.c.complete), float64(d.c.wrong)
 		}
 	}
 	for uid := range s.copies {
@@ -202,6 +234,10 @@ func (r *Reader) measureCopy(ctx context.Context, p *v1alpha2.Preservation, stat
 		})
 	}
 	for i := range reads {
+		// what the budget leaves unread stays unread, and the next poll goes on there
+		if ctx.Err() != nil {
+			break
+		}
 		next <- i
 	}
 	close(next)
@@ -211,8 +247,10 @@ func (r *Reader) measureCopy(ctx context.Context, p *v1alpha2.Preservation, stat
 		// a key that may not read retention gets no lock at all, which says nothing about the object's
 		if errs[i] != nil || infos[i].Lock.Mode == "" {
 			if all {
-				var why any = "the answer carries no lock"
-				if errs[i] != nil {
+				var why any = "the answer carries no lock: the key may not read retention, or the object has none"
+				if ctx.Err() != nil {
+					why = "the poll's budget for preserved copies ran out"
+				} else if errs[i] != nil {
 					why = errs[i].Error()
 				}
 				warn("lock check failed", why)

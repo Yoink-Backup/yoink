@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -251,4 +252,114 @@ func TestWithoutAClassTheReaderListsNoPreservation(t *testing.T) {
 	if out := preservationLines(k.poll()); out != "" || lists != 0 {
 		t.Errorf("%d lists, series:\n%s", lists, out)
 	}
+}
+
+// gated is a preservation bucket whose requests wait, before the test lets them through.
+type gated struct {
+	store.Store
+	list func(ctx context.Context, prefix string) error
+	head func(ctx context.Context, key string) error
+}
+
+func (g gated) List(ctx context.Context, prefix string) ([]store.Object, error) {
+	if g.list != nil {
+		if err := g.list(ctx, prefix); err != nil {
+			return nil, err
+		}
+	}
+	return g.Store.List(ctx, prefix)
+}
+
+func (g gated) Head(ctx context.Context, key, version string) (store.Info, error) {
+	if g.head != nil {
+		if err := g.head(ctx, key); err != nil {
+			return store.Info{}, err
+		}
+	}
+	return g.Store.Head(ctx, key, version)
+}
+
+func (k *keeping) gate(g gated) {
+	open := k.r.Open
+	k.r.Open = func(site string, st placement.Store) (store.Store, error) {
+		client, err := open(site, st)
+		g := g
+		g.Store = client
+		return g, err
+	}
+}
+
+func hang(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+
+// A preservation bucket that does not answer holds up nothing of the repositories: they are served before it is read,
+// and the poll gives up on it at its budget.
+func TestAPreservationBucketThatHangsDelaysNoRepository(t *testing.T) {
+	k := preserved(t)
+	k.r.PreservationBudget = time.Second
+	k.poll()
+	k.now = k.now.Add(time.Hour)
+	asked := false
+	k.gate(gated{list: func(ctx context.Context, _ string) error {
+		asked = true
+		current := `yoink_stored_bytes_measured_timestamp_seconds{location="region-a",repository="a-r30"} ` + itoa(k.now.Unix())
+		if out := series(k.reg); !strings.Contains(out, current+"\n") {
+			t.Errorf("the repositories' series are not current while the preservation bucket is read:\n%s", out)
+		}
+		if polled := k.r.Findings().Polled; !polled.Equal(k.now) {
+			t.Errorf("findings of %s while the preservation bucket is read at %s", polled, k.now)
+		}
+		return hang(ctx)
+	}})
+	done := make(chan string)
+	go func() { done <- k.poll() }()
+	select {
+	case out := <-done:
+		has(t, out, "yoink_preservation_complete"+keepLabels+"1",
+			"yoink_preservation_measured_timestamp_seconds"+keepLabels+itoa(k.now.Add(-time.Hour).Unix()))
+	case <-time.After(time.Minute):
+		t.Fatal("the poll waits for the preservation bucket")
+	}
+	if !asked {
+		t.Error("the preservation bucket was not listed")
+	}
+}
+
+// What a poll read before its budget ran out is kept, so the next one goes on from there.
+func TestAMeasurementThatOutlastsThePollsBudgetGoesOnInTheNext(t *testing.T) {
+	k := preserved(t)
+	k.r.PreservationBudget = 2 * time.Second
+	var heads, allowed atomic.Int32
+	allowed.Store(int32(len(keepKeys) - 1))
+	k.gate(gated{head: func(ctx context.Context, _ string) error {
+		heads.Add(1)
+		if allowed.Add(-1) < 0 {
+			return hang(ctx)
+		}
+		return nil
+	}})
+	first := k.now
+	k.poll()
+	k.now = k.now.Add(time.Hour)
+	heads.Store(0)
+	allowed.Store(1)
+	out := k.poll()
+	has(t, out, "yoink_preservation_measured_timestamp_seconds"+keepLabels+itoa(k.now.Unix()))
+	if n := heads.Load(); n != 1 {
+		t.Errorf("the second poll read %d locks, want the one the first did not (first poll at %s)", n, first)
+	}
+}
+
+// A copy whose bucket takes the whole budget does not keep the others from their turn.
+func TestACopyThatTakesTheWholeBudgetDoesNotStarveTheOthers(t *testing.T) {
+	k := preserved(t, preservationObject("hang", "Preserved"))
+	k.r.PreservationBudget = time.Second
+	k.gate(gated{list: func(ctx context.Context, prefix string) error {
+		if strings.Contains(prefix, "uid-hang") {
+			return hang(ctx)
+		}
+		return nil
+	}})
+	k.poll()
+	k.now = k.now.Add(time.Hour)
+	has(t, k.poll(), "yoink_preservation_measured_timestamp_seconds"+keepLabels+itoa(k.now.Unix()))
 }

@@ -187,7 +187,9 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	reg := &metrics.Registry{}
 	r := &reader.Reader{Platform: p, Tolerance: *tolerance, Now: time.Now, Log: log, CopyBudget: time.Duration(p.CopyBudgetSeconds) * time.Second,
-		Open: openStore(*keyDir), PreservationAPI: dyn}
+		Open: openStore(*keyDir), PreservationAPI: dyn,
+		// half the interval, so a slow preservation bucket starts the next poll of the repositories at most that late
+		PreservationBudget: *every / 2}
 	r.Register(reg)
 	// the controller reads the findings for the DataSets' locations and lock condition
 	if err := metricsServer(ctx, *listen, reg, log, map[string]http.Handler{api.FindingsPath: r.Handler()}); err != nil {

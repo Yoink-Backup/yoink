@@ -93,6 +93,8 @@ type Reader struct {
 	// PreservationAPI lists the Preservations where the placement declares a preservation class (preservations.go);
 	// their buckets are opened with Open. Nil measures none
 	PreservationAPI dynamic.Interface
+	// PreservationBudget is how long a poll measures preserved copies at most, after everything else; 0 is no bound
+	PreservationBudget time.Duration
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
@@ -386,7 +388,6 @@ func (r *Reader) Poll(ctx context.Context) {
 	}
 	r.read = nil
 	r.external = r.pollSources(ctx)
-	r.pollPreservations(ctx)
 	r.keepFindings(newestValues, newestRuns, wrongCounts, unread, unlisted, latest, r.serveSizes(sizes, measured))
 	r.serveRestores()
 	if r.newest != nil {
@@ -436,6 +437,7 @@ func (r *Reader) Poll(ctx context.Context) {
 		r.interval.Replace(intervalValues, intervalLabels)
 		r.wrong.Replace(wrongCounts, wrongLabels)
 	}
+	r.pollPreservations(ctx) // last: see preservations.go
 }
 
 // servePlans serves, for each data set with a newest point, where the plan of its tier keeps copies and how far the

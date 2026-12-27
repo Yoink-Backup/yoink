@@ -299,7 +299,7 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "The preserved copy {{`{{ $labels.namespace }}`}}/{{`{{ $labels.preservation }}`}} has not been measured for three hours"
-            description: "The age reader could not list its prefix or read the locks of its objects, so nothing checks the copy. The reader's log names the failure: its key needs ListBucket, GetObject and GetObjectRetention on the preservation bucket, and the plan must still declare a class with that bucket. An object nobody can repair is removed with kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}} (ClusterRole yoink-preservation-remover)."
+            description: "The age reader could not list its prefix or read the locks of its objects, so nothing checks the copy. The reader's log names the failure: its key needs ListBucket, GetObject and GetObjectRetention on the preservation bucket, and the plan must still declare a class with that bucket. An object with no lock at all reads the same as a missing GetObjectRetention right: HEAD the objects under the copy's prefix with a key that may read retention; one whose answer carries no lock is unprotected, so preserve the point again while it is retained. An object nobody can repair is removed with kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}} (ClusterRole yoink-preservation-remover)."
         - alert: YoinkPreservationsNotListed
           expr: time() - max(yoink_preservations_listed_timestamp_seconds) > 3 * 3600
           for: 15m

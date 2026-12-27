@@ -196,12 +196,15 @@ reaches another series or the findings. Without a declared class the reader list
 | `yoink_preservation_measured_timestamp_seconds` | When the copy was last listed with every lock known; the reader's first sight of it before that |
 | `yoink_preservations_listed_timestamp_seconds` | When the `Preservation` objects were last listed |
 
+- A poll reads preserved copies last, after it has served everything of the repositories, and for at most half of
+  `--every`. What it read by then is kept, and the next poll goes on with the copy tried longest ago.
 - A copy is measured while it is `Preserved` and `status.until` is not reached. Then its series end, so its expiry is no
   finding.
 - The lock is judged against `status.until`, not against the class's current days, so a class that is changed later
   leaves older copies as they were promised.
 - A list of the `Preservation` objects that fails keeps the series as they were, and their times age.
-- A lock that cannot be read, or an answer without one, is not a wrong lock: the copy counts as not measured.
+- A lock that cannot be read, or an answer without one, is not a wrong lock: the copy counts as not measured. An object
+  that carries no lock at all answers like a key without `GetObjectRetention`.
 - A poll lists each copy's prefix once and reads the lock of an object once per run of the reader, 16 at a time. A
   lock it could not read is tried again at every poll. It holds about 40 bytes per preserved object.
 
