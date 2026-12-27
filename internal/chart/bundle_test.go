@@ -125,10 +125,10 @@ func TestTheExternalPointsAlertOnAFailedListingADisabledScheduleAndEarlyRemovals
 func TestTheRestoreTestsAlertWhenOneFailsOrStopsArriving(t *testing.T) {
 	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-restore-tests"))
 	for _, want := range []string{
-		"YoinkRestoreTestFailed", `min by (dataset, tier) (yoink_restore_passed{type=\"drill\"}) == 0`,
-		"YoinkRestoreTestMissing", `time() - max by (dataset) (yoink_restore_timestamp_seconds{type=\"drill\"})`,
-		"on (dataset) group_left (tier)", "yoink_restore_test_interval_seconds + clamp_min(0.25 * yoink_restore_test_interval_seconds, 3600)",
-		"YoinkRestoreTestNeverFinished", `unless on (dataset) max by (dataset) (yoink_restore_timestamp_seconds{type=\"drill\"})`,
+		"YoinkRestoreTestFailed", `min by (dataset, tier, select) (yoink_restore_passed{type=\"drill\"}) == 0`,
+		"YoinkRestoreTestMissing", `time() - max by (dataset, select) (yoink_restore_timestamp_seconds{type=\"drill\"})`,
+		"on (dataset, select) group_left (tier)", "yoink_restore_test_interval_seconds + clamp_min(0.25 * yoink_restore_test_interval_seconds, 3600)",
+		"YoinkRestoreTestNeverFinished", `unless on (dataset, select) max by (dataset, select) (yoink_restore_timestamp_seconds{type=\"drill\"})`,
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the restore tests' rules lack %s: %s", want, rules)

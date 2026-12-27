@@ -139,7 +139,8 @@ spec:
 # Restore tests, from the record the coordinator writes of every Restore before it reports its end and the age reader
 # serves (yoink_restore_*, type="drill"). A restore test that stops arriving alerts as one that fails does: the newest
 # finished one may be as old as the cadence of the tier rule the scheduler runs for the data set
-# (yoink_restore_test_interval_seconds) and a margin of a quarter of it, at least an hour, for the test's own run.
+# (yoink_restore_test_interval_seconds) and a margin of a quarter of it, at least an hour, for the test's own run. A rule
+# that selects more than the newest point has series of its own (label select), which each rule here judges apart.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -149,30 +150,30 @@ spec:
     - name: yoink-restore-tests
       rules:
         - alert: YoinkRestoreTestFailed
-          expr: min by (dataset, tier) (yoink_restore_passed{type="drill"}) == 0
+          expr: min by (dataset, tier, select) (yoink_restore_passed{type="drill"}) == 0
           labels: {severity: warning}
           annotations:
-            summary: "The newest restore test of {{`{{ $labels.dataset }}`}} did not pass"
-            description: "The data set's newest finished restore test failed or was stopped, so its newest point is not shown to restore. The DataSet's status.restores names the Restore, whose status says which step failed and why; the console's Runs show its steps and their logs. The alert ends with the next restore test that passes."
+            summary: "The newest restore test of {{`{{ $labels.dataset }}{{ with $labels.select }}, {{ . }} point,{{ end }}`}} did not pass"
+            description: "The data set's newest finished restore test failed or was stopped, so the point it selects (label select; the newest point without one) is not shown to restore. The DataSet's status.restores names the Restore, whose status says which step failed and why; the console's Runs show its steps and their logs. The alert ends with the next restore test that passes."
         - alert: YoinkRestoreTestMissing
           expr: |-
-            time() - max by (dataset) (yoink_restore_timestamp_seconds{type="drill"})
-              > on (dataset) group_left (tier)
-            max by (dataset, tier) (yoink_restore_test_interval_seconds + clamp_min(0.25 * yoink_restore_test_interval_seconds, 3600))
+            time() - max by (dataset, select) (yoink_restore_timestamp_seconds{type="drill"})
+              > on (dataset, select) group_left (tier)
+            max by (dataset, tier, select) (yoink_restore_test_interval_seconds + clamp_min(0.25 * yoink_restore_test_interval_seconds, 3600))
           for: 15m
           labels: {severity: warning}
           annotations:
-            summary: "No restore test of {{`{{ $labels.dataset }}`}} finished within the cadence of tier {{`{{ $labels.tier }}`}}"
-            description: "The data set's newest finished restore test ended {{`{{ $value | humanizeDuration }}`}} ago, longer than its tier's rule allows with its margin: restore tests stopped arriving, or one runs far longer than before. The DataSet's status says when the next is due (nextRestoreTest) and whether the cluster refused to create it (refusedRestoreTest); the leading coordinator's log names a failed schedule pass."
+            summary: "No restore test of {{`{{ $labels.dataset }}{{ with $labels.select }}, {{ . }} point,{{ end }}`}} finished within the cadence of tier {{`{{ $labels.tier }}`}}"
+            description: "The data set's newest finished restore test ended {{`{{ $value | humanizeDuration }}`}} ago, longer than its tier's rule allows with its margin: restore tests stopped arriving, or one runs far longer than before. The DataSet's status says when the next is due (nextRestoreTest) and whether the cluster refused to create it (refusedRestoreTest) or no point qualifies (unavailableRestoreTests); the leading coordinator's log names a failed schedule pass."
         - alert: YoinkRestoreTestNeverFinished
           expr: |-
-            max by (dataset, tier) (yoink_restore_test_interval_seconds)
-              unless on (dataset) max by (dataset) (yoink_restore_timestamp_seconds{type="drill"})
+            max by (dataset, tier, select) (yoink_restore_test_interval_seconds)
+              unless on (dataset, select) max by (dataset, select) (yoink_restore_timestamp_seconds{type="drill"})
           for: 1d
           labels: {severity: warning}
           annotations:
-            summary: "No restore test of {{`{{ $labels.dataset }}`}} has finished yet"
-            description: "A rule of tier {{`{{ $labels.tier }}`}} tests the data set's restores, and its first restore test is created as soon as it has a point, but none has finished for a day. The DataSet's status says whether the cluster refused to create it (refusedRestoreTest); the console's Runs show a restore test that is still running."
+            summary: "No restore test of {{`{{ $labels.dataset }}{{ with $labels.select }}, {{ . }} point,{{ end }}`}} has finished yet"
+            description: "A rule of tier {{`{{ $labels.tier }}`}} tests the data set's restores, and its first restore test is created as soon as it has a point, but none has finished for a day. The DataSet's status says whether the cluster refused to create it (refusedRestoreTest) or no point qualifies (unavailableRestoreTests); the console's Runs show a restore test that is still running."
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

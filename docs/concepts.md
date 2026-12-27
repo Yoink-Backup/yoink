@@ -213,7 +213,7 @@ A **Restore** asks for one point of one DataSet, in one mode:
 | `recover` | Overwrites the data set's own store with a chosen point, after a final point of what it holds and a restore test of the chosen one; only for kinds whose procedure declares `recover`, on a person's request with a reason |
 
 A **restore test** is a Restore in mode `drill`. The coordinator schedules restore tests from the tier's
-`restoreTests` rules, and a person can ask for one. Either way these steps follow:
+`restoreTests` rules, of the newest, the oldest or a random kept point, and a person can ask for one. Either way these steps follow:
 
 1. The coordinator fetches the point (`yoink-fetch`).
 2. The coordinator runs the procedure's `prepare` steps.

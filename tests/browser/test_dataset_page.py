@@ -117,7 +117,8 @@ def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Con
     tests.get_by_text("Schedule details", exact=True).click()
     expect(tests.locator(".why")).to_be_visible()
     expect(tests.locator("dd").nth(1).locator(".why")).to_have_text(
-        "Why then: tier T2 tests a restore of the newest point every day, at fixed slots counted from midnight UTC."
+        "Why then: tier T2 tests a restore of the newest point every day and the oldest kept point every 7 days, at fixed "
+        "slots counted from midnight UTC."
     )
     # the page explains itself where each thing is: it has no block of questions and answers
     expect(page.locator("main").get_by_role("complementary")).to_have_count(0)

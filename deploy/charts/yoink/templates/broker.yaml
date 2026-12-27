@@ -85,6 +85,11 @@ spec:
             - {{ printf "--site=%s" $capture.name | quote }}
             {{- include "yoink.brokerStoreFlags" (dict "root" $) | nindent 12 }}
             - {{ printf "--backup-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .pointsClass)) | quote }}
+            # how long a point surely stays kept, for the restore tests that pick an older one: the points store's lock, and
+            # no longer than the objects store's lock of the objects a point reuses (30 days less than its own)
+            {{- $locks := dict }}
+            {{- range $capture.stores }}{{ $_ := set $locks .class (int .days) }}{{ end }}
+            - {{ printf "--backup-lock-days=%d" (max 0 (min (int (get $locks .pointsClass)) (sub (int (get $locks $.Values.storageCatalog.objectsClass)) 30))) | quote }}
             - {{ printf "--record-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .recordsClass)) | quote }}
             - {{ printf "--object-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" $.Values.storageCatalog.objectsClass)) | quote }}
             {{- range $recipients }}

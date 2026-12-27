@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
@@ -199,7 +200,7 @@ func (v dataSetPage) Every() string { return every(v.Tier.CaptureEvery) }
 // testRule is a tier's restore-test rule as the summary states it.
 type testRule struct {
 	Every, Points string
-	// Runs says whether the coordinator runs the rule: it tests only the newest point yet.
+	// Runs says whether the coordinator runs the rule: whether it knows the selection.
 	Runs bool
 }
 
@@ -216,7 +217,7 @@ func (v dataSetPage) TestRules() []testRule {
 	var rules []testRule
 	for _, rule := range v.Tier.RestoreTests {
 		for _, sel := range rule.Select {
-			rules = append(rules, testRule{every(rule.Every), selection(sel), sel == "latest"})
+			rules = append(rules, testRule{every(rule.Every), selection(sel), runnableSelection(sel)})
 		}
 	}
 	return rules
@@ -230,7 +231,7 @@ func (v dataSetPage) NextTest() *meta.Time {
 	}
 	var soonest *meta.Time
 	for _, rule := range v.Tier.RestoreTests {
-		if slices.Contains(rule.Select, "latest") {
+		if slices.ContainsFunc(rule.Select, runnableSelection) {
 			if next := nextSlot(time.Now(), rule.Every); soonest == nil || next.Before(soonest) {
 				soonest = next
 			}
@@ -371,9 +372,14 @@ func dataSetPageOf(ctx context.Context, s Status, here place, name, tab string, 
 	return v, true
 }
 
+// selectionWords are the selections of restore-test rules the coordinator runs, in words.
+var selectionWords = map[string]string{api.SelectLatest: "the newest point", api.SelectOldest: "the oldest kept point", api.SelectRandom: "a random kept point"}
+
+func runnableSelection(sel string) bool { return selectionWords[sel] != "" }
+
 // selection is the points a restore-test rule's selection tests, in words.
 func selection(sel string) string {
-	if words, ok := map[string]string{"latest": "the newest point", "oldest": "the oldest kept point"}[sel]; ok {
+	if words, ok := selectionWords[sel]; ok {
 		return words
 	}
 	return "the points “" + sel + "” selects"

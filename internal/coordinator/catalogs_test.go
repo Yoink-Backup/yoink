@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -88,5 +89,21 @@ func TestAnOversizedAnswerIsRefusedAndNotCut(t *testing.T) {
 	c := BrokerCatalogs{URL: srv.URL, TokenFile: file, HTTP: srv.Client()}
 	if _, err := c.PointCatalog(t.Context(), "shop", "orders", "sha256:x"); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("an oversized answer must be refused as such: %v", err)
+	}
+}
+
+// A point the broker says it cannot read is an error that carries the broker's words alone, for the DataSet's status.
+func TestAPointTheBrokerCannotReadIsNamed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(broker.PickAnswer{Failed: "the manifest of the point of run r cannot be read"})
+	}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(file, []byte("t"), 0o600)
+	c := BrokerCatalogs{URL: srv.URL, TokenFile: file, HTTP: srv.Client()}
+	point, why, err := c.PickPoint(t.Context(), "shop", "orders", "oldest", "s", time.Now())
+	var unreadable UnreadablePoint
+	if point != "" || why != "" || !errors.As(err, &unreadable) || string(unreadable) != "the manifest of the point of run r cannot be read" {
+		t.Fatalf("%q %q %v", point, why, err)
 	}
 }

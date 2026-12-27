@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
@@ -75,6 +76,26 @@ func (b BrokerCatalogs) Chain(ctx context.Context, namespace, dataSet, point str
 	}
 	var answer broker.ChainAnswer
 	return answer, json.Unmarshal(raw, &answer)
+}
+
+// PickPoint has the broker pick a data set's oldest kept point or one by chance (broker.PickRequest); "" with why when
+// no point qualifies.
+func (b BrokerCatalogs) PickPoint(ctx context.Context, namespace, dataSet, selection, seed string, before time.Time) (string, string, error) {
+	raw, err := b.post(ctx, "/v1/pick", broker.PickRequest{Namespace: namespace, DataSet: dataSet, Select: selection, Seed: seed, Before: before}, 4<<10)
+	if err != nil {
+		return "", "", err
+	}
+	var answer broker.PickAnswer
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return "", "", err
+	}
+	if answer.Failed != "" {
+		return "", "", UnreadablePoint(answer.Failed)
+	}
+	if !strings.HasPrefix(answer.Point, "sha256:") && answer.Why == "" {
+		return "", "", fmt.Errorf("the broker answered with no point")
+	}
+	return answer.Point, answer.Why, nil
 }
 
 // post sends one request to the broker with the coordinator's token and returns its answer of at most limit bytes.

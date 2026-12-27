@@ -24,7 +24,7 @@ whoever operates or reviews the platform.
    ServiceAccounts for the three requests that name them.
 4. A caller sends a request again for up to five minutes while the broker refuses connections or answers 503, as
    during a rollout. A request that only reads or grants (`read`, `objects`, `upload`, `uploads`, `written`, `catalog`,
-   `chain`) is also sent again when it gets no answer or its connection breaks, since repeating it changes nothing.
+   `chain`, `pick`) is also sent again when it gets no answer or its connection breaks, since repeating it changes nothing.
    A run's `begin` is not.
 
 The broker keeps a token's review and its own verdict on a seal's run or a fetch's point for 30 seconds (a refusal not
@@ -43,6 +43,7 @@ at all), so it does not ask the API server for each grant of a seal or a fetch t
 | `POST /v1/objects` | A fetch | For the point the fetch's open `Restore` names: a presigned GET, by version, per part of each chunk and object the point references in the objects repository (`--object-bucket`), at most 500 parts a request, and the namespace's key. The broker keeps the references it read from the manifests of the last 4 points it was asked about, each for 5 minutes after its last use, so a fetch's many requests read the manifest once; each request still checks the open `Restore` and the import |
 | `POST /v1/catalog` | The coordinator's ServiceAccount only | A procedure point's frozen catalog, the declarations its restore steps run from, before anything is decrypted |
 | `POST /v1/chain` | The coordinator's ServiceAccount only | A chained data set's links around a point, read from the manifests alone ([procedure runs](procedure-runs.md)) |
+| `POST /v1/pick` | The coordinator's ServiceAccount only | The name of a data set's oldest or a random kept point, for a scheduled [restore test](procedure-runs.md#which-point-a-restore-test-restores) |
 | `POST /v1/download` | The archive API's ServiceAccount only, on behalf of the person the API server authenticated | A range of at most 64 MiB of a point's file, or of the tar of all its files, in plaintext, once a SubjectAccessReview finds that the person may get `recoverypoints/download` of the point. The broker records every download it serves as an Event on the DataSet ([downloads](archive-api.md#downloads)) |
 
 The broker signs nothing for the second region.

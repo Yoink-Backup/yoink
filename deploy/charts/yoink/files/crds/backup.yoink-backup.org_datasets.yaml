@@ -853,11 +853,39 @@ spec:
                 - message
                 - slot
                 type: object
+              restoreTestCadences:
+                description: |-
+                  How often each selection of the tier's restore-test rules is tested, the shortest cadence of each, where they
+                  select more than the newest point; unset otherwise.
+                items:
+                  description: DataSetRestoreTestCadence is how often the tier's rules
+                    test one selection of a data set's points.
+                  properties:
+                    every:
+                      description: The rules' cadence as the tier names it.
+                      maxLength: 16
+                      type: string
+                    select:
+                      description: 'The selection: latest, oldest or random.'
+                      maxLength: 32
+                      type: string
+                    tier:
+                      description: The tier.
+                      maxLength: 253
+                      type: string
+                  required:
+                  - every
+                  - select
+                  - tier
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-type: atomic
               restores:
                 description: |-
                   The newest finished restores of the data set, oldest first: restore tests and restores a person asked for,
                   with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside
-                  the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They
+                  the newest 10 it keeps the newest restore test, of each selection, and the newest restore of a person when they are older. They
                   stay when their Restores are deleted; the journal keeps the full records.
                 items:
                   description: |-
@@ -930,6 +958,16 @@ spec:
                       description: How long it took, from its request to its end.
                       format: int64
                       type: integer
+                    selects:
+                      description: |-
+                        What a scheduled restore test selected, where that was more than the newest point: latest, oldest or random;
+                        several where they came to the same point.
+                      items:
+                        maxLength: 32
+                        type: string
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-type: atomic
                     tier:
                       description: 'The tier whose recovery targets it is held to:
                         the rule''s of a scheduled restore test, else the data set''s.'
@@ -945,7 +983,7 @@ spec:
                   - phase
                   - restore
                   type: object
-                maxItems: 12
+                maxItems: 15
                 type: array
                 x-kubernetes-list-type: atomic
               skippedSlot:
@@ -1125,6 +1163,38 @@ spec:
                   passes first.
                 format: date-time
                 type: string
+              unavailableRestoreTests:
+                description: The selections of the tier's restore-test rules that
+                  cannot be tested now, and why.
+                items:
+                  description: DataSetUnavailableRestoreTest is a selection of a tier's
+                    restore-test rule that cannot be tested now.
+                  properties:
+                    message:
+                      description: Why, in words.
+                      maxLength: 1024
+                      type: string
+                    reason:
+                      description: NoEligiblePoint, PickFailed or UnsupportedSelection.
+                      maxLength: 32
+                      type: string
+                    rule:
+                      description: The tier's rule, from 1.
+                      format: int64
+                      type: integer
+                    select:
+                      description: The selection.
+                      maxLength: 32
+                      type: string
+                  required:
+                  - message
+                  - reason
+                  - rule
+                  - select
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: atomic
               waitingSlot:
                 description: |-
                   A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot

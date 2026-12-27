@@ -94,9 +94,11 @@ type BackupTierRestoreTest struct {
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
 	// +required
 	Every string `json:"every,omitempty"`
-	// Which points each run restores: the latest, the oldest retained, or both.
+	// Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random
+	// one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the
+	// other, and selections that come to the same point are tested once.
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=3
 	// +listType=set
 	// +required
 	Select []BackupTierRestoreTestSelectItem `json:"select,omitempty"`
@@ -104,7 +106,7 @@ type BackupTierRestoreTest struct {
 
 // ---
 // BackupTierRestoreTestSelectItem is a part of the BackupTier schema.
-// +kubebuilder:validation:Enum="latest";"oldest"
+// +kubebuilder:validation:Enum="latest";"oldest";"random"
 type BackupTierRestoreTestSelectItem string
 
 func init() {

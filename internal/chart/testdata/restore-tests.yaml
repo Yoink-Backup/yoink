@@ -51,3 +51,72 @@ tests:
         alertname: YoinkRestoreTestNeverFinished
         exp_alerts:
           - exp_labels: {dataset: shop/carts, tier: t1, severity: warning}
+  # a tier whose rules select more than the newest point: the reader serves each selection apart, with a select label
+  - interval: 1m
+    input_series:
+      # the tests of the newest point pass and keep arriving; the random ones failed
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/orders", tier="t1"}'
+        values: '3600x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/orders", tier="t1", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_passed{dataset="shop/orders", tier="t1", type="drill"}'
+        values: '1x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/orders", tier="t1", select="random"}'
+        values: '604800x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/orders", tier="t1", select="random", type="drill"}'
+        values: '0x3600'
+      - series: 'yoink_restore_passed{dataset="shop/orders", tier="t1", select="random", type="drill"}'
+        values: '0x3600'
+      # the tests of the newest point keep arriving; the daily random ones stopped
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/carts", tier="t1"}'
+        values: '3600x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/carts", tier="t1", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/carts", tier="t1", select="random"}'
+        values: '86400x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/carts", tier="t1", select="random", type="drill"}'
+        values: '0x3600'
+      # the tests of the newest point finished; no random one ever did
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/users", tier="t1"}'
+        values: '3600x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/users", tier="t1", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/users", tier="t1", select="random"}'
+        values: '86400x3600'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: YoinkRestoreTestFailed
+        exp_alerts:
+          - exp_labels: {dataset: shop/orders, tier: t1, select: random, severity: warning}
+      - eval_time: 31h
+        alertname: YoinkRestoreTestMissing
+        exp_alerts:
+          - exp_labels: {dataset: shop/carts, tier: t1, select: random, severity: warning}
+      - eval_time: 25h
+        alertname: YoinkRestoreTestNeverFinished
+        exp_alerts:
+          - exp_labels: {dataset: shop/users, tier: t1, select: random, severity: warning}
+  # latest passes while oldest fails, and latest arrives while oldest is missing
+  - interval: 1m
+    input_series:
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/audit", tier="t1"}'
+        values: '86400x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/audit", tier="t1", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_passed{dataset="shop/audit", tier="t1", type="drill"}'
+        values: '1x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/audit", tier="t1", select="oldest"}'
+        values: '86400x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/audit", tier="t1", select="oldest", type="drill"}'
+        values: '0x3600'
+      - series: 'yoink_restore_passed{dataset="shop/audit", tier="t1", select="oldest", type="drill"}'
+        values: '0x3600'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: YoinkRestoreTestFailed
+        exp_alerts:
+          - exp_labels: {dataset: shop/audit, tier: t1, select: oldest, severity: warning}
+      - eval_time: 31h
+        alertname: YoinkRestoreTestMissing
+        exp_alerts:
+          - exp_labels: {dataset: shop/audit, tier: t1, select: oldest, severity: warning}

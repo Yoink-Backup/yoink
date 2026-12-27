@@ -63,9 +63,12 @@ The request: the data set, the point, the mode and target, who asked for it and 
 | `spec.replacementCheck.which` | string | Whether the point is the oldest or the newest retained one of what is replaced. Required. One of `oldest`, `newest`. |
 | `spec.requestedBy` | string | The earlier engine's store request's requester, kept on its retained Restores only. A procedure Restore records its requester in authorization. |
 | `spec.schedule` | object | A scheduled restore test's: the tier rule that started it, which the coordinator's scheduler records and records the slot, the tier, the rule's number in its restoreTests (from 1), its cadence as the tier names it and the points it selects. |
+| `spec.schedule.covers` | list of object | The other selections the test stands for, having come to the same point. |
+| `spec.schedule.covers[].select` | string | The selection. Required. |
+| `spec.schedule.covers[].slot` | string (date-time) | The slot's start. Required. |
 | `spec.schedule.every` | string | The rule's cadence as the tier names it. Required. |
 | `spec.schedule.rule` | integer | The rule's number in the tier's restoreTests, from 1. Required. |
-| `spec.schedule.select` | string | Which point the rule selected: latest or oldest. Required. |
+| `spec.schedule.select` | string | Which point the rule selected: latest, oldest or random. Required. |
 | `spec.schedule.slot` | string (date-time) | The slot's start. Required. |
 | `spec.schedule.tier` | string | The tier. Required. |
 | `spec.stop` | object | A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes what the run made and records the run as Stopped by them. requestedBy is the person as the API server authenticated them; admission stamps it and refuses another. |

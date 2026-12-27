@@ -317,6 +317,8 @@ type restoreSummary struct {
 	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
 	Released       string `json:"released,omitempty"`
 	Unreleased     string `json:"unreleased,omitempty"`
+	// Selects are what a scheduled restore test selected, where that is more than the newest point.
+	Selects []string `json:"selects,omitempty"`
 }
 
 // checkReplacement is the Check of a replacement check's record.
@@ -324,23 +326,57 @@ const checkReplacement = "replacement"
 
 // shownRecords are the records a DataSet's status shows, oldest first: the newest shownRestores and, when they are
 // older than those, the newest restore test, the newest restore a person asked for and the newest replacement check,
-// so the status always says how each of the three last went.
+// so the status always says how each of the three last went; a restore test of each other selection than the newest
+// point counts as a kind of its own.
 func shownRecords(records []RestoreRecord) []RestoreRecord {
 	from := max(0, len(records)-shownRestores)
-	shown := slices.Clone(records[from:])
-	for _, kind := range []string{"restore", "drill", checkReplacement} {
-		is := func(rec RestoreRecord) bool { return recordKind(rec) == kind }
-		if slices.ContainsFunc(shown, is) {
+	var kept []int // of the records older than the newest
+	for _, kind := range []string{"restore", "drill", checkReplacement, "drill/" + api.SelectOldest, "drill/" + api.SelectRandom} {
+		is := func(rec RestoreRecord) bool {
+			selections := recordSelections(rec)
+			if selection, ok := strings.CutPrefix(kind, "drill/"); ok {
+				return recordKind(rec) == "drill" && slices.Contains(selections, selection)
+			}
+			return recordKind(rec) == kind && (selections == nil || slices.Contains(selections, api.SelectLatest))
+		}
+		if slices.ContainsFunc(records[from:], is) {
 			continue
 		}
 		for i := from - 1; i >= 0; i-- {
 			if is(records[i]) {
-				shown = append([]RestoreRecord{records[i]}, shown...)
+				kept = append(kept, i)
 				break
 			}
 		}
 	}
-	return shown
+	slices.Sort(kept)
+	var shown []RestoreRecord
+	for _, i := range slices.Compact(kept) {
+		shown = append(shown, records[i])
+	}
+	return append(shown, records[from:]...)
+}
+
+// recordSelections are what a scheduled restore test selected, itself and what it covers, where that is more than the
+// newest point; nil otherwise: a test of the newest point, a person's, a change test and a replacement check are all of
+// the plain series. Only the scheduler records a select, so covers without one say nothing.
+func recordSelections(rec RestoreRecord) []string {
+	selection, _ := rec.Schedule["select"].(string)
+	if selection == "" || recordKind(rec) != "drill" {
+		return nil
+	}
+	out := []string{selection}
+	covers, _ := rec.Schedule["covers"].([]any)
+	for _, c := range covers {
+		m, _ := c.(map[string]any)
+		if covered, _ := m["select"].(string); covered != "" && !slices.Contains(out, covered) {
+			out = append(out, covered)
+		}
+	}
+	if len(out) == 1 && selection == api.SelectLatest {
+		return nil
+	}
+	return out
 }
 
 // recordKind is what the reader's restore series call a record: a replacement check, a restore test (`drill`) or a
@@ -357,7 +393,7 @@ func recordKind(rec RestoreRecord) string {
 
 func summaryOf(rec RestoreRecord) restoreSummary {
 	s := restoreSummary{Restore: rec.Restore, Mode: rec.Mode, Check: rec.Check, Class: rec.Class, RequestedBy: rec.RequestedBy, Reason: rec.Reason, Tier: rec.Tier, Finished: rec.Finished,
-		Phase: rec.Phase, Point: rec.Point}
+		Phase: rec.Phase, Point: rec.Point, Selects: recordSelections(rec)}
 	if len(s.Reason) > maxReason {
 		s.Reason = s.Reason[:maxReason]
 	}

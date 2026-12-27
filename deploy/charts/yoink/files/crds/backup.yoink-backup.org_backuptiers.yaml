@@ -137,14 +137,17 @@ spec:
                           pattern: ^[1-9][0-9]{0,5}(m|h|d)$
                           type: string
                         select:
-                          description: 'Which points each run restores: the latest,
-                            the oldest retained, or both.'
+                          description: |-
+                            Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random
+                            one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the
+                            other, and selections that come to the same point are tested once.
                           items:
                             enum:
                             - latest
                             - oldest
+                            - random
                             type: string
-                          maxItems: 2
+                          maxItems: 3
                           minItems: 1
                           type: array
                           x-kubernetes-list-type: set
@@ -206,14 +209,17 @@ spec:
                       pattern: ^[1-9][0-9]{0,5}(m|h|d)$
                       type: string
                     select:
-                      description: 'Which points each run restores: the latest, the
-                        oldest retained, or both.'
+                      description: |-
+                        Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random
+                        one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the
+                        other, and selections that come to the same point are tested once.
                       items:
                         enum:
                         - latest
                         - oldest
+                        - random
                         type: string
-                      maxItems: 2
+                      maxItems: 3
                       minItems: 1
                       type: array
                       x-kubernetes-list-type: set
