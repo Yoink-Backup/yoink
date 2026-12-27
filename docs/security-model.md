@@ -40,6 +40,9 @@ The broker signs for one object only while a run needs it:
 - **Uploads** only for a seal of a `Backup` that finished its capture.
 - **Reads** only while an unfinished `Restore` names the point.
 
+For a scheduled restore test of an older point the broker also names one of a data set's points to the coordinator,
+from the capture site's listing and manifests. It grants and decrypts nothing with that answer.
+
 Whoever reads a repository without a key learns little from it:
 
 - The manifest holds no data and no secret, only sizes and SHA-256 digests.

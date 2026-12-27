@@ -111,6 +111,18 @@ type Evidence struct {
 	CopyBudgetSeconds int64                `json:"copyBudgetSeconds,omitempty"`
 	CopyBudgetSource  string               `json:"copyBudgetSource,omitempty"`
 	RestoreTest       *RestoreTestEvidence `json:"restoreTest,omitempty"`
+	// Selections is each point selection's restore test, where the tier tests more than the newest point; RestoreTest
+	// and LimitSeconds are then those of the selection that decides the control.
+	Selections []SelectionEvidence `json:"restoreTestSelections,omitempty"`
+}
+
+// SelectionEvidence is how the restore test of one point selection ended.
+type SelectionEvidence struct {
+	Select       string               `json:"select"`
+	Status       Status               `json:"status"`
+	Reason       string               `json:"reason"`
+	LimitSeconds int64                `json:"limitSeconds,omitempty"`
+	RestoreTest  *RestoreTestEvidence `json:"restoreTest,omitempty"`
 }
 
 // Point is a recovery point: its ID, when it was taken and how old that was at the report.

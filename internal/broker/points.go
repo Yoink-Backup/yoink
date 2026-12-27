@@ -122,7 +122,7 @@ func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
 }
 
 // coordinatorOnly serves one request of the coordinator's ServiceAccount (Config.Coordinator), and nobody else's.
-func coordinatorOnly[Out any](s *Server, w http.ResponseWriter, r *http.Request, grant string, f func(context.Context, CatalogRequest) (Out, error)) {
+func coordinatorOnly[In, Out any](s *Server, w http.ResponseWriter, r *http.Request, grant string, f func(context.Context, In) (Out, error)) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
 		http.Error(w, "no bearer token", http.StatusUnauthorized)
@@ -140,7 +140,7 @@ func coordinatorOnly[Out any](s *Server, w http.ResponseWriter, r *http.Request,
 		http.Error(w, namespace+"/"+account+" is not the coordinator", http.StatusForbidden)
 		return
 	}
-	var in CatalogRequest
+	var in In
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		http.Error(w, "the request is no point request", http.StatusBadRequest)
 		return

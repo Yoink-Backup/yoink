@@ -346,6 +346,28 @@ spec:
                   records the slot, the tier, the rule's number in its restoreTests (from 1), its cadence as the tier names it
                   and the points it selects.
                 properties:
+                  covers:
+                    description: The other selections the test stands for, having
+                      come to the same point.
+                    items:
+                      description: RestoreCoveredTest is a selection, and its slot,
+                        that a scheduled restore test stands for besides its own.
+                      properties:
+                        select:
+                          description: The selection.
+                          maxLength: 32
+                          type: string
+                        slot:
+                          description: The slot's start.
+                          format: date-time
+                          type: string
+                      required:
+                      - select
+                      - slot
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: atomic
                   every:
                     description: The rule's cadence as the tier names it.
                     maxLength: 16
@@ -357,7 +379,8 @@ spec:
                     minimum: 1
                     type: integer
                   select:
-                    description: 'Which point the rule selected: latest or oldest.'
+                    description: 'Which point the rule selected: latest, oldest or
+                      random.'
                     maxLength: 32
                     minLength: 1
                     type: string

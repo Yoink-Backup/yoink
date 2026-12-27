@@ -92,6 +92,11 @@ type ScheduleStatus struct {
 	// RefusedRestoreTest is the newest scheduled restore test the cluster's admission refused to create, until one is
 	// admitted again.
 	RefusedRestoreTest *RefusedRun `json:"refusedRestoreTest,omitempty"`
+	// RestoreTestCadences is how often each selection is tested, where the tier's rules select more than the newest
+	// point; unset otherwise.
+	RestoreTestCadences []TestCadence `json:"restoreTestCadences,omitempty"`
+	// UnavailableRestoreTests are the selections of the tier's rules that cannot be tested now.
+	UnavailableRestoreTests []UnavailableTest `json:"unavailableRestoreTests,omitempty"`
 	// RefusedBackup is the newest scheduled backup the platform refused to start, under an exceeded quota that
 	// refuses captures, until one starts again.
 	RefusedBackup *RefusedRun `json:"refusedBackup,omitempty"`
@@ -104,6 +109,45 @@ type RefusedRun struct {
 	Rule    int           `json:"rule,omitempty"`
 	Class   failure.Class `json:"class"`
 	Message string        `json:"message"`
+}
+
+// The points a restore-test rule selects (BackupTier spec.restoreTests[].select).
+const (
+	SelectLatest = "latest"
+	SelectOldest = "oldest"
+	SelectRandom = "random"
+)
+
+// Why a restore test a tier's rule asks for cannot be started (UnavailableTest.Reason).
+const (
+	// ReasonNoEligiblePoint: no point of the selection stays kept long enough for a test.
+	ReasonNoEligiblePoint = "NoEligiblePoint"
+	// ReasonPickFailed: the newest attempt to pick the point failed, such as for a point that cannot be read.
+	ReasonPickFailed = "PickFailed"
+	// ReasonUnsupportedSelection: this build does not know the selection, such as one a newer CRD accepts.
+	ReasonUnsupportedSelection = "UnsupportedSelection"
+)
+
+// UnavailableTest is a selection of a tier's restore-test rule that cannot be tested now, and why.
+type UnavailableTest struct {
+	Select  string `json:"select"`
+	Rule    int    `json:"rule"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+// CoveredTest is another selection, and its slot, that a restore test stands for because it came to the same point.
+type CoveredTest struct {
+	Select string      `json:"select"`
+	Slot   metav1.Time `json:"slot"`
+}
+
+// TestCadence is how often the tier's rules test one selection of a data set's points: the shortest cadence of the
+// rules that select it.
+type TestCadence struct {
+	Tier   string `json:"tier"`
+	Select string `json:"select"`
+	Every  string `json:"every"`
 }
 
 // NextRun is when a scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names it
@@ -131,6 +175,8 @@ type RunSchedule struct {
 	Every  string      `json:"every"`
 	Rule   int         `json:"rule,omitempty"`
 	Select string      `json:"select,omitempty"`
+	// Covers are the other selections a restore test stands for, having come to the same point.
+	Covers []CoveredTest `json:"covers,omitempty"`
 }
 
 // RunName combines a dataset stem with a short DNS label identifying the run. At the Kubernetes name limit

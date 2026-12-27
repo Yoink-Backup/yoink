@@ -250,6 +250,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	fs.StringVar(&c.Region, "region", "", "the in-region repositories' region, which the s3 driver signs its requests for")
 	fs.StringVar(&c.Site, "site", "", "the capture site, whose directory of --key-dir holds the writer's key (default: --region, for a site named like its region)")
 	fs.StringVar(&c.BackupBucket, "backup-bucket", "", "the backups' repository")
+	fs.IntVar(&c.LockDays, "backup-lock-days", 0, "the days a point of the backups' repository surely stays kept from its run, which a restore test of an older point needs; 0 picks none")
 	fs.StringVar(&c.RecordBucket, "record-bucket", "", "the records' repository")
 	fs.StringVar(&c.ObjectBucket, "object-bucket", "", "the objects repository: the stored objects that runs reference")
 	fs.Var(&escrow, "escrow", "the trust zone's escrow recipient, age1… (repeatable)")

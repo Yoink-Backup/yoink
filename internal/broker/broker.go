@@ -49,6 +49,7 @@ type Config struct {
 	Region       string        // the in-region repository's region
 	Site         string        // the capture site, whose directory of KeyDir holds the writer's key
 	BackupBucket string        // the backups' repository
+	LockDays     int           // the days a point of the backups' repository surely stays kept from its run; 0 when not told
 	ObjectBucket string        // the objects repository: the stored objects that runs reference (class r60)
 	RecordBucket string        // the records' repository
 	Escrow       []string      // the trust zone's escrow recipients (age1…)
@@ -226,6 +227,7 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/catalog", s.catalog)
 	mux.HandleFunc("POST /v1/download", s.download)
 	mux.HandleFunc("POST /v1/chain", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "chain", s.pointChain) })
+	mux.HandleFunc("POST /v1/pick", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "pick", s.pickPoint) })
 	return mux
 }
 

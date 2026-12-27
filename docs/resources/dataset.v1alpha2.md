@@ -151,7 +151,11 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.refusedRestoreTest.message` | string | The refusal's own message. Required. |
 | `status.refusedRestoreTest.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.refusedRestoreTest.slot` | string (date-time) | The slot the refused run was due at. Required. |
-| `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
+| `status.restoreTestCadences` | list of object | How often each selection of the tier's restore-test rules is tested, the shortest cadence of each, where they select more than the newest point; unset otherwise. |
+| `status.restoreTestCadences[].every` | string | The rules' cadence as the tier names it. Required. |
+| `status.restoreTestCadences[].select` | string | The selection: latest, oldest or random. Required. |
+| `status.restoreTestCadences[].tier` | string | The tier. Required. |
+| `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test, of each selection, and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
 | `status.restores[].check` | string | "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen one, whose series carry type="replacement", apart from the restore tests'. One of `replacement`. |
 | `status.restores[].class` | string | Its outcome's class: Verified or RestoredNothing for a restore test that succeeded, Stopped, or the failure's class in the failure catalog. Unset for a restore shown by a version that did not write it. |
 | `status.restores[].copy` | string | The copy the restore made: a separate copy's new store, or an external point's copy at its maker's. |
@@ -166,6 +170,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.restores[].requestedBy` | string | The person who asked for it; unset for a tier's restore test. |
 | `status.restores[].restore` | string | The Restore's name. Required. |
 | `status.restores[].seconds` | integer (int64) | How long it took, from its request to its end. |
+| `status.restores[].selects` | list of string | What a scheduled restore test selected, where that was more than the newest point: latest, oldest or random; several where they came to the same point. |
 | `status.restores[].tier` | string | The tier whose recovery targets it is held to: the rule's of a scheduled restore test, else the data set's. |
 | `status.restores[].unreleased` | string | Why an external point's copy may still exist at the points' maker. |
 | `status.skippedSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
@@ -195,6 +200,11 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.storage.quotas[].usedBytes` | integer (int64) | The stored bytes of the quota's scope: the cluster's, the namespace's or the data set's. Required. |
 | `status.storage.storedBytes` | integer (int64) | The bytes the platform's repositories hold of the data set, all copies at all sites, as stored (compressed and encrypted). Places of class External do not count. Required. |
 | `status.subjectReadySince` | string (date-time) | When the coordinator first saw the subject report Ready (its Ready condition's lastTransitionTime, else when it saw it). Once set it stays: from then on a scheduled backup never waits for the subject, so one of a subject that is not Ready fails as any backup does. Without it only the first slot waits, ending as SubjectNotReady when it passes first. |
+| `status.unavailableRestoreTests` | list of object | The selections of the tier's restore-test rules that cannot be tested now, and why. |
+| `status.unavailableRestoreTests[].message` | string | Why, in words. Required. |
+| `status.unavailableRestoreTests[].reason` | string | NoEligiblePoint, PickFailed or UnsupportedSelection. Required. |
+| `status.unavailableRestoreTests[].rule` | integer (int64) | The tier's rule, from 1. Required. |
+| `status.unavailableRestoreTests[].select` | string | The selection. Required. |
 | `status.waitingSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
 | `status.waitingSlot.blockedBy` | string | The Backup whose unfinished run holds the slot up. Required. |
 | `status.waitingSlot.slot` | string (date-time) | The slot's time. Required. |

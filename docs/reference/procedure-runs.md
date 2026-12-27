@@ -322,10 +322,43 @@ the whole of it.
 
 ## A Restore
 
-For every tier rule `restoreTests: [{every, select: [latest]}]` the coordinator creates one `Restore` in mode `drill`
-per slot for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission
-accepts these from the coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same
-way. The modes `beside` and `recover` are described with [restore admission](procedure-restore-admission.md).
+For every tier rule `restoreTests: [{every, select: [...]}]` the coordinator creates one `Restore` in mode `drill`
+per slot and selection, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission accepts these from the
+coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same way. The modes `beside`
+and `recover` are described with [restore admission](procedure-restore-admission.md).
+
+### Which point a restore test restores
+
+| `select` | The point |
+| --- | --- |
+| `latest` | The DataSet's newest sealed point |
+| `oldest` | The oldest point the repository surely keeps for another 24 hours |
+| `random` | One of the points the repository surely keeps for another 24 hours, those sealed before the slot started first |
+
+The coordinator chooses the point when it creates the slot's Restore, and the Restore's `spec.recoveryPointRef` holds
+it, so no restart and no later pass changes it. `spec.schedule` says why: the tier, the rule, the slot and the
+selection. The broker picks among the points (`POST /v1/pick`, from the listing and manifests of the capture site's
+repository); a random pick is the same for the same data set and slot. A point of a format no restore reads any more
+(an artifact of type `versionedObjectSet`) is never picked.
+
+A point's objects stay locked for a number of days from its run, after which the storage may remove them. The chart
+passes that number to the broker (`--backup-lock-days`): the capture site's points store's lock, and no more than its
+objects store's lock less 30 days. A broker without it picks no point.
+
+Where a tier's rules select more than `latest`:
+
+- A data set's scheduled restore tests run one after the other, the longest waiting slot first. A test that waits
+  past its slot is not created: the next slot's is. Change tests, replacement checks and a person's restores do not
+  wait.
+- A test can stay unfinished without end, as while its target cannot be removed. The `latest` test therefore waits
+  for a quarter of its slot at most, and then runs beside it.
+- Selections that come to the same point become one Restore. `spec.schedule.covers` names the others and their slots,
+  and the result counts for each.
+
+A selection that cannot be tested is in the DataSet's `status.unavailableRestoreTests` with its `select`, `rule`,
+`reason` (`NoEligiblePoint`, `PickFailed`, `UnsupportedSelection`) and `message`. The other selections' tests go on.
+A point whose manifest or catalog cannot be read is `PickFailed` and named by its run: no other point is picked in its
+place. A pick that found no point or failed is tried again after 5 minutes.
 
 1. **Catalog.** The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`, its own identity
    only).
@@ -432,8 +465,9 @@ coordinator writes the record into the journal and only then reports the end in 
 | The whole `status.external` | For an external point ([external points](external-points.md)) |
 
 The DataSet's `status.restores` shows the newest 10 in short (`restore`, `mode`, `requestedBy`, `reason`, `tier`,
-`finished`, `phase`, `class`, `point`, `seconds`, `dataAgeSeconds`, `copy`) and, when they are older than those, the newest
-restore test and the newest restore a person asked for. The console lists them on the data set's page under
+`finished`, `phase`, `class`, `point`, `seconds`, `dataAgeSeconds`, `copy`, and `selects` for a scheduled restore test
+of more than the newest point) and, when they are older than those, the newest restore test of each selection and the
+newest restore a person asked for. The console lists them on the data set's page under
 **Finished restores**.
 
 No restore writes a record object into a repository. When the coordinator starts, it writes the record of every

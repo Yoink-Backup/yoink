@@ -610,8 +610,10 @@ spec:
       - {every: 7d, select: [latest], copies: onlineOnly}
 ```
 
-The coordinator creates one restore test per rule and slot, of the DataSet's `status.external.newestPoint`, and
-records the next one in the DataSet's `status.nextRestoreTest`. The tier's `restoreTests` outside `externalPoints`
+The coordinator creates one restore test per rule, selection and slot and
+[chooses its point](procedure-runs.md#which-point-a-restore-test-restores): `latest` is the DataSet's
+`status.external.newestPoint`, `oldest` and `random` come from the policy's listing, among the ready points of the
+DataSet's store that do not expire within 24 hours. It records the next one in the DataSet's `status.nextRestoreTest`. The tier's `restoreTests` outside `externalPoints`
 never apply to external points. A copy that stays comes from a Restore with `mode: beside` and a reason.
 
 | The store | Its external points are tested by |

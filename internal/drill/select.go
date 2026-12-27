@@ -3,6 +3,7 @@ package drill
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -110,6 +111,23 @@ func Select(points []Point, start, cutoff time.Time, maxGap, budget time.Duratio
 		}
 	}
 	return plan, nil
+}
+
+// TestMargin is how much longer than now a point must surely be kept for a restore test to pick it: the test must end
+// before the storage may remove the point.
+const TestMargin = 24 * time.Hour
+
+// Shuffle orders items by chance, the same way for the same seed: by the SHA-256 of the seed and each item's key. So
+// the first of them is a random choice that is made again alike, which adding items it does not precede, or removing
+// other items, does not change.
+func Shuffle[T any](items []T, seed string, key func(T) string) []T {
+	rank := func(item T) string {
+		sum := sha256.Sum256([]byte(seed + "\x00" + key(item)))
+		return string(sum[:])
+	}
+	out := slices.Clone(items)
+	slices.SortFunc(out, func(a, b T) int { return cmp.Compare(rank(a), rank(b)) })
+	return out
 }
 
 func maxTime(a, b time.Time) time.Time {

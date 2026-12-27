@@ -7,9 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
-	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/reader"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -483,102 +481,6 @@ func (j judgement) verified(name string) bool {
 	return slices.ContainsFunc(j.Restores, func(r statusview.Restore) bool {
 		return r.Namespace == j.d.Namespace && r.Name == name && r.DataSet == j.d.Name && r.Outcome.Status == "True" && r.Outcome.Reason == "Verified"
 	})
-}
-
-func (j judgement) restoreTest() Control {
-	c := Control{ID: ControlRestoreTest, Evidence: Evidence{Tier: j.d.Tier}}
-	var last *statusview.FinishedRestore
-	for i, r := range j.d.Finished {
-		if r.Mode != api.ModeDrill || r.Check != "" || r.Phase == api.RunStopped {
-			continue
-		}
-		if last == nil || (r.Finished != nil && last.Finished != nil && r.Finished.After(last.Finished.Time)) || r.Finished == nil {
-			last = &j.d.Finished[i]
-		}
-	}
-	if last != nil {
-		e := &RestoreTestEvidence{Restore: last.Restore, Record: "ConfigMap " + coordinator.RestoreRecordsName(j.d.Namespace, j.d.Name) + " in the platform's journal namespace",
-			Phase: last.Phase, Class: last.Class, Point: last.Point, Seconds: last.Seconds, DataAgeSeconds: last.DataAgeSeconds,
-			RequestedBy: last.RequestedBy, TargetRemoved: "not recorded"}
-		if last.Finished != nil {
-			finished := last.Finished.UTC()
-			e.Finished = &finished
-		}
-		if last.Class == "Verified" || last.Class == api.RestoredNothing || (last.Phase == api.Succeeded && j.verified(last.Restore)) {
-			e.TargetRemoved = "yes: the platform records this outcome only after it removed the restore test's private target"
-		}
-		c.Evidence.RestoreTest = e
-	}
-	// a restore test that did not pass after the last record, such as one whose target cannot be removed
-	for _, r := range j.Restores {
-		if r.Namespace == j.d.Namespace && r.DataSet == j.d.Name && r.Mode == api.ModeDrill && !r.ReplacementCheck && r.Stop == nil &&
-			(r.Outcome.Status == "False" && r.Outcome.Reason != api.RunStopped || r.Outcome.Reason == api.RestoredNothing) &&
-			(last == nil || (last.Finished != nil && r.Created.After(last.Finished.Time))) {
-			return c.end(NonCompliant, "restore test %s did not pass (%s)", r.Name, r.Outcome.Reason)
-		}
-	}
-	switch {
-	case last == nil:
-		return j.untested(c)
-	case last.Phase == api.Failed:
-		return c.end(NonCompliant, "the last restore test, %s, failed", last.Restore)
-	case last.Phase != api.Succeeded:
-		return c.end(Insufficient, "the last restore test, %s, has the unknown phase %q", last.Restore, last.Phase)
-	case last.Class == api.RestoredNothing:
-		return c.end(NonCompliant, "the last restore test, %s, restored nothing", last.Restore)
-	case last.Class != "Verified" && (last.Class != "" || !j.verified(last.Restore)):
-		return c.end(Insufficient, "the record of %s does not show that it restored and verified data", last.Restore)
-	case last.Finished == nil || last.Finished.After(j.now.Add(skew)):
-		return c.end(Insufficient, "the last restore test, %s, has no time that can be", last.Restore)
-	}
-	limit, why := j.testLimit()
-	if why != "" {
-		return c.end(Insufficient, "%s", why)
-	}
-	c.Evidence.LimitSeconds = int64(limit.Seconds())
-	since := j.now.Sub(last.Finished.Time)
-	if since > limit {
-		return c.end(NonCompliant, "the last restore test passed %s ago, more than %s", age(since), age(limit))
-	}
-	return c.end(Compliant, "restore test %s passed %s ago, within %s", last.Restore, age(since), age(limit))
-}
-
-// testLimit is how old the last restore test may be under the data set's tier, or why none says.
-func (j judgement) testLimit() (time.Duration, string) {
-	t, why := j.tier(j.d.Tier)
-	if why != "" {
-		return 0, why
-	}
-	if len(t.RestoreTests) == 0 {
-		return 0, fmt.Sprintf("tier %s declares no restore test, so none says how recent one must be", j.d.Tier)
-	}
-	every := t.RestoreTests[0].Every
-	for _, rule := range t.RestoreTests {
-		every = min(every, rule.Every)
-	}
-	return late(every), ""
-}
-
-// untested judges a data set without a restore test in its records. It is a violation once one is overdue, except
-// where the status may leave out one that ran: it keeps the newest of the drills whatever their end, so a stopped one
-// can stand for an older one, and a retained Restore can show a test the status does not hold yet.
-func (j judgement) untested(c Control) Control {
-	limit, why := j.testLimit()
-	if why != "" {
-		return c.end(Insufficient, "%s", why)
-	}
-	c.Evidence.LimitSeconds = int64(limit.Seconds())
-	switch {
-	case slices.ContainsFunc(j.d.Finished, func(r statusview.FinishedRestore) bool { return r.Mode == api.ModeDrill && r.Check == "" }):
-		return c.end(Insufficient, "only stopped restore tests are recorded, and the status may leave out an older one")
-	case slices.ContainsFunc(j.Restores, func(r statusview.Restore) bool {
-		return r.Namespace == j.d.Namespace && r.DataSet == j.d.Name && r.Mode == api.ModeDrill && !r.ReplacementCheck && r.Outcome.Status == "True"
-	}):
-		return c.end(Insufficient, "a retained restore test succeeded that the records do not show")
-	case j.d.Created.IsZero() || j.now.Sub(j.d.Created.Time) <= limit:
-		return c.end(Insufficient, "no finished restore test is recorded yet, and the first is not overdue")
-	}
-	return c.end(NonCompliant, "no restore test is recorded, though the data set is older than %s", age(limit))
 }
 
 // age writes a duration to the minute.

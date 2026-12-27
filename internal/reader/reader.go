@@ -723,8 +723,10 @@ func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, 
 }
 
 // serveRestores replaces the restore series with each data set's newest finished restore test and restore
-// (Restored), keyed data set|type, and how often its restore test is due (RestoreTests). They lie in no location: the journal is the cluster's. A restore whose record
-// knows no duration or data age, as one that failed before it found its point, has no series of that.
+// (Restored), keyed data set|type, and how often its restore test is due (RestoreTests); a test that selects another
+// point than the newest has series of its own (label select). They lie in no location: the journal is the cluster's. A
+// restore whose record knows no duration or data age, as one that failed before it found its point, has no series of
+// that.
 func (r *Reader) serveRestores() {
 	if r.restoreTime == nil {
 		return
@@ -732,8 +734,8 @@ func (r *Reader) serveRestores() {
 	values := map[*metrics.Family]map[string]float64{r.restoreTime: {}, r.restoreAge: {}, r.restorePassed: {}, r.restoreFinished: {}}
 	labels := map[string]map[string]string{}
 	for _, rec := range r.Restored {
-		k := rec.DataSet + "|" + rec.Type
-		labels[k] = map[string]string{"dataset": rec.DataSet, "type": rec.Type, "tier": rec.Tier}
+		k := rec.DataSet + "|" + rec.Type + "|" + rec.Select
+		labels[k] = selected(map[string]string{"dataset": rec.DataSet, "type": rec.Type, "tier": rec.Tier}, rec.Select)
 		values[r.restorePassed][k], values[r.restoreFinished][k] = boolValue(rec.Passed), float64(rec.Finished.Unix())
 		if rec.Seconds != nil {
 			values[r.restoreTime][k] = float64(*rec.Seconds)
@@ -747,7 +749,8 @@ func (r *Reader) serveRestores() {
 	}
 	every, everyLabels := map[string]float64{}, map[string]map[string]string{}
 	for _, t := range r.RestoreTests {
-		every[t.DataSet], everyLabels[t.DataSet] = t.Every.Seconds(), map[string]string{"dataset": t.DataSet, "tier": t.Tier}
+		k := t.DataSet + "|" + t.Select
+		every[k], everyLabels[k] = t.Every.Seconds(), selected(map[string]string{"dataset": t.DataSet, "tier": t.Tier}, t.Select)
 	}
 	r.restoreTestEvery.Replace(every, everyLabels)
 }
@@ -770,6 +773,15 @@ func (r *Reader) Unread(locations ...string) {
 		r.up.Set(map[string]string{"location": l}, 0)
 		r.polled.Set(map[string]string{"location": l}, float64(r.Now().Unix()))
 	}
+}
+
+// selected names on a restore test's series the selection it is of, where it is not the newest point: the series of the
+// newest point carry no select label.
+func selected(labels map[string]string, selection string) map[string]string {
+	if selection != "" {
+		labels["select"] = selection
+	}
+	return labels
 }
 
 func boolValue(b bool) float64 {

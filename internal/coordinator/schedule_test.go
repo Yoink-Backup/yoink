@@ -209,7 +209,7 @@ func schedule(t *testing.T, platform *dynfake.FakeDynamicClient, name string) ap
 
 func TestTheSchedulerRecordsTheNextBackupAndRestoreTestWithTheirTierRule(t *testing.T) {
 	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{
-		map[string]any{"every": "168h", "select": []any{"oldest"}},
+		map[string]any{"every": "168h", "select": []any{"median"}},
 		map[string]any{"every": "24h", "select": []any{"latest"}},
 	}})
 	sealed := run("orders-old", PhaseSucceeded, time.Now().Add(-1*time.Hour))
@@ -228,7 +228,7 @@ func TestTheSchedulerRecordsTheNextBackupAndRestoreTestWithTheirTierRule(t *test
 	}
 	want := api.NextRun{At: metav1.NewTime(time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)), Tier: "t1", Every: "24h", Rule: 2, Select: "latest"}
 	if st.NextRestoreTest == nil || !st.NextRestoreTest.At.Time.Equal(want.At.Time) || st.NextRestoreTest.Rule != 2 || st.NextRestoreTest.Select != "latest" || st.NextRestoreTest.Every != "24h" {
-		t.Fatalf("the next restore test is rule 2's next slot (the oldest selection is not available): %+v", st.NextRestoreTest)
+		t.Fatalf("the next restore test is rule 2's next slot (the other rule selects what this build cannot run): %+v", st.NextRestoreTest)
 	}
 	if held := schedule(t, platform, "held"); held.NextBackup != nil || held.NextRestoreTest != nil {
 		t.Fatalf("a data set the scheduler does not serve has no next run: %+v", held)
@@ -367,7 +367,7 @@ func TestAnUnchangedScheduleIsNotWrittenAgain(t *testing.T) {
 
 func TestAScheduledRunRecordsTheTierRuleThatStartedIt(t *testing.T) {
 	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{
-		map[string]any{"every": "168h", "select": []any{"oldest"}},
+		map[string]any{"every": "168h", "select": []any{"median"}},
 		map[string]any{"every": "24h", "select": []any{"latest"}},
 	}})
 	sealed := run("orders-old", PhaseSucceeded, time.Now().Add(-1*time.Hour))

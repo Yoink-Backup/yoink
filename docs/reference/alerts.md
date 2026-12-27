@@ -78,13 +78,14 @@ copies ([copies that are not dealt with](external-points.md#copies-that-are-not-
 
 ## Restore tests
 
-The rules alert per data set, on restore tests that stop arriving as on one that fails:
+The rules alert per data set and selection (label `select`; none for the newest point), on restore tests that stop
+arriving as on one that fails:
 
 | Alert | Fires when | For | Labels | Where the cause shows |
 | --- | --- | --- | --- | --- |
-| `YoinkRestoreTestFailed` | The newest finished restore test did not pass: it failed or was stopped (`yoink_restore_passed{type="drill"}` is 0). The alert ends with the next restore test that passes | - | `dataset`, `tier` | The Restore that the DataSet's `status.restores` names: its status and the console's **Runs** say which step failed and why |
-| `YoinkRestoreTestMissing` | The newest finished restore test ended longer ago than the cadence of the tier rule the coordinator's scheduler applies to the data set (`yoink_restore_test_interval_seconds`) plus a margin of a quarter of it, at least an hour | 15m | `dataset`, `tier` | The DataSet's `status.nextRestoreTest` and `status.refusedRestoreTest`, and the leading coordinator's log for a failed schedule pass; a restore test that runs far longer than before shows in **Runs** |
-| `YoinkRestoreTestNeverFinished` | A tier rule tests the data set, but no restore test of it has finished. The coordinator creates the first restore test as soon as the data set has a point | 1d | `dataset`, `tier` | As for `YoinkRestoreTestMissing` |
+| `YoinkRestoreTestFailed` | The newest finished restore test did not pass: it failed or was stopped (`yoink_restore_passed{type="drill"}` is 0). The alert ends with the next restore test that passes | - | `dataset`, `tier`, `select` | The Restore that the DataSet's `status.restores` names: its status and the console's **Runs** say which step failed and why |
+| `YoinkRestoreTestMissing` | The newest finished restore test ended longer ago than the cadence of the tier rule the coordinator's scheduler applies to the data set (`yoink_restore_test_interval_seconds`) plus a margin of a quarter of it, at least an hour | 15m | `dataset`, `tier`, `select` | The DataSet's `status.nextRestoreTest`, `status.refusedRestoreTest` and `status.unavailableRestoreTests`, and the leading coordinator's log for a failed schedule pass; a restore test that runs far longer than before shows in **Runs** |
+| `YoinkRestoreTestNeverFinished` | A tier rule tests the data set, but no restore test of it has finished. The coordinator creates the first restore test as soon as the data set has a point | 1d | `dataset`, `tier`, `select` | As for `YoinkRestoreTestMissing` |
 
 - The series come from the [record](procedure-runs.md#restore-records) the coordinator writes of every Restore before
   the coordinator reports the Restore's end.
@@ -145,9 +146,9 @@ The rules alert per data set, on restore tests that stop arriving as on one that
 | `yoink_external_copy_public_seconds` | Coordinator | `dataset` | [External points](external-points.md#what-is-recorded) |
 | `yoink_external_copy_exposed_since_timestamp_seconds` | Coordinator | `dataset` | [External points](external-points.md#watch-the-copies-in-the-listing) |
 | `yoink_external_restore_credential_age_seconds` | Coordinator | `source` | [External points](external-points.md#what-is-recorded) |
-| `yoink_restore_passed` | Reader | `dataset`, `tier`, `type` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
-| `yoink_restore_timestamp_seconds` | Reader | `dataset`, `type` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
-| `yoink_restore_test_interval_seconds` | Reader | `dataset`, `tier` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
+| `yoink_restore_passed` | Reader | `dataset`, `tier`, `type`, `select` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
+| `yoink_restore_timestamp_seconds` | Reader | `dataset`, `type`, `select` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
+| `yoink_restore_test_interval_seconds` | Reader | `dataset`, `tier`, `select` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
 | `yoink_stored_bytes_measured_timestamp_seconds` | Reader | `location`, `repository` | [The reader](copier-and-age-reader.md#stored-sizes) |
 | `yoink_quota_used_bytes`, `yoink_quota_limit_bytes`, `yoink_quota_projected_bytes`, `yoink_quota_refusing` | Coordinator | `level`, `quota`, `namespace`, `dataset` | [Storage quotas](storage-quotas.md#metrics) |
 | `yoink_quota_evaluated_timestamp_seconds` | Coordinator | none | [Storage quotas](storage-quotas.md#metrics) |

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,8 @@ type Listed struct {
 type Restored struct {
 	DataSet string // namespace/name
 	Type    string // drill or restore
+	// Select is what a restore test selected where it is not the newest point, such as random.
+	Select string
 	// Tier is the tier whose recovery targets the restore is held to; "" for a data set without one.
 	Tier     string
 	Passed   bool
@@ -63,7 +66,9 @@ type Restored struct {
 type RestoreTest struct {
 	DataSet string // namespace/name
 	Tier    string
-	Every   time.Duration
+	// Select is the selection the cadence is of where it is not the newest point.
+	Select string
+	Every  time.Duration
 }
 
 // Observed is what the reader takes from the cluster's DataSets: the External ones it serves an age for (Sources,
@@ -109,9 +114,13 @@ func Sources(ctx context.Context, client dynamic.Interface) (Observed, error) {
 			} `json:"source"`
 		}
 		name := ds.GetNamespace() + "/" + ds.GetName()
-		restored = append(restored, restoredOf(name, ds.Object)...)
-		if t, ok := restoreTestOf(name, ds.Object); ok {
-			tests = append(tests, t)
+		due := restoreTestsOf(name, ds.Object)
+		tests = append(tests, due...)
+		for _, r := range restoredOf(name, ds.Object) {
+			// a selection no rule tests any more has no expectation left that its last result could fail
+			if r.Select == "" || slices.ContainsFunc(due, func(t RestoreTest) bool { return t.Select == r.Select }) {
+				restored = append(restored, r)
+			}
 		}
 		if err := api.Decode(ds.Object, &spec, "spec"); err != nil {
 			errs = append(errs, fmt.Errorf("DataSet %s: %w", name, err))
@@ -143,43 +152,59 @@ func Sources(ctx context.Context, client dynamic.Interface) (Observed, error) {
 	return Observed{Sources: out, Listed: listed, Restored: restored, RestoreTests: tests}, errors.Join(errs...)
 }
 
-// restoreTestOf is how often a DataSet's restore test is due, from its status.nextRestoreTest; false for a data set
-// the scheduler tests on no rule.
-func restoreTestOf(name string, ds map[string]any) (RestoreTest, bool) {
+// restoreTestsOf is how often a DataSet's restore tests are due: from status.restoreTestCadences, one per selection,
+// where its tier's rules select more than the newest point, else from status.nextRestoreTest; none for a data set the
+// scheduler tests on no rule.
+func restoreTestsOf(name string, ds map[string]any) []RestoreTest {
 	var status struct {
-		NextRestoreTest *struct {
-			Tier  string `json:"tier"`
-			Every string `json:"every"`
-		} `json:"nextRestoreTest"`
+		NextRestoreTest     *api.TestCadence  `json:"nextRestoreTest"`
+		RestoreTestCadences []api.TestCadence `json:"restoreTestCadences"`
 	}
-	if err := api.Decode(ds, &status, "status"); err != nil || status.NextRestoreTest == nil {
-		return RestoreTest{}, false
+	if err := api.Decode(ds, &status, "status"); err != nil {
+		return nil
 	}
-	every, err := api.ParseCadence(status.NextRestoreTest.Every)
-	if err != nil || every <= 0 {
-		return RestoreTest{}, false
+	cadences := status.RestoreTestCadences
+	if len(cadences) == 0 && status.NextRestoreTest != nil {
+		cadences = []api.TestCadence{{Tier: status.NextRestoreTest.Tier, Every: status.NextRestoreTest.Every}}
 	}
-	return RestoreTest{DataSet: name, Tier: status.NextRestoreTest.Tier, Every: every}, true
+	var out []RestoreTest
+	for _, c := range cadences {
+		every, err := api.ParseCadence(c.Every)
+		if err != nil || every <= 0 {
+			continue
+		}
+		out = append(out, RestoreTest{DataSet: name, Tier: c.Tier, Select: plainSelection(c.Select), Every: every})
+	}
+	return out
 }
 
-// restoredOf is what a DataSet's status.restores says of its newest finished restore test and its newest finished
-// restore of a person; none before its first restore ended.
+// plainSelection is a selection as the restore series name it: the newest point's is unnamed.
+func plainSelection(selection string) string {
+	if selection == api.SelectLatest {
+		return ""
+	}
+	return selection
+}
+
+// restoredOf is what a DataSet's status.restores says of its newest finished restore test of each selection, its newest
+// finished restore of a person and its newest replacement check; none before its first restore ended.
 func restoredOf(name string, ds map[string]any) []Restored {
 	var status struct {
 		Restores []struct {
-			Mode           string `json:"mode"`
-			Check          string `json:"check"`
-			Tier           string `json:"tier"`
-			Phase          string `json:"phase"`
-			Finished       string `json:"finished"`
-			Seconds        *int64 `json:"seconds"`
-			DataAgeSeconds *int64 `json:"dataAgeSeconds"`
+			Mode           string   `json:"mode"`
+			Selects        []string `json:"selects"`
+			Check          string   `json:"check"`
+			Tier           string   `json:"tier"`
+			Phase          string   `json:"phase"`
+			Finished       string   `json:"finished"`
+			Seconds        *int64   `json:"seconds"`
+			DataAgeSeconds *int64   `json:"dataAgeSeconds"`
 		} `json:"restores"`
 	}
 	if err := api.Decode(ds, &status, "status"); err != nil {
 		return nil
 	}
-	newest := map[string]Restored{} // by type; the status lists them oldest first
+	newest := map[[2]string]Restored{} // by type and selection; the status lists them oldest first
 	for _, s := range status.Restores {
 		finished, err := time.Parse(time.RFC3339, s.Finished)
 		if err != nil {
@@ -193,12 +218,19 @@ func restoredOf(name string, ds map[string]any) []Restored {
 		case s.Mode == api.ModeDrill:
 			kind = "drill"
 		}
-		newest[kind] = Restored{DataSet: name, Type: kind, Tier: s.Tier, Passed: s.Phase == api.Succeeded, Finished: finished,
-			Seconds: s.Seconds, DataAgeSeconds: s.DataAgeSeconds}
+		selections := s.Selects
+		if len(selections) == 0 {
+			selections = []string{api.SelectLatest}
+		}
+		for _, sel := range selections {
+			selection := plainSelection(sel)
+			newest[[2]string{kind, selection}] = Restored{DataSet: name, Type: kind, Select: selection, Tier: s.Tier, Passed: s.Phase == api.Succeeded, Finished: finished,
+				Seconds: s.Seconds, DataAgeSeconds: s.DataAgeSeconds}
+		}
 	}
 	var out []Restored
-	for _, kind := range []string{"drill", "restore", "replacement"} {
-		if r, ok := newest[kind]; ok {
+	for _, key := range [][2]string{{"drill"}, {"drill", api.SelectOldest}, {"drill", api.SelectRandom}, {"restore"}, {"replacement"}} {
+		if r, ok := newest[key]; ok {
 			out = append(out, r)
 		}
 	}

@@ -292,6 +292,11 @@ type RestoreReplacementCheck struct {
 // records the slot, the tier, the rule's number in its restoreTests (from 1), its cadence as the tier names it
 // and the points it selects.
 type RestoreSchedule struct {
+	// The other selections the test stands for, having come to the same point.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=atomic
+	// +optional
+	Covers []RestoreCoveredTest `json:"covers,omitempty"`
 	// The rule's cadence as the tier names it.
 	// +kubebuilder:validation:MinLength=2
 	// +kubebuilder:validation:MaxLength=16
@@ -301,7 +306,7 @@ type RestoreSchedule struct {
 	// +kubebuilder:validation:Minimum=1
 	// +required
 	Rule int `json:"rule,omitempty"`
-	// Which point the rule selected: latest or oldest.
+	// Which point the rule selected: latest, oldest or random.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +required
@@ -315,6 +320,18 @@ type RestoreSchedule struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	Tier string `json:"tier,omitempty"`
+}
+
+// RestoreCoveredTest is a selection, and its slot, that a scheduled restore test stands for besides its own.
+type RestoreCoveredTest struct {
+	// The selection.
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Select string `json:"select,omitempty"`
+	// The slot's start.
+	// +kubebuilder:validation:Format=date-time
+	// +required
+	Slot string `json:"slot,omitempty"`
 }
 
 // ---

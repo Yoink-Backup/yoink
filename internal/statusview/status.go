@@ -126,6 +126,8 @@ type FinishedRestore struct {
 	// Verified or RestoredNothing, unset for a restore shown before the platform wrote it here.
 	Check string `json:"check,omitempty"`
 	Class string `json:"class,omitempty"`
+	// Selects are what a scheduled restore test selected, where that is more than the newest point.
+	Selects []string `json:"selects,omitempty"`
 	// Seconds is how long it took from its request; DataAgeSeconds how old the restored data was at the request.
 	Seconds        *int64 `json:"seconds,omitempty"`
 	DataAgeSeconds *int64 `json:"dataAgeSeconds,omitempty"`

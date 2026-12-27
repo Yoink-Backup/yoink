@@ -93,7 +93,7 @@ storageCatalog:
   #    windows:
   #      - {select: {everySealedPoint: true}, keepFor: 30d, copies: [primary, remote]}
   # each tier, a BackupTier of that name: the interval between two backups, its plan and retention strategy, and how often
-  # and which point its restore test restores
+  # and which points its restore test restores: latest, oldest, random or several of these
   tiers: {}
   #  standard: {interval: 24h, planRef: two-sites, retentionRef: rolling-30d, restoreTest: {interval: 168h, select: [latest]}}
 

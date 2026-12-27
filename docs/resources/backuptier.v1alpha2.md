@@ -32,7 +32,7 @@ What the tier chooses: how often a data set is backed up, the plan that places i
 | `spec.externalPoints.restoreTests` | list of object | The rules, as for the tier's own points. Required. |
 | `spec.externalPoints.restoreTests[].copies` | string | onlineOnly: the test reads a copy at an online site. Required. One of `onlineOnly`. |
 | `spec.externalPoints.restoreTests[].every` | string | How often the rule runs: a number and m, h or d, such as 7d. Required. |
-| `spec.externalPoints.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest retained, or both. Required. |
+| `spec.externalPoints.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the other, and selections that come to the same point are tested once. Required. |
 | `spec.planRef` | string | The BackupPlan that places the tier's points. Required. |
 | `spec.requiredDomainsByAge` | list of object | How many failure domains must hold a point up to an age. The program does not read it: the reader judges every point against the plan's requiredIndependentDomains. |
 | `spec.requiredDomainsByAge[].min` | integer | The fewest failure domains that hold the point. Required. |
@@ -40,5 +40,5 @@ What the tier chooses: how often a data set is backed up, the plan that places i
 | `spec.restoreTests` | list of object | The scheduled restore tests: each rule restores the points it selects in mode drill every so often. Required. |
 | `spec.restoreTests[].copies` | string | onlineOnly: the test reads a copy at an online site. Required. One of `onlineOnly`. |
 | `spec.restoreTests[].every` | string | How often the rule runs: a number and m, h or d, such as 7d. Required. |
-| `spec.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest retained, or both. Required. |
+| `spec.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the other, and selections that come to the same point are tested once. Required. |
 | `spec.retentionRef` | string | The RetentionStrategy that keeps the tier's points. Required. |
