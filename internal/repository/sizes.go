@@ -16,11 +16,6 @@ type CopySize struct {
 	// Referenced are the objects the point references in the site's objects repository (its chunks),
 	// each counted in full, also where other points of the data set reference it too.
 	Referenced int64
-	// Unique is Own plus the referenced objects that no other point of the data set at this site references: what the
-	// site holds for this point alone. UniqueKnown is false while a manifest of the data set there could not be read,
-	// since a point nobody could read may share any object.
-	Unique      int64
-	UniqueKnown bool
 }
 
 // Stored is everything the copy needs at its site: Own and Referenced. Points of one data set share referenced
@@ -61,20 +56,17 @@ func SizesOf(objects []store.Object) Sizes {
 }
 
 // SizeIndex measures the copies of one site's points from its two listings: the points repository's and the objects
-// repository's. Count every manifest of a data set before asking for a copy's size, or its unique bytes count objects
-// that an uncounted point shares.
+// repository's.
 type SizeIndex struct {
 	runs    map[string]int64 // a run's directory => the bytes of its objects
 	objects map[string]int64 // <data set's prefix>objects/<id>/ => the bytes of the object's parts and record
 	listed  bool             // whether the objects repository was listed
-	refs    map[string]int   // <data set's prefix>objects/<id>/ => the counted manifests that reference it
-	partial map[string]bool  // data sets (their prefix) with a manifest that could not be counted
 }
 
 // NewSizeIndex indexes a points repository's listing and its site's objects repository's (stored; nil when it was not
 // listed, which leaves a copy that references objects without a size).
 func NewSizeIndex(objects map[string]store.Object, stored Sizes) *SizeIndex {
-	x := &SizeIndex{runs: map[string]int64{}, objects: map[string]int64{}, listed: stored != nil, refs: map[string]int{}, partial: map[string]bool{}}
+	x := &SizeIndex{runs: map[string]int64{}, objects: map[string]int64{}, listed: stored != nil}
 	for key, o := range objects {
 		if dir, ok := runDir(key); ok {
 			x.runs[dir] = store.AddBytes(x.runs[dir], o.Size)
@@ -118,27 +110,10 @@ func cutSegments(key string, n, at int, kind string) (string, bool) {
 	return key[:end], true
 }
 
-// Count adds a manifest's references to the index: each object it names is referenced by one more point.
-func (x *SizeIndex) Count(m *Manifest) {
-	seen := map[string]bool{}
-	for _, id := range m.References {
-		dir := m.DataSet.Prefix() + "objects/" + id + "/"
-		if !seen[dir] {
-			seen[dir] = true
-			x.refs[dir]++
-		}
-	}
-}
-
-// Uncounted says that a manifest of the data set could not be read, so no copy of the data set knows its unique bytes.
-func (x *SizeIndex) Uncounted(d DataSet) { x.partial[d.Prefix()] = true }
-
-// Copy measures the copy of the counted manifest m in dir. ok is false when the point references objects and the
-// site's objects repository was not listed: the copy's size is then unknown, never smaller.
+// Copy measures the copy of the manifest m in dir. ok is false when the point references objects and the site's
+// objects repository was not listed: the copy's size is then unknown, never smaller.
 func (x *SizeIndex) Copy(m *Manifest, dir string) (size CopySize, ok bool) {
 	size.Own = x.runs[dir]
-	size.Unique = size.Own
-	size.UniqueKnown = !x.partial[m.DataSet.Prefix()]
 	if len(m.References) > 0 && !x.listed {
 		return CopySize{}, false
 	}
@@ -149,11 +124,7 @@ func (x *SizeIndex) Copy(m *Manifest, dir string) (size CopySize, ok bool) {
 			continue
 		}
 		seen[id] = true
-		o := m.DataSet.Prefix() + "objects/" + id + "/"
-		size.Referenced = store.AddBytes(size.Referenced, x.objects[o])
-		if x.refs[o] <= 1 {
-			size.Unique = store.AddBytes(size.Unique, x.objects[o])
-		}
+		size.Referenced = store.AddBytes(size.Referenced, x.objects[m.DataSet.Prefix()+"objects/"+id+"/"])
 	}
 	return size, true
 }

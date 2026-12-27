@@ -26,7 +26,10 @@ type Bucket struct {
 // Bucket is the store of one bucket with the client's key.
 func (c *Client) Bucket(name string) *Bucket { return &Bucket{Client: c, Name: name} }
 
-var _ store.Store = (*Bucket)(nil)
+var (
+	_ store.Store  = (*Bucket)(nil)
+	_ store.Walker = (*Bucket)(nil)
+)
 
 // Capabilities are S3's with Object Lock: both lock modes, presigned requests, If-None-Match: * (signed into a grant),
 // x-amz-checksum-sha256 and versions.
@@ -112,6 +115,11 @@ func (b *Bucket) Delete(ctx context.Context, key string) error {
 // List returns every object under prefix.
 func (b *Bucket) List(ctx context.Context, prefix string) ([]store.Object, error) {
 	return b.Client.List(ctx, b.Name, prefix)
+}
+
+// Walk hands out every object under prefix as it pages through the listing.
+func (b *Bucket) Walk(ctx context.Context, prefix string, each func(store.Object) error) error {
+	return b.Client.Walk(ctx, b.Name, prefix, each)
 }
 
 // ListVersions returns every version and delete marker under prefix.

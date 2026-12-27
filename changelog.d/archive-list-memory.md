@@ -1,0 +1,1 @@
+- The archive API's memory for listing recovery points now grows with the points, not with the objects in the repositories, so large repositories no longer run it out of memory; `yoink report` lists one namespace at a time.

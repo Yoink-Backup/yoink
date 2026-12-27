@@ -275,12 +275,12 @@ func Catalog(objects []store.Object) map[DataSet][]Backup {
 }
 
 func parseManifestKey(key string) (Backup, bool) {
-	b, name, ok := parseRunKey(key)
+	b, name, ok := ParseRunKey(key)
 	return b, ok && name == ManifestName
 }
 
-// parseRunKey reads the key of an object of a run's directory into the run and the object's name below it.
-func parseRunKey(key string) (Backup, string, bool) {
+// ParseRunKey reads the key of an object of a run's directory into the run and the object's name below it.
+func ParseRunKey(key string) (Backup, string, bool) {
 	parts := strings.SplitN(key, "/", 9)
 	// cluster ns ds backups yyyy mm dd run name
 	if len(parts) != 9 || parts[3] != "backups" {

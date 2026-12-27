@@ -52,6 +52,9 @@ RetentionStrategies, and `get` on `services/proxy` of the reader's Service (reso
 the platform's namespace. Without the DataSets and Restores the command fails. Every other read that fails is named
 under `sources`, and the controls that need it are not compliant.
 
+RecoveryPoints are listed one namespace at a time, only where a data set is assessed. After a list that fails, the
+remaining namespaces are not asked for: their points count as not read.
+
 The API server connects to the reader's Pod for the service proxy. Where the cluster's network policies refuse that,
 the findings are not read and `retentionAndLocks` is `insufficientData`.
 

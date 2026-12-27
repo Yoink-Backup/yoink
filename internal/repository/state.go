@@ -25,6 +25,19 @@ const (
 // only for an older manifest that records none of its own. The error says why a copy is Unverified, nil when the
 // counts are simply unknown.
 func CopyState(m *Manifest, dir string, objects map[string]store.Object, stored Sizes, known func() (map[string]int, error)) (string, error) {
+	var has func(id string, n int) bool
+	if stored != nil {
+		has = func(id string, n int) bool {
+			_, ok := stored[m.DataSet.Prefix()+ObjectPartName(id, n)]
+			return ok
+		}
+	}
+	return CopyStateOf(m, dir, objects, has, known)
+}
+
+// CopyStateOf is CopyState over a reader's own index of the objects repository: stored says whether it holds part n of
+// the object id of m's data set, and is nil when the repository was not listed.
+func CopyStateOf(m *Manifest, dir string, objects map[string]store.Object, stored func(id string, n int) bool, known func() (map[string]int, error)) (string, error) {
 	for _, p := range m.Payload.Parts {
 		o, ok := objects[dir+p.Name]
 		if !ok || o.Size != p.Size {
@@ -51,7 +64,7 @@ func CopyState(m *Manifest, dir string, objects map[string]store.Object, stored 
 			return CopyUnverified, err
 		}
 		for n := 0; n < count; n++ {
-			if _, ok := stored[m.DataSet.Prefix()+ObjectPartName(id, n)]; !ok {
+			if !stored(id, n) {
 				return CopyMissingParts, nil
 			}
 		}

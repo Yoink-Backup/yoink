@@ -23,36 +23,22 @@ func point(run string, references ...string) (*repository.Manifest, string) {
 	return &repository.Manifest{DataSet: orders, Run: run, References: references}, dir
 }
 
-// A point's stored size counts every object it needs, shared ones in full; its unique size only what no other point
-// of the data set references. So two points that share a chunk add up to more than the site holds as stored, and to
-// less as unique.
-func TestACopysStoredSizeCountsSharedObjectsAndItsUniqueSizeDoesNot(t *testing.T) {
-	first, firstDir := point("20261127t040000z", "base", "delta-1")
-	second, secondDir := point("20261128t040000z", "base", "delta-2", "delta-2")
+// A copy's size is its own objects and every object it references, each once, shared ones in full.
+func TestACopysStoredSizeCountsEveryReferencedObjectOnce(t *testing.T) {
+	m, dir := point("20261128t040000z", "base", "delta-2", "delta-2")
 	x := repository.NewSizeIndex(
 		listing(map[string]int64{
-			firstDir + "data/00000.age": 100, firstDir + "manifest.json": 10, firstDir + "catalog.json": 5, firstDir + "evidence.json": 1,
-			secondDir + "data/00000.age": 200, secondDir + "manifest.json": 20,
+			dir + "data/00000.age": 200, dir + "manifest.json": 20,
 			"steel/shop/orders/records/drill/2026/11/28/20261128t050000z.json": 7, // no run's object
 		}),
 		repository.Sizes{
 			"steel/shop/orders/objects/base/00000.age": 1000, "steel/shop/orders/objects/base/00001.age": 500, "steel/shop/orders/objects/base/record.age": 3,
-			"steel/shop/orders/objects/delta-1/00000.age": 40,
 			"steel/shop/orders/objects/delta-2/00000.age": 60,
 			"steel/shop/other/objects/base/00000.age":     9999, // another data set's object of the same ID
 		})
-	x.Count(first)
-	x.Count(second)
-	got, ok := x.Copy(first, firstDir)
-	if want := (repository.CopySize{Own: 116, Referenced: 1543, Unique: 156, UniqueKnown: true}); !ok || got != want {
-		t.Fatalf("first: %+v %v, want %+v", got, ok, want)
-	}
-	if got.Stored() != 1659 {
-		t.Fatalf("stored %d", got.Stored())
-	}
-	got, ok = x.Copy(second, secondDir)
-	if want := (repository.CopySize{Own: 220, Referenced: 1563, Unique: 280, UniqueKnown: true}); !ok || got != want {
-		t.Fatalf("second: %+v %v, want %+v", got, ok, want)
+	got, ok := x.Copy(m, dir)
+	if want := (repository.CopySize{Own: 220, Referenced: 1563}); !ok || got != want || got.Stored() != 1783 {
+		t.Fatalf("%+v %v, want %+v", got, ok, want)
 	}
 }
 
@@ -62,24 +48,10 @@ func TestACopyWithReferencesHasNoSizeWithoutTheObjectsListing(t *testing.T) {
 	with, withDir := point("20261127t040000z", "base")
 	without, withoutDir := point("20261128t040000z")
 	x := repository.NewSizeIndex(listing(map[string]int64{withDir + "manifest.json": 10, withoutDir + "manifest.json": 20}), nil)
-	x.Count(with)
-	x.Count(without)
 	if got, ok := x.Copy(with, withDir); ok {
 		t.Fatalf("a size without the objects: %+v", got)
 	}
-	if got, ok := x.Copy(without, withoutDir); !ok || got.Stored() != 20 || got.Unique != 20 {
-		t.Fatalf("%+v %v", got, ok)
-	}
-}
-
-// A point whose manifest could not be read may share any object, so no copy of its data set claims unique bytes.
-func TestAnUnreadManifestLeavesTheDataSetsUniqueSizesUnknown(t *testing.T) {
-	m, dir := point("20261127t040000z", "base")
-	x := repository.NewSizeIndex(listing(map[string]int64{dir + "manifest.json": 10}), repository.Sizes{"steel/shop/orders/objects/base/00000.age": 1000})
-	x.Count(m)
-	x.Uncounted(orders)
-	got, ok := x.Copy(m, dir)
-	if !ok || got.UniqueKnown || got.Stored() != 1010 {
+	if got, ok := x.Copy(without, withoutDir); !ok || got.Stored() != 20 {
 		t.Fatalf("%+v %v", got, ok)
 	}
 }
@@ -121,9 +93,8 @@ func TestCopyByteTotalsSaturateAcrossPartsAndReferences(t *testing.T) {
 	objects := orders.Prefix() + "objects/"
 	x := repository.NewSizeIndex(listing(map[string]int64{dir + "a": math.MaxInt64, dir + "b": 1}),
 		repository.Sizes{objects + "base/a": math.MaxInt64, objects + "base/b": 1, objects + "delta/a": 1})
-	x.Count(m)
 	got, ok := x.Copy(m, dir)
-	if !ok || got.Own != math.MaxInt64 || got.Referenced != math.MaxInt64 || got.Unique != math.MaxInt64 || got.Stored() != math.MaxInt64 {
+	if !ok || got.Own != math.MaxInt64 || got.Referenced != math.MaxInt64 || got.Stored() != math.MaxInt64 {
 		t.Errorf("copy %+v (known %v), stored %d", got, ok, got.Stored())
 	}
 }

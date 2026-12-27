@@ -148,6 +148,29 @@ type Object struct {
 	LastModified time.Time
 }
 
+// Walker is a store that hands out a listing as it pages through it, so that its reader decides what of it to keep.
+type Walker interface {
+	// Walk calls each with every object under prefix, in the listing's order, and stops at each's first error.
+	Walk(ctx context.Context, prefix string, each func(Object) error) error
+}
+
+// Walk walks a store's listing under prefix: page by page where the store is a Walker, over its whole listing else.
+func Walk(ctx context.Context, s Store, prefix string, each func(Object) error) error {
+	if w, ok := s.(Walker); ok {
+		return w.Walk(ctx, prefix, each)
+	}
+	objects, err := s.List(ctx, prefix)
+	if err != nil {
+		return err
+	}
+	for _, o := range objects {
+		if err := each(o); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Version is one entry of a versioned listing: an object's version or a delete marker.
 type Version struct {
 	Key          string

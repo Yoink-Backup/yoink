@@ -3,8 +3,6 @@ package archive
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +68,7 @@ type Points struct {
 	cache     map[string]keptPoints
 	nextSweep time.Time
 	scanning  map[string]*pointScan
+	measuring chan struct{} // held while one data set's objects and manifests are in memory
 }
 
 type keptPoints struct {
@@ -209,183 +208,39 @@ func (p *Points) addDataSets(ctx context.Context, points []RecoveryPoint) error 
 	return nil
 }
 
-// listing is one repository's listing under a prefix.
-type listing struct {
-	repo    Repository
-	client  store.Store
-	objects map[string]store.Object
-	// stored is the listing of the region's objects repository, nil when it has none
-	stored  repository.Sizes
-	backups map[repository.DataSet][]repository.Backup
-
-	mu        sync.Mutex
-	manifests map[string]readManifest
-	// sizes measures each copy. Older manifests share the part counts recorded by their data set at this site.
-	sizes      *repository.SizeIndex
-	partCounts map[repository.DataSet]referenceCounts
-}
-
-type referenceCounts func() (map[string]int, error)
-
-type readManifest struct {
-	raw []byte
-	m   *repository.Manifest
-	err error
-}
-
-// manifest reads a backup's manifest once per listing.
-func (l *listing) manifest(ctx context.Context, b repository.Backup) ([]byte, *repository.Manifest, error) {
-	key := b.Dir + repository.ManifestName
-	l.mu.Lock()
-	r, ok := l.manifests[key]
-	l.mu.Unlock()
-	if ok {
-		return r.raw, r.m, r.err
+// scan reads the points under a prefix of every repository that want takes (nil: every one), with their files if
+// asked. It keeps of a listing only what the points it returns need: the points repositories' listings as their runs,
+// and an objects repository's one data set at a time (measure).
+func (p *Points) scan(ctx context.Context, prefix string, want func(repository.Backup) bool, files bool) ([]RecoveryPoint, error) {
+	repos, err := p.open()
+	if err != nil {
+		return nil, err
 	}
-	r.raw, r.err = l.client.Get(ctx, key, "", "", maxManifest)
-	if r.err == nil {
-		r.m, r.err = repository.ReadManifest(r.raw)
+	sets, err := p.runs(ctx, repos, prefix)
+	if err != nil {
+		return nil, err
 	}
-	if r.err == nil && (r.m.DataSet != b.DataSet || r.m.Run != b.Run) {
-		r.err = errors.New("the manifest differs from its place")
-	}
-	l.mu.Lock()
-	l.manifests[key] = r
-	l.mu.Unlock()
-	return r.raw, r.m, r.err
-}
-
-// counts are the part counts the data set's manifests in this listing record for their references, newest first, and
-// the first error of a manifest that could not be read: what the age reader takes for an older manifest's references.
-func (l *listing) counts(ctx context.Context, d repository.DataSet) (map[string]int, error) {
-	out := map[string]int{}
-	var first error
-	runs := l.backups[d]
-	for i := len(runs) - 1; i >= 0; i-- {
-		_, m, err := l.manifest(ctx, runs[i])
+	var found []*foundPoint
+	for _, d := range slices.SortedFunc(maps.Keys(sets), func(a, b repository.DataSet) int { return strings.Compare(a.Prefix(), b.Prefix()) }) {
+		points, err := p.measure(ctx, repos, d, sets[d], want)
 		if err != nil {
-			first = cmp.Or(first, err)
-			continue
+			return nil, err
 		}
-		m.AddReferenceCounts(out)
+		found = append(found, points...)
 	}
-	return out, first
-}
-
-// count reads every manifest of the data set in the listing into its size index, once, so that a copy's unique bytes
-// leave out every object another point shares. A manifest that cannot be read leaves the data set's unique bytes
-// unknown.
-func (l *listing) count(ctx context.Context, d repository.DataSet) {
-	if _, counted := l.partCounts[d]; counted {
-		return
-	}
-	l.partCounts[d] = sync.OnceValues(func() (map[string]int, error) { return l.counts(ctx, d) })
-	runs := l.backups[d]
-	manifests := make([]*repository.Manifest, len(runs))
+	out := make([]RecoveryPoint, len(found))
+	errs := make([]error, len(found))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, readers)
-	for i, b := range runs {
+	for i, f := range found {
 		if ctx.Err() != nil {
 			break
 		}
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			if _, m, err := l.manifest(ctx, b); err == nil {
-				manifests[i] = m
-			}
+			out[i], errs[i] = read(ctx, repos, f, files)
 		})
-	}
-	wg.Wait()
-	if ctx.Err() != nil {
-		return
-	}
-	for _, m := range manifests {
-		if m == nil {
-			l.sizes.Uncounted(d)
-			continue
-		}
-		l.sizes.Count(m)
-	}
-}
-
-// scan reads the points under a prefix of every repository that want takes (nil: every one), with their files if
-// asked.
-func (p *Points) scan(ctx context.Context, prefix string, want func(repository.Backup) bool, files bool) ([]RecoveryPoint, error) {
-	listings := make([]*listing, len(p.Repositories))
-	type place struct {
-		d   repository.DataSet
-		run string
-	}
-	found := map[place][]repository.Backup{} // by repository, in Repositories' order; a zero Backup where it lacks one
-	for i, repo := range p.Repositories {
-		client, err := p.Open(repo.Site, repo.Bucket)
-		if err != nil {
-			return nil, err
-		}
-		objects, err := client.List(ctx, prefix)
-		if err != nil {
-			return nil, fmt.Errorf("list the repository %s in %s: %w", repo.Bucket, repo.Site, err)
-		}
-		l := &listing{repo: repo, client: client, objects: map[string]store.Object{}, backups: repository.Catalog(objects), manifests: map[string]readManifest{}}
-		for _, o := range objects {
-			l.objects[o.Key] = o
-		}
-		if repo.Objects != "" {
-			objectsStore, err := p.Open(repo.Site, repo.Objects)
-			if err != nil {
-				return nil, err
-			}
-			stored, err := objectsStore.List(ctx, prefix)
-			if err != nil {
-				return nil, fmt.Errorf("list the objects repository %s in %s: %w", repo.Objects, repo.Site, err)
-			}
-			l.stored = repository.SizesOf(stored)
-		}
-		l.sizes, l.partCounts = repository.NewSizeIndex(l.objects, l.stored), map[repository.DataSet]referenceCounts{}
-		listings[i] = l
-		for d, backups := range l.backups {
-			for _, b := range backups {
-				if d.Cluster != p.Cluster || (want != nil && !want(b)) {
-					continue
-				}
-				k := place{d, b.Run}
-				if found[k] == nil {
-					found[k] = make([]repository.Backup, len(p.Repositories))
-				}
-				found[k][i] = b
-			}
-		}
-	}
-	// every listing counts the manifests of each data set it reads a point of, before any point is measured
-	for k, copies := range found {
-		for i, b := range copies {
-			if b.Dir != "" {
-				listings[i].count(ctx, k.d)
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	out := make([]RecoveryPoint, 0, len(found))
-	errs := make([]error, 0, len(found))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, readers)
-	for _, copies := range found {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		slots <- struct{}{}
-		go func() {
-			defer func() { <-slots; wg.Done() }()
-			point, err := p.read(ctx, listings, copies, files)
-			mu.Lock()
-			defer mu.Unlock()
-			out, errs = append(out, point), append(errs, err)
-		}()
 	}
 	wg.Wait()
 	// Individual unreadable objects leave a copy unverified. Cancellation invalidates the entire scan.
@@ -401,69 +256,28 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 	return out, nil
 }
 
-// read makes one point from its copies (a zero Backup where a repository lacks one): its facts from the first copy
-// whose manifest could be read, each copy's state and lock.
-func (p *Points) read(ctx context.Context, listings []*listing, copies []repository.Backup, files bool) (RecoveryPoint, error) {
-	var point RecoveryPoint
-	var facts *listing
-	var manifest *repository.Manifest
-	var raw []byte
-	var dir string
-	for i, b := range copies {
-		if b.Dir == "" {
-			continue
-		}
-		l := listings[i]
-		point.Namespace, point.Name, point.Spec.Run, point.Spec.DataSet.Name = b.DataSet.Namespace, PointName(b.DataSet.Name, b.Run), b.Run, b.DataSet.Name
-		c := PointCopy{Site: l.repo.Site, Bucket: l.repo.Bucket, State: repository.CopyUnverified}
-		data, m, err := l.manifest(ctx, b)
-		if err == nil {
-			c.State, _ = repository.CopyState(m, b.Dir, l.objects, l.stored, l.partCounts[b.DataSet])
-			if manifest == nil {
-				facts, manifest, raw, dir = l, m, data, b.Dir
-			}
-			if size, ok := l.sizes.Copy(m, b.Dir); ok {
-				c.Size = &PointCopySize{StoredBytes: size.Stored(), OwnBytes: size.Own, ReferencedBytes: size.Referenced}
-				if size.UniqueKnown {
-					c.Size.UniqueBytes = &size.Unique
-				}
-				point.Spec.StoredBytes = store.AddBytes(point.Spec.StoredBytes, c.Size.StoredBytes)
-			}
-		}
-		if info, err := l.client.Head(ctx, b.Dir+repository.ManifestName, ""); err == nil && !info.Lock.Until.IsZero() {
+// read completes a measured point with what is read per point: each copy's lock, the registration and, if asked, the
+// file list.
+func read(ctx context.Context, repos []openRepository, f *foundPoint, files bool) (RecoveryPoint, error) {
+	point := f.point
+	for i := range point.Spec.Copies {
+		c := &point.Spec.Copies[i]
+		if info, err := repos[f.repo[i]].client.Head(ctx, f.dir[i]+repository.ManifestName, ""); err == nil && !info.Lock.Until.IsZero() {
 			c.LockedUntil = &metav1.Time{Time: info.Lock.Until.UTC()}
 		}
-		point.Spec.Copies = append(point.Spec.Copies, c)
 	}
-	point.Labels = map[string]string{LabelDataSet: point.Spec.DataSet.Name}
-	if manifest == nil {
-		if t, err := repository.RunTime(point.Spec.Run); err == nil {
-			point.CreationTimestamp = metav1.NewTime(t)
-		}
+	if f.facts == nil {
 		return point, nil
 	}
-	m := manifest
-	s := &point.Spec
-	point.Labels[LabelKind] = m.Kind
-	s.ID, s.Kind, s.Tier, s.Program, s.Size = repository.PointID(raw), m.Kind, m.Tier, m.Program, m.Payload.Size
-	s.DataBytes = m.DataBytes()
-	s.LogicalBytes = store.AddBytes(s.Size, s.DataBytes)
-	s.Started, s.Finished = &metav1.Time{Time: m.Started.UTC()}, &metav1.Time{Time: m.Finished.UTC()}
-	point.CreationTimestamp = *s.Finished
-	if sum, err := base64.StdEncoding.DecodeString(m.Payload.SHA256); err == nil && len(sum) > 0 {
-		s.Digest = "sha256:" + hex.EncodeToString(sum)
-	}
-	if backup := m.Checks["backup"]; backup != "" {
-		s.MadeBy = &PointMaker{Kind: "Backup", Name: backup}
-	}
-	if pin := m.Checks["catalog"]; pin != "" {
+	client, dir := repos[f.factsRepo].client, f.factsDir
+	if pin := f.facts.catalog; pin != "" {
 		// a catalog that cannot be read or is not the one the manifest pins says nothing about the registration
-		if raw, err := facts.client.Get(ctx, dir+repository.CatalogName, "", "", maxCatalog); err == nil && repository.Digest(raw) == pin {
-			s.Registration = registration(raw)
+		if raw, err := client.Get(ctx, dir+repository.CatalogName, "", "", maxCatalog); err == nil && repository.Digest(raw) == pin {
+			point.Spec.Registration = registration(raw)
 		}
 	}
-	if pin := m.Checks["evidence"]; files && pin != "" {
-		raw, err := facts.client.Get(ctx, dir+repository.EvidenceName, "", "", maxEvidence)
+	if pin := f.facts.evidence; files && pin != "" {
+		raw, err := client.Get(ctx, dir+repository.EvidenceName, "", "", maxEvidence)
 		if err != nil {
 			return point, fmt.Errorf("read the file list of %s/%s: %w", point.Namespace, point.Name, err)
 		}
