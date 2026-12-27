@@ -4,6 +4,11 @@ This page explains the resources and parts of Yoink!, why they are divided as th
 is for anyone who is about to install, operate or use the platform: the [quickstart](quickstart.md) and the
 [how-to guides](operations.md) use these terms, and the [reference](reference.md) describes each part in full.
 
+The program is one static binary written in Go, because a restore has to run where nothing of the platform is
+available: there is no interpreter, runtime or package to install, and nothing to fetch when it starts. One machine
+builds it for Linux, macOS and Windows on amd64 and arm64 without cgo, and the build is reproducible, so a workstation
+that cannot reach the platform can check the binary against the build's checksums.
+
 Yoink! separates three roles:
 
 | Role | Decides | Through |
