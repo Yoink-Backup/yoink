@@ -1,0 +1,1 @@
+- An S3 object read more slowly than its store sends it is buffered up to 1 MiB instead of 4 MiB, so a copier pass that streams 32 objects into a slower store needs up to 96 MiB less memory.
