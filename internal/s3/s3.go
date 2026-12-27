@@ -56,12 +56,18 @@ type Client struct {
 	Now      func() time.Time
 }
 
+// StreamBuffer is how much of one answer the HTTP/2 client takes in ahead of its reader. Go's default is 4 MiB: many
+// objects streamed at once into a slower store then hold that much each. One MiB still carries 30 MiB/s over a round
+// trip of 30 ms, for each object.
+const StreamBuffer = 1 << 20
+
 // transport is every client's: the clients share their connections, and each store keeps as many idle ones as requests
 // run side by side against it (the age reader's lock reads), where Go's default keeps two and closes the others after
 // each request.
 var transport = func() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConnsPerHost = 64
+	t.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: StreamBuffer}
 	return t
 }()
 
