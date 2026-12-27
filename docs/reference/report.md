@@ -6,7 +6,8 @@ It is for platform admins who run it and for the auditors who read it.
 ## Synopsis
 
 ```text
-yoink report --cluster <cluster> [--namespace <namespace>] [--format json|markdown] [--reader <namespace>/<service>:<port>]
+yoink report --cluster <cluster> [--namespace <namespace>] [--format json|markdown]
+    [--reader <namespace>/<service>:<port>] [--copy-budget <duration>]
 ```
 
 The command reads with the caller's own kubeconfig and creates nothing in the cluster. It writes the report to standard
@@ -27,11 +28,16 @@ is compliant only on facts that were read and are current: a fact that is missin
 | `independentCopies` | The newest point has complete copies in the plan's `requiredIndependentDomains` | BackupPlan, BackupSite, RecoveryPoints |
 | `restoreTest` | The last restore test restored and verified data, and is at most the tier's shortest `restoreTests` interval old, plus the same allowance | `status.restores`, retained Restores, BackupTier |
 
-A point may still be on its way to a copy for 9000 seconds per copier write after capture, the chart's default
-`copier.copyBudgetSeconds`. Until then `independentCopies` judges the newest older point, and `retentionAndLocks` does
+A point may still be on its way to a copy for the copy budget per copier write after capture. The budget is the chart's
+`copier.copyBudgetSeconds`, which the age reader states with its findings; `--copy-budget` overrides it, and without
+either it is 9000 seconds, the chart's default. Until then `independentCopies` judges the newest older point, and `retentionAndLocks` does
 not count the copy as missing.
 
 The age reader's findings are current for an hour after its poll.
+
+Without any recorded restore test, `restoreTest` is `nonCompliant` once the DataSet is older than that limit, and
+`insufficientData` before. It is also `insufficientData` where the status may leave out a test that ran: it holds only
+stopped ones, or a retained Restore shows a success it does not list.
 
 `restoreTest` reports the test's Restore, when it finished, the point, the duration, the age of the restored data and
 the ConfigMap that holds the [full record](procedure-runs.md#restore-records). The platform records a restore test as
@@ -65,7 +71,7 @@ changes the version.
 | `sources[]` | `name` of each read, and `error` when it failed |
 
 `evidence` holds what concerns its control: `tier`, `enrollmentState`, `point` (`id`, `run`, `taken`, `ageSeconds`),
-`limitSeconds`, `pointsChecked`, `locks[]` (`site`, `polled`, `wrong`, `unread`), `findings` (the first 20 violations
+`limitSeconds`, `copyBudgetSeconds`, `copyBudgetSource` (`option`, `ageReader` or `default`), `pointsChecked`, `locks[]` (`site`, `polled`, `wrong`, `unread`), `findings` (the first 20 violations
 and gaps), `failureDomains`, `requiredFailureDomains` and `restoreTest` (`restore`, `record`, `finished`, `phase`,
 `class`, `point`, `durationSeconds`, `restoredDataAgeSeconds`, `requestedBy`, `targetRemoved`).
 
@@ -81,6 +87,10 @@ and gaps), `failureDomains`, `requiredFailureDomains` and `restoreTest` (`restor
 
 ## Limits
 
+- `restoreTest` judges the newest restore test of any point selection against the tier's shortest interval, so a
+  selection that stopped running goes unnoticed while another one runs.
+- A restore that ended before the coordinator kept records, and whose Restore was deleted, is in no status, so a data
+  set tested only that way counts as never tested.
 - The report covers registered data sets. It does not find data that nothing registered.
 - A point of which no repository lists a manifest any more does not appear, so the report does not notice its absence.
 - The age reader checks an object's lock when it first sees the object and keeps the result.

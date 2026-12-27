@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"strings"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -26,6 +27,7 @@ type Facts struct {
 	PointsErr          error
 	Findings           api.Findings
 	FindingsErr        error
+	CopyBudget         time.Duration // the caller's, 0 when not said
 }
 
 // Declarations are the administrator's placement and retention as the caller may read it. Tiers are keyed by their name

@@ -274,9 +274,14 @@ func TestRestoreTest(t *testing.T) {
 		{"outcome unknown", last(func(r *statusview.FinishedRestore) { r.Class = "Something" }), Insufficient},
 		{"no finish time", last(func(r *statusview.FinishedRestore) { r.Finished = nil }), Insufficient},
 		{"finished in the future", last(func(r *statusview.FinishedRestore) { r.Finished = ago(-time.Hour) }), Insufficient},
-		{"never tested", func(f *Facts) { f.DataSets[0].Finished = nil }, Insufficient},
-		{"only a replacement check", last(func(r *statusview.FinishedRestore) { r.Check = "replacement" }), Insufficient},
-		{"only a restore beside", last(func(r *statusview.FinishedRestore) { r.Mode = "beside" }), Insufficient},
+		{"never tested and overdue", func(f *Facts) { f.DataSets[0].Finished = nil }, NonCompliant},
+		{"only a replacement check, overdue", last(func(r *statusview.FinishedRestore) { r.Check = "replacement" }), NonCompliant},
+		{"only a restore beside, overdue", last(func(r *statusview.FinishedRestore) { r.Mode = "beside" }), NonCompliant},
+		{"never tested, the first not due", func(f *Facts) { f.DataSets[0].Finished, f.DataSets[0].Created = nil, *ago(24 * time.Hour) }, Insufficient},
+		{"never tested, age unknown", func(f *Facts) { f.DataSets[0].Finished, f.DataSets[0].Created = nil, metav1.Time{} }, Insufficient},
+		{"a passed test the records do not show", func(f *Facts) {
+			f.DataSets[0].Finished, f.Restores = nil, []statusview.Restore{retained("True", "Verified", time.Hour)}
+		}, Insufficient},
 		{"only stopped", last(func(r *statusview.FinishedRestore) { r.Phase = "Stopped" }), Insufficient},
 		{"tier declares no test", func(f *Facts) { g := f.Declared.Tiers["gold"]; g.RestoreTests = nil; f.Declared.Tiers["gold"] = g }, Insufficient},
 		{"tiers unreadable", func(f *Facts) { f.Declared.Tiers, f.Declared.TiersErr = nil, errDenied }, Insufficient},
@@ -345,6 +350,36 @@ func TestMarkdownAndJSON(t *testing.T) {
 	for _, want := range []string{`"schemaVersion":"yoink.report/v1"`, `"generatedAt":"2030-03-10T12:00:00Z"`, `"status":"compliant"`, `"inventory":"registeredDataSets"`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("no %s in %s", want, data)
+		}
+	}
+}
+
+func TestTheCopyBudgetIsTheReadersUnlessTheCallerSaysOne(t *testing.T) {
+	// a point three hours old that has not reached site b, one write after capture
+	young := func(f *Facts) {
+		f.Points = []archive.RecoveryPoint{point(3*time.Hour, "a"), point(9*time.Hour, "a", "b")}
+	}
+	for _, c := range []struct {
+		name           string
+		reader, option time.Duration
+		seconds        int64
+		source         string
+		want           Status
+	}{
+		{"neither said", 0, 0, 9000, "default", NonCompliant},
+		{"the reader's", 4 * time.Hour, 0, 14400, "ageReader", Compliant},
+		{"the option over the reader's", 4 * time.Hour, time.Hour, 3600, "option", NonCompliant},
+	} {
+		f := good()
+		young(&f)
+		f.Findings.CopyBudgetSeconds, f.CopyBudget = int(c.reader.Seconds()), c.option
+		// retention: the copy that is not there yet
+		got := control(t, f, ControlRetention)
+		if got.Status != c.want || got.Evidence.CopyBudgetSeconds != c.seconds || got.Evidence.CopyBudgetSource != c.source {
+			t.Errorf("%s: %s, budget %d from %q (%s)", c.name, got.Status, got.Evidence.CopyBudgetSeconds, got.Evidence.CopyBudgetSource, got.Reason)
+		}
+		if e := control(t, f, ControlCopies).Evidence; e.CopyBudgetSeconds != c.seconds || e.CopyBudgetSource != c.source {
+			t.Errorf("%s: copies used %d from %q", c.name, e.CopyBudgetSeconds, e.CopyBudgetSource)
 		}
 	}
 }

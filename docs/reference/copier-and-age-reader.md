@@ -186,7 +186,8 @@ The reader serves each data set's newest finished run of each type from the
 
 From the same listings the reader measures what each repository holds of each data set, by `dataset`, `location` (the
 site) and `repository` (the `BackupStore`'s name). No series names a point. The findings the reader serves at
-`/v1/findings` carry the same sizes per data set, site and repository.
+`/v1/findings` carry the same sizes per data set, site and repository, and the copy budget per copier write
+(`copyBudgetSeconds`), which [the audit report](report.md) judges with.
 
 | Metric | Meaning |
 | --- | --- |

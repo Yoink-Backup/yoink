@@ -28,6 +28,7 @@ func Report(ctx context.Context, args []string, out, errOut io.Writer, connect C
 	kubeContext := fs.String("context", "", "kubeconfig context")
 	format := fs.String("format", "json", "json or markdown")
 	reader := fs.String("reader", readerService, "the age reader's Service, <namespace>/<service>:<port>, read through the API server's service proxy")
+	copyBudget := fs.Duration("copy-budget", 0, "how long one copier write after capture may take (the chart's copier.copyBudgetSeconds; default: what the age reader says, else 2h30m)")
 	var namespace string
 	fs.Func("namespace", "limit the report to one Kubernetes namespace", func(value string) error {
 		if !statusview.ValidNamespace(value) {
@@ -45,7 +46,7 @@ func Report(ctx context.Context, args []string, out, errOut io.Writer, connect C
 	}
 	readerNamespace, service, _ := strings.Cut(*reader, "/")
 	service, port, _ := strings.Cut(service, ":")
-	if *cluster == "" || fs.NArg() != 0 || (*format != "json" && *format != "markdown") || readerNamespace == "" || service == "" || port == "" {
+	if *cluster == "" || fs.NArg() != 0 || (*format != "json" && *format != "markdown") || readerNamespace == "" || service == "" || port == "" || *copyBudget < 0 {
 		fs.Usage()
 		return ExitUsage
 	}
@@ -67,6 +68,7 @@ func Report(ctx context.Context, args []string, out, errOut io.Writer, connect C
 		fmt.Fprintf(errOut, "yoink report: %v\n", err)
 		return ExitFailed
 	}
+	facts.CopyBudget = *copyBudget
 	result := report.Evaluate(facts, env.Now(), program)
 	if *format == "markdown" {
 		_, err = io.WriteString(out, result.Markdown())

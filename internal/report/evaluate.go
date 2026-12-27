@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	// copyBudget is how long one copier write after capture may take, the chart's default copier.copyBudgetSeconds,
-	// which the caller cannot read from the cluster.
-	copyBudget = 9000 * time.Second
+	// defaultCopyBudget is how long one copier write after capture may take when neither the age reader nor the caller
+	// says: the chart's default copier.copyBudgetSeconds.
+	defaultCopyBudget = 9000 * time.Second
 	// findingsAge is how old the age reader's last poll may be; it polls every few minutes.
 	findingsAge = time.Hour
 	// skew is how far in the report's future a time may lie before it is no fact.
@@ -63,6 +63,29 @@ func Evaluate(f Facts, now time.Time, program string) Report {
 	}
 	r.Summary.NotAssessed = len(r.NotAssessed)
 	return r
+}
+
+// copyBudget is how long one copier write after capture may take, and who says so.
+func (f Facts) copyBudget() (time.Duration, string) {
+	switch {
+	case f.CopyBudget > 0:
+		return f.CopyBudget, "option"
+	case f.FindingsErr == nil && f.Findings.CopyBudgetSeconds > 0:
+		return time.Duration(f.Findings.CopyBudgetSeconds) * time.Second, "ageReader"
+	}
+	return defaultCopyBudget, "default"
+}
+
+// copyTime is how long a copy that many copier writes after capture may take.
+func (j judgement) copyTime(hops int) time.Duration {
+	budget, _ := j.Facts.copyBudget()
+	return time.Duration(hops) * budget
+}
+
+// budgetEvidence puts the copy budget a control was judged with into its evidence.
+func (j judgement) budgetEvidence(c *Control) {
+	budget, source := j.Facts.copyBudget()
+	c.Evidence.CopyBudgetSeconds, c.Evidence.CopyBudgetSource = int64(budget.Seconds()), source
 }
 
 type judgement struct {
@@ -241,6 +264,7 @@ func (j judgement) retention() Control {
 	if why != "" {
 		return c.end(Insufficient, "%s", why)
 	}
+	j.budgetEvidence(&c)
 	var p problems
 	verified := map[string]bool{}
 	if j.PointsErr != nil {
@@ -309,7 +333,7 @@ func (j judgement) copyLock(p *problems, point datedPoint, want placement.Declar
 	case until.After(point.taken.AddDate(0, 0, want.Days)):
 		p.violate("retention keeps copy %s longer than its store at site %s locks it (%d days)", want.Name, want.Site, want.Days)
 	}
-	pending := j.now.Sub(point.taken) <= time.Duration(want.Hops)*copyBudget
+	pending := j.now.Sub(point.taken) <= j.copyTime(want.Hops)
 	found := false
 	for _, have := range point.Spec.Copies {
 		if have.Site != want.Site {
@@ -420,6 +444,7 @@ func (j judgement) copies() Control {
 		return c.end(Insufficient, "the RecoveryPoints could not be read")
 	}
 	c.Evidence.RequiredDomains = plan.RequiredDomains
+	j.budgetEvidence(&c)
 	own, unknown := j.points()
 	if len(own) == 0 {
 		return c.end(Insufficient, "no point to judge")
@@ -430,8 +455,8 @@ func (j judgement) copies() Control {
 	}
 	judge := own[0]
 	held, unsure := j.holders(judge)
-	if len(held) < plan.RequiredDomains && j.now.Sub(judge.taken) <= time.Duration(hops)*copyBudget {
-		older := slices.IndexFunc(own, func(p datedPoint) bool { return j.now.Sub(p.taken) > time.Duration(hops)*copyBudget })
+	if len(held) < plan.RequiredDomains && j.now.Sub(judge.taken) <= j.copyTime(hops) {
+		older := slices.IndexFunc(own, func(p datedPoint) bool { return j.now.Sub(p.taken) > j.copyTime(hops) })
 		if older < 0 {
 			return c.end(Insufficient, "every point is still within its copy time")
 		}
@@ -440,7 +465,7 @@ func (j judgement) copies() Control {
 	}
 	c.Evidence.Point, c.Evidence.Domains = judge.evidence(j.now), held
 	newer := func(p datedPoint) bool {
-		return p.taken.IsZero() || (p.taken.After(judge.taken) && j.now.Sub(p.taken) > time.Duration(hops)*copyBudget)
+		return p.taken.IsZero() || (p.taken.After(judge.taken) && j.now.Sub(p.taken) > j.copyTime(hops))
 	}
 	switch {
 	case len(held) >= plan.RequiredDomains && slices.ContainsFunc(unknown, newer):
@@ -494,7 +519,7 @@ func (j judgement) restoreTest() Control {
 	}
 	switch {
 	case last == nil:
-		return c.end(Insufficient, "no finished restore test is recorded")
+		return j.untested(c)
 	case last.Phase == api.Failed:
 		return c.end(NonCompliant, "the last restore test, %s, failed", last.Restore)
 	case last.Phase != api.Succeeded:
@@ -506,24 +531,54 @@ func (j judgement) restoreTest() Control {
 	case last.Finished == nil || last.Finished.After(j.now.Add(skew)):
 		return c.end(Insufficient, "the last restore test, %s, has no time that can be", last.Restore)
 	}
-	t, why := j.tier(j.d.Tier)
+	limit, why := j.testLimit()
 	if why != "" {
 		return c.end(Insufficient, "%s", why)
 	}
-	if len(t.RestoreTests) == 0 {
-		return c.end(Insufficient, "tier %s declares no restore test, so none says how recent one must be", j.d.Tier)
-	}
-	every := t.RestoreTests[0].Every
-	for _, rule := range t.RestoreTests {
-		every = min(every, rule.Every)
-	}
-	limit := late(every)
 	c.Evidence.LimitSeconds = int64(limit.Seconds())
 	since := j.now.Sub(last.Finished.Time)
 	if since > limit {
 		return c.end(NonCompliant, "the last restore test passed %s ago, more than %s", age(since), age(limit))
 	}
 	return c.end(Compliant, "restore test %s passed %s ago, within %s", last.Restore, age(since), age(limit))
+}
+
+// testLimit is how old the last restore test may be under the data set's tier, or why none says.
+func (j judgement) testLimit() (time.Duration, string) {
+	t, why := j.tier(j.d.Tier)
+	if why != "" {
+		return 0, why
+	}
+	if len(t.RestoreTests) == 0 {
+		return 0, fmt.Sprintf("tier %s declares no restore test, so none says how recent one must be", j.d.Tier)
+	}
+	every := t.RestoreTests[0].Every
+	for _, rule := range t.RestoreTests {
+		every = min(every, rule.Every)
+	}
+	return late(every), ""
+}
+
+// untested judges a data set without a restore test in its records. It is a violation once one is overdue, except
+// where the status may leave out one that ran: it keeps the newest of the drills whatever their end, so a stopped one
+// can stand for an older one, and a retained Restore can show a test the status does not hold yet.
+func (j judgement) untested(c Control) Control {
+	limit, why := j.testLimit()
+	if why != "" {
+		return c.end(Insufficient, "%s", why)
+	}
+	c.Evidence.LimitSeconds = int64(limit.Seconds())
+	switch {
+	case slices.ContainsFunc(j.d.Finished, func(r statusview.FinishedRestore) bool { return r.Mode == api.ModeDrill && r.Check == "" }):
+		return c.end(Insufficient, "only stopped restore tests are recorded, and the status may leave out an older one")
+	case slices.ContainsFunc(j.Restores, func(r statusview.Restore) bool {
+		return r.Namespace == j.d.Namespace && r.DataSet == j.d.Name && r.Mode == api.ModeDrill && !r.ReplacementCheck && r.Outcome.Status == "True"
+	}):
+		return c.end(Insufficient, "a retained restore test succeeded that the records do not show")
+	case j.d.Created.IsZero() || j.now.Sub(j.d.Created.Time) <= limit:
+		return c.end(Insufficient, "no finished restore test is recorded yet, and the first is not overdue")
+	}
+	return c.end(NonCompliant, "no restore test is recorded, though the data set is older than %s", age(limit))
 }
 
 // age writes a duration to the minute.

@@ -117,7 +117,7 @@ func TestReportUsage(t *testing.T) {
 	_, _, connect := reportCluster(response{})
 	for _, args := range [][]string{
 		{}, {"--cluster", "lab", "shop/orders"}, {"--cluster", "lab", "--format", "pdf"}, {"--cluster", "lab", "--reader", "backup-reader"},
-		{"--cluster", "lab", "--namespace", "Not/A"},
+		{"--cluster", "lab", "--namespace", "Not/A"}, {"--cluster", "lab", "--copy-budget", "-1h"},
 	} {
 		var out, errs bytes.Buffer
 		if code := Report(t.Context(), args, &out, &errs, connect, "1.2.3"); code != ExitUsage || out.Len() != 0 {

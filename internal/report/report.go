@@ -97,16 +97,20 @@ type Control struct {
 
 // Evidence is the facts a control was judged on; each control sets the fields that concern it.
 type Evidence struct {
-	Tier            string               `json:"tier,omitempty"`
-	EnrollmentState string               `json:"enrollmentState,omitempty"`
-	Point           *Point               `json:"point,omitempty"`
-	LimitSeconds    int64                `json:"limitSeconds,omitempty"`
-	PointsChecked   int                  `json:"pointsChecked,omitempty"`
-	Locks           []SiteLocks          `json:"locks,omitempty"`
-	Findings        []string             `json:"findings,omitempty"` // the violations and gaps, the first maxFindings
-	Domains         []string             `json:"failureDomains,omitempty"`
-	RequiredDomains int                  `json:"requiredFailureDomains,omitempty"`
-	RestoreTest     *RestoreTestEvidence `json:"restoreTest,omitempty"`
+	Tier            string      `json:"tier,omitempty"`
+	EnrollmentState string      `json:"enrollmentState,omitempty"`
+	Point           *Point      `json:"point,omitempty"`
+	LimitSeconds    int64       `json:"limitSeconds,omitempty"`
+	PointsChecked   int         `json:"pointsChecked,omitempty"`
+	Locks           []SiteLocks `json:"locks,omitempty"`
+	Findings        []string    `json:"findings,omitempty"` // the violations and gaps, the first maxFindings
+	Domains         []string    `json:"failureDomains,omitempty"`
+	RequiredDomains int         `json:"requiredFailureDomains,omitempty"`
+	// CopyBudgetSeconds is how long one copier write after capture was allowed to take, and CopyBudgetSource who says:
+	// "option", "ageReader" or "default".
+	CopyBudgetSeconds int64                `json:"copyBudgetSeconds,omitempty"`
+	CopyBudgetSource  string               `json:"copyBudgetSource,omitempty"`
+	RestoreTest       *RestoreTestEvidence `json:"restoreTest,omitempty"`
 }
 
 // Point is a recovery point: its ID, when it was taken and how old that was at the report.
