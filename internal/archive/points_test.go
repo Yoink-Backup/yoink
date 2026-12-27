@@ -393,3 +393,57 @@ func TestACopyShowsItsStoredAndUniqueBytes(t *testing.T) {
 		t.Fatalf("a get: %+v", size)
 	}
 }
+
+// A manifest that cannot be read may reference any object: no copy of its data set at that site claims unique bytes,
+// though each keeps what it stores and references. Its own copy is Unverified without a size, and its point takes its
+// facts from the site where the manifest can be read.
+func TestAnUnreadManifestLeavesItsSitesUniqueBytesUnknown(t *testing.T) {
+	points, srv, _ := archivetest.Points(t)
+	d := repository.DataSet{Cluster: archivetest.Cluster, Namespace: "shop", Name: "orders"}
+	id := repository.NewObjectID()
+	key, _ := d.ObjectPartKey(repository.ObjectPartName(id, 0))
+	for i, site := range []struct{ points, objects, region string }{{archivetest.PointsA, "objects-a", "region-a"}, {archivetest.PointsB, "objects-b", "region-b"}} {
+		srv.AddBucket(site.objects, site.region, 60, map[string][]string{archivetest.CatalogKey: {s3test.Get, s3test.List}})
+		points.Repositories[i].Objects = site.objects
+		srv.Store(site.objects, key, make([]byte, 1000), time.Now(), nil)
+	}
+	readable, damaged := "20261127t040000z", "20261128t040000z"
+	ids := map[string]string{}
+	for _, bucket := range []string{archivetest.PointsA, archivetest.PointsB} {
+		for _, run := range []string{readable, damaged} {
+			archivetest.Seed(t, srv, bucket, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: run, Kind: "bucket"})
+			dir, _ := d.BackupDir(run)
+			o := srv.Object(bucket, dir+repository.ManifestName)
+			m, err := repository.ReadManifest(o.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.References, m.ReferencePartCounts = []string{id}, []int{1}
+			body, _ := json.Marshal(m)
+			ids[run] = repository.PointID(body)
+			if bucket == archivetest.PointsA && run == damaged {
+				body = body[:len(body)/2]
+			}
+			srv.Store(bucket, dir+repository.ManifestName, body, o.LastModified, nil)
+		}
+	}
+	list, err := points.List(t.Context(), "shop")
+	if err != nil || len(list) != 2 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	got := byName(list)
+	first := got["orders."+readable].Spec.Copies
+	if size := first[0].Size; size == nil || size.ReferencedBytes != 1000 || size.StoredBytes != size.OwnBytes+1000 || size.UniqueBytes != nil {
+		t.Errorf("the readable copy beside the damaged one: %+v", size)
+	}
+	if size := first[1].Size; size == nil || size.UniqueBytes == nil || *size.UniqueBytes != size.OwnBytes {
+		t.Errorf("the other site read every manifest: %+v", size)
+	}
+	second := got["orders."+damaged].Spec
+	if second.Copies[0].State != repository.CopyUnverified || second.Copies[0].Size != nil || second.Copies[1].State != repository.CopyVisible {
+		t.Errorf("the damaged copy: %+v", second.Copies)
+	}
+	if second.ID != ids[damaged] || second.Kind != "bucket" || second.Finished == nil {
+		t.Errorf("facts from the site that can be read: %+v", second)
+	}
+}
