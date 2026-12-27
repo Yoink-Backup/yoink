@@ -200,7 +200,7 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: backup-reader }
   podMetricsEndpoints:
-    - { port: metrics, path: /metrics, interval: 60s }
+    - { port: metrics, path: /metrics, interval: 60s, honorLabels: true }
 {{- end }}
 {{- end }}
 {{- end }}
