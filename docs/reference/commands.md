@@ -3,8 +3,8 @@
 ## Overview
 
 This page lists every command of `yoink` with its arguments, as `yoink help` prints them; run a command with `-h`
-for its options. Exit codes: 0 done (a warning included), 1 a step failed, 2 usage error. What the commands do is
-explained in the how-to guides: [the guides' index](../operations.md) for the commands against a cluster,
+for its options. Exit codes: 0 done (a warning included), 1 a step failed, 2 usage error; [`yoink report`](report.md) adds
+3 and 4 for its verdict. What the commands do is explained in the how-to guides: [the guides' index](../operations.md) for the commands against a cluster,
 [restore without the cluster](../how-to/restore-without-the-cluster.md) for the offline ones, and the other reference
 pages for the platform's own.
 
@@ -17,6 +17,10 @@ With your kubeconfig and your sign-in:
 ```text
   preview-enrollment --cluster <cluster> [--policy <file>]   evaluate registration against live resource metadata
   status --cluster <cluster> [--namespace <namespace>]  registered DataSets and retained Restores as JSON, including procedure enrollment
+  report --cluster <cluster> [--namespace <namespace>] [--format json|markdown]
+                                                   audit report on every registered data set's protection, control by
+                                                   control; it exits 0 when all hold, 3 when one does not, 4 when data
+                                                   is insufficient
   backup <namespace>/<data set> --cluster <cluster> [--reason <why>]
                                                    start the data set's backup now: a Backup of the procedure-bound data set
   test   <namespace>/<data set> --cluster <cluster> [--reason <why>]

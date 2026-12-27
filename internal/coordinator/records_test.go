@@ -129,3 +129,30 @@ func TestTheStatusKeepsTheNewestRestoreTestAndTheNewestRestoreOfAPerson(t *testi
 		t.Fatalf("shown: %+v", shown)
 	}
 }
+
+// The DataSet's status says each restore's outcome class, so that whoever may read it tells a verified restore test
+// from one that restored nothing, after the Restore is gone.
+func TestTheStatusShowsEachRestoresClass(t *testing.T) {
+	e, _, _ := restoreEnv(t)
+	records := []RestoreRecord{
+		{Restore: "verified", Mode: api.ModeDrill, Phase: api.Succeeded, Class: "Verified"},
+		{Restore: "nothing", Mode: api.ModeDrill, Phase: api.Succeeded, Class: api.RestoredNothing},
+		{Restore: "failed", Mode: api.ModeDrill, Phase: api.Failed, Class: "PlatformError"},
+	}
+	if err := e.runner().showRestores(t.Context(), "shop", "orders", records); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, _, _ := unstructured.NestedSlice(ds.Object, "status", "restores")
+	if len(shown) != len(records) {
+		t.Fatalf("the DataSet's status: %v", shown)
+	}
+	for i, rec := range records {
+		if got := shown[i].(map[string]any)["class"]; got != rec.Class {
+			t.Errorf("%s: class %v, want %s", rec.Restore, got, rec.Class)
+		}
+	}
+}

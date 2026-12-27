@@ -137,6 +137,9 @@ const (
 type Findings struct {
 	Polled   time.Time                     `json:"polled"`
 	DataSets map[string]map[string]Finding `json:"dataSets"`
+	// CopyBudgetSeconds is how long the copier may take for one copier write after another, as the chart set it; 0 is
+	// not said.
+	CopyBudgetSeconds int `json:"copyBudgetSeconds,omitempty"`
 	// Unlisted are the locations with a repository the last poll could not list: what they show is an earlier poll's,
 	// and whatever came since is unread.
 	Unlisted []string `json:"unlisted,omitempty"`

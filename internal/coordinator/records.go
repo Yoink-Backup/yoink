@@ -304,6 +304,7 @@ type restoreSummary struct {
 	Restore        string `json:"restore"`
 	Mode           string `json:"mode,omitempty"`
 	Check          string `json:"check,omitempty"`
+	Class          string `json:"class,omitempty"`
 	RequestedBy    string `json:"requestedBy,omitempty"`
 	Reason         string `json:"reason,omitempty"`
 	Tier           string `json:"tier,omitempty"`
@@ -355,7 +356,7 @@ func recordKind(rec RestoreRecord) string {
 }
 
 func summaryOf(rec RestoreRecord) restoreSummary {
-	s := restoreSummary{Restore: rec.Restore, Mode: rec.Mode, Check: rec.Check, RequestedBy: rec.RequestedBy, Reason: rec.Reason, Tier: rec.Tier, Finished: rec.Finished,
+	s := restoreSummary{Restore: rec.Restore, Mode: rec.Mode, Check: rec.Check, Class: rec.Class, RequestedBy: rec.RequestedBy, Reason: rec.Reason, Tier: rec.Tier, Finished: rec.Finished,
 		Phase: rec.Phase, Point: rec.Point}
 	if len(s.Reason) > maxReason {
 		s.Reason = s.Reason[:maxReason]

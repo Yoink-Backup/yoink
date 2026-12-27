@@ -153,6 +153,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.refusedRestoreTest.slot` | string (date-time) | The slot the refused run was due at. Required. |
 | `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
 | `status.restores[].check` | string | "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen one, whose series carry type="replacement", apart from the restore tests'. One of `replacement`. |
+| `status.restores[].class` | string | Its outcome's class: Verified or RestoredNothing for a restore test that succeeded, Stopped, or the failure's class in the failure catalog. Unset for a restore shown by a version that did not write it. |
 | `status.restores[].copy` | string | The copy the restore made: a separate copy's new store, or an external point's copy at its maker's. |
 | `status.restores[].dataAgeSeconds` | integer (int64) | How old the restored data was when the restore was requested, from the point's time. |
 | `status.restores[].exposedSeconds` | integer (int64) | How long an external point's copy admitted addresses beyond the allowed ones, all stretches summed. |

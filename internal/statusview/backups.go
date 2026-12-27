@@ -32,6 +32,8 @@ func explain(reason string) *failure.Explanation {
 type Tier struct {
 	CaptureEvery time.Duration
 	RestoreTests []TierTest
+	// PlanRef and RetentionRef name the tier's BackupPlan and RetentionStrategy.
+	PlanRef, RetentionRef string
 }
 
 // TierTest is one restore-test rule of a tier: how often, and which points it tests ("latest": the newest).
@@ -40,14 +42,21 @@ type TierTest struct {
 	Select []string
 }
 
-// ReadTier reads a BackupTier's cadence (spec.captureEvery) and restore-test rules (spec.restoreTests). A rule whose
-// interval is no cadence is left out, as the coordinator's scheduler leaves it out.
+// ReadTier reads a BackupTier's cadence, restore-test rules and references, as TierOf does.
 func ReadTier(ctx context.Context, client dynamic.Interface, tier string) (Tier, error) {
 	o, err := client.Resource(api.BackupTiers).Get(ctx, tier, metav1.GetOptions{})
 	if err != nil {
 		return Tier{}, err
 	}
+	return TierOf(o)
+}
+
+// TierOf reads a BackupTier's cadence (spec.captureEvery), restore-test rules (spec.restoreTests), plan and retention
+// references. A rule whose interval is no cadence is left out, as the coordinator's scheduler leaves it out.
+func TierOf(o *unstructured.Unstructured) (Tier, error) {
 	var spec struct {
+		PlanRef      string `json:"planRef"`
+		RetentionRef string `json:"retentionRef"`
 		CaptureEvery string `json:"captureEvery"`
 		RestoreTests []struct {
 			Every  string   `json:"every"`
@@ -61,7 +70,7 @@ func ReadTier(ctx context.Context, client dynamic.Interface, tier string) (Tier,
 	if err != nil {
 		return Tier{}, err
 	}
-	t := Tier{CaptureEvery: every}
+	t := Tier{CaptureEvery: every, PlanRef: spec.PlanRef, RetentionRef: spec.RetentionRef}
 	for _, rule := range spec.RestoreTests {
 		if every, err := api.ParseCadence(rule.Every); err == nil {
 			t.RestoreTests = append(t.RestoreTests, TierTest{Every: every, Select: rule.Select})

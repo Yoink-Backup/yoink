@@ -14,6 +14,7 @@ hosting must provide, the [resources](resources.md) pages list every field of ev
 | --- | --- |
 | [Commands](reference/commands.md) | Against a cluster, Offline, In a cluster, The program itself |
 | [Alerts](reference/alerts.md) | What the chart renders, Replacements, Enrollment, Backups, External points, Restore tests, Storage, Storage quotas, Recovery bundle, Transfer workers, Metrics the alerts read, Metrics for alerts of your own |
+| [The audit report](reference/report.md) | Synopsis, Controls, Rights, Format, Exit codes, Limits |
 | [The CRDs](reference/crds.md) | Where the CRDs come from, Chart values, What the coordinator checks at start, Versions |
 | [The backups' repository](reference/repository.md) | The keys of a repository, Chunks and compression |
 | [Store backends](reference/store-backends.md) | What the platform asks of a backend, A tier across three backends, S3-compatible backends, Keys of each driver |
@@ -37,7 +38,8 @@ hosting must provide, the [resources](resources.md) pages list every field of ev
 
 The public interface is the command names, their arguments and exit codes, and the formats of the backups' manifests
 that the program reads; an incompatible change to it needs a major version. The exit codes are 0 (done, a warning
-included), 1 (a step failed) and 2 (usage error). The repository's layout and manifest (format 1), the annotations the
+included), 1 (a step failed) and 2 (usage error);
+[`yoink report`](reference/report.md#exit-codes) adds 3 and 4. The repository's layout and manifest (format 1), the annotations the
 program sets, the [restore records](reference/procedure-runs.md#restore-records) (`restores.json.gz`) and the
 platform's API (`backup.yoink-backup.org`) belong to the interface too. Below 1.0 a minor version may drop a part of
 the interface once nothing needs that part any more.

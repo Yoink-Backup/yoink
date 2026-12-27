@@ -21,6 +21,9 @@ The locks, the encryption and the records can serve as evidence for protected, i
 ISO/IEC 27001:2022 Annex A 8.13, SOC 2, BSI C5:2020, NIS2 Art. 21(2)(c), DORA Art. 12, CIS Controls v8 11.3 and 11.4,
 and NIST CSF 2.0 PR.DS-11.
 
+[`yoink report`](reference/report.md) states per data set, with the evidence and a date, whether these properties held
+when it ran. It is not stored or scheduled by the platform.
+
 ## Where the evidence ends
 
 Some rules ask for records that cannot be altered or erased: SEC Rule 17a-4(f) (its non-rewriteable, non-erasable

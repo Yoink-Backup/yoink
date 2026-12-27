@@ -68,6 +68,9 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 	storePlanPoint(t, srv, "c-r30", "20261123t040000z", "T2", written)
 	r.Poll(context.Background())
 	out := series(reg)
+	if got := r.Findings().CopyBudgetSeconds; got != 7200 {
+		t.Errorf("the findings say a copy budget of %d s", got)
+	}
 	ds := `dataset="web-app/web-app-postgresql"`
 	for _, want := range []string{
 		`yoink_copy_planned{` + ds + `,location="region-a"} 1`,

@@ -58,6 +58,7 @@ nav = [
     "docs/reference/crds.md",
     "docs/chart-values.md",
     "docs/reference/alerts.md",
+    "docs/reference/report.md",
     "docs/reference/repository.md",
     "docs/reference/store-backends.md",
     "docs/reference/storage-permissions.md",

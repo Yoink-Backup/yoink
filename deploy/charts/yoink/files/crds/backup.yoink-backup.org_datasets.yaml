@@ -871,6 +871,12 @@ spec:
                       enum:
                       - replacement
                       type: string
+                    class:
+                      description: |-
+                        Its outcome's class: Verified or RestoredNothing for a restore test that succeeded, Stopped, or the failure's
+                        class in the failure catalog. Unset for a restore shown by a version that did not write it.
+                      maxLength: 256
+                      type: string
                     copy:
                       description: 'The copy the restore made: a separate copy''s
                         new store, or an external point''s copy at its maker''s.'

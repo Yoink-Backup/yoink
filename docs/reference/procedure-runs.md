@@ -432,7 +432,7 @@ coordinator writes the record into the journal and only then reports the end in 
 | The whole `status.external` | For an external point ([external points](external-points.md)) |
 
 The DataSet's `status.restores` shows the newest 10 in short (`restore`, `mode`, `requestedBy`, `reason`, `tier`,
-`finished`, `phase`, `point`, `seconds`, `dataAgeSeconds`, `copy`) and, when they are older than those, the newest
+`finished`, `phase`, `class`, `point`, `seconds`, `dataAgeSeconds`, `copy`) and, when they are older than those, the newest
 restore test and the newest restore a person asked for. The console lists them on the data set's page under
 **Finished restores**.
 

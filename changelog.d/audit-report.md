@@ -1,0 +1,1 @@
+- `yoink report` writes a dated audit report of every registered data set's protection, control by control, as JSON or Markdown, and exits 0 only when all of them hold. A DataSet's `status.restores` now also names each restore's outcome class; apply the new CRDs, and until a data set's next finished restore its restore test may count as insufficient data.

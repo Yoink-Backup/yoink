@@ -736,6 +736,11 @@ type DataSetRestore struct {
 	// +kubebuilder:validation:Enum="replacement"
 	// +optional
 	Check string `json:"check,omitempty"`
+	// Its outcome's class: Verified or RestoredNothing for a restore test that succeeded, Stopped, or the failure's
+	// class in the failure catalog. Unset for a restore shown by a version that did not write it.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Class string `json:"class,omitempty"`
 	// The copy the restore made: a separate copy's new store, or an external point's copy at its maker's.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional

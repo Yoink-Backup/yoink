@@ -119,7 +119,7 @@ type Reader struct {
 func (r *Reader) Findings() api.Findings {
 	r.found.RLock()
 	defer r.found.RUnlock()
-	out := api.Findings{Polled: r.findings.Polled, DataSets: map[string]map[string]api.Finding{}, Unlisted: slices.Clone(r.findings.Unlisted),
+	out := api.Findings{Polled: r.findings.Polled, CopyBudgetSeconds: r.findings.CopyBudgetSeconds, DataSets: map[string]map[string]api.Finding{}, Unlisted: slices.Clone(r.findings.Unlisted),
 		External: maps.Clone(r.findings.External)}
 	for ds, locations := range r.findings.DataSets {
 		out.DataSets[ds] = map[string]api.Finding{}
@@ -494,7 +494,7 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 // keepFindings turns a poll's values, keyed location|data set (newest, unread) and location|data set|kind (wrong), and
 // the locations it could not list into the Findings the controller reads.
 func (r *Reader) keepFindings(newest map[string]float64, runs map[string]string, wrong map[string]float64, unread map[string]int64, unlisted []string, latest map[string]api.VisiblePoint, sizes map[string]map[string][]api.RepositorySize) {
-	f := api.Findings{Polled: r.Now().UTC(), DataSets: map[string]map[string]api.Finding{}, Unlisted: unlisted, External: maps.Clone(r.external)}
+	f := api.Findings{Polled: r.Now().UTC(), CopyBudgetSeconds: int(r.CopyBudget.Seconds()), DataSets: map[string]map[string]api.Finding{}, Unlisted: unlisted, External: maps.Clone(r.external)}
 	at := func(location, ds string) api.Finding {
 		if f.DataSets[ds] == nil {
 			f.DataSets[ds] = map[string]api.Finding{}
