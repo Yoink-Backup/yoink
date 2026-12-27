@@ -1,0 +1,1 @@
+- Alerts name the namespace of what they are about: the chart's PodMonitors set `honorLabels`. On those series the label `exported_namespace` becomes `namespace`, so change expressions, routes and dashboards of your own that use it; a scrape configuration of your own needs `honor_labels: true`.

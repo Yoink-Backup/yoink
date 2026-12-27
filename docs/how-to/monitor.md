@@ -40,6 +40,9 @@ A failed run names a class of the failure catalog in `reason` (for example `OutO
 
     If the cluster lacks the Prometheus Operator's CRDs, leave both off, scrape the Pods and load the rules of the
     chart's `templates/alerts.yaml` your own way ([hosting contract](../hosting-contract.md#monitoring)).
+    A scrape configuration of your own must set `honor_labels: true` (`honorLabels` in a PodMonitor). Otherwise the
+    label `namespace` of a series, the namespace of what it measures, becomes `exported_namespace`, and the alerts name
+    the platform's namespace.
 
 2. If the isolation provider (`networkPolicy.provider`) is `cilium` or `kubernetes`, set
    `networkPolicy.metricsNamespace` to the namespace of the Prometheus that scrapes the broker's `/metrics`. The `admin`
