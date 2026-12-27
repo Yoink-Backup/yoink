@@ -1,0 +1,1 @@
+- The archive API's OpenAPI schemas name their kinds again: writing a StepLog no longer logs a `managedFields` error, and `kubectl explain` finds the kinds.
