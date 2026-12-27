@@ -124,6 +124,9 @@ write and no lock read after its share; the next round or pass writes only what 
 resumes after the last key it read (`status.lockCheck`). The check reads every object once: one `HEAD` per object,
 `--copy-workers` at a time.
 
+**Requests made during a pass.** A pass works on the requests it finds when it starts, since it judges them by listings
+from then; a later one waits for the next pass.
+
 **Memory.** A pass keeps sizes with its listings only while a preservation is unfinished.
 
 The copier sends no lock headers here either, and it deletes nothing. The reader does not measure preservation

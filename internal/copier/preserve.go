@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
@@ -76,17 +77,24 @@ func (c *Copier) readPreservations(ctx context.Context) ([]*preservation, error)
 	return out, nil
 }
 
-// preservations works on every unfinished preservation. A preservation counts as deferred when the pass's share ended
-// before it did.
+// preservations works on every unfinished preservation the pass read the first time: its later rounds judge by the
+// listings of then, which need not hold the point of a request made since, so that one is the next pass's. A
+// preservation counts as deferred when the pass's share ended before it did.
 func (c *Copier) preservations(ctx context.Context) (Result, error) {
 	all, err := c.readPreservations(ctx)
 	if err != nil {
 		return Result{Failed: 1}, err
 	}
+	if c.requests == nil {
+		c.requests = make(map[types.UID]bool, len(all))
+		for _, p := range all {
+			c.requests[p.UID] = true
+		}
+	}
 	var res Result
 	var errs []error
 	for _, p := range all {
-		if api.PreservationFinished(p.status.Phase) {
+		if !c.requests[p.UID] || api.PreservationFinished(p.status.Phase) {
 			continue
 		}
 		// before the pass lists any store: preservations are its first part

@@ -33,6 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
@@ -66,6 +67,8 @@ type Copier struct {
 	Tolerance time.Duration
 
 	keepSizes bool // the pass works on a preservation, which looks sizes up in the listings
+	// requests are the preservations the pass read first, by UID, which alone it works on (nil before)
+	requests map[types.UID]bool
 
 	until time.Time   // the current part's share ends
 	over  atomic.Bool // the current part's share is spent
@@ -105,7 +108,7 @@ func (r *Result) merge(o Result) {
 // Once writes what the plans' copies lack: the preservations people ask for, then every plan's copies in the plan's
 // order, then the records.
 func (c *Copier) Once(ctx context.Context) (Result, error) {
-	c.listings, c.unplanned, c.keepSizes = map[string]*listing{}, map[string]bool{}, false
+	c.listings, c.unplanned, c.keepSizes, c.requests = map[string]*listing{}, map[string]bool{}, false, nil
 	var total Result
 	errs := c.Placement.Errors()
 	// the pass's parts: the preservations, whose points near their end, each plan's copies, then the records

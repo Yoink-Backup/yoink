@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
@@ -90,6 +91,14 @@ func pointID(t *testing.T, srv *s3test.Server, bucket string, d repository.DataS
 
 func request(t *testing.T, client dynamic.Interface, d repository.DataSet, name, point, class string) {
 	t.Helper()
+	p := preservationObject(t, d, name, point, class)
+	if _, err := client.Resource(api.Preservations).Namespace(d.Namespace).Create(context.Background(), p, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func preservationObject(t *testing.T, d repository.DataSet, name, point, class string) *unstructured.Unstructured {
+	t.Helper()
 	p := &v1alpha2.Preservation{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha2.GroupVersion.String(), Kind: "Preservation"},
 		ObjectMeta: metav1.ObjectMeta{Namespace: d.Namespace, Name: name, UID: types.UID("uid-" + name)},
@@ -100,9 +109,7 @@ func request(t *testing.T, client dynamic.Interface, d repository.DataSet, name,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Resource(api.Preservations).Namespace(d.Namespace).Create(context.Background(), &unstructured.Unstructured{Object: u}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	return &unstructured.Unstructured{Object: u}
 }
 
 func status(t *testing.T, client dynamic.Interface, d repository.DataSet, name string) v1alpha2.PreservationStatus {
@@ -614,6 +621,64 @@ func TestSeveralOpenPreservationsTogetherTakeOneShareOfThePass(t *testing.T) {
 	for k, n := range puts {
 		if n != 1 {
 			t.Errorf("%s written %d times", k, n)
+		}
+	}
+}
+
+// A pass works on the requests it read first: the listings it judges them by are from then. One made later, whose point
+// may be newer than those listings, waits for the next pass instead of being refused.
+func TestARequestMadeDuringAPassWaitsForTheNext(t *testing.T) {
+	srv, c := preservationStand(t, 3650)
+	backup(t, srv, run, true)
+	client := preservationAPI()
+	request(t, client, ds, "large", pointID(t, srv, "a-r30", ds, run), "long")
+	srv.Refuse = func(method, bucket, _ string) bool {
+		// only the preservation's writes take time, so that the pass has rounds left after its share
+		if method == http.MethodPut && bucket == "b-keep" {
+			c.add(time.Minute)
+		}
+		return false
+	}
+	// between the first round and the second: a backup, and a request to preserve it, which sorts before the other
+	const later = "20261124t060000z"
+	reads := 0
+	client.PrependReactor("list", "preservations", func(clienttesting.Action) (bool, kruntime.Object, error) {
+		if reads++; reads == 2 {
+			backup(t, srv, later, true)
+			p := preservationObject(t, ds, "a-new", pointID(t, srv, "a-r30", ds, later), "long")
+			if err := client.Tracker().Create(api.Preservations, p, ds.Namespace); err != nil {
+				t.Error(err)
+			}
+		}
+		return false, nil, nil
+	})
+	pass := func() {
+		cp := preserver(t, srv, c, preserving(), client)
+		cp.CopyWorkers = 1
+		cp.Deadline = c.time().Add(9 * time.Minute)
+		if _, err := cp.Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	if reads < 2 {
+		t.Fatalf("the pass had no second round")
+	}
+	if st := status(t, client, ds, "a-new"); st.Phase != "" {
+		t.Fatalf("a request made during the pass was worked on: %+v", st)
+	}
+	for range 10 {
+		pass()
+		if status(t, client, ds, "a-new").Phase != "" {
+			break
+		}
+	}
+	for range 10 {
+		pass()
+	}
+	for _, name := range []string{"a-new", "large"} {
+		if st := status(t, client, ds, name); st.Phase != "Preserved" {
+			t.Errorf("%s: %+v", name, st)
 		}
 	}
 }
