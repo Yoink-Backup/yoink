@@ -59,11 +59,12 @@ func asJSON(t *testing.T, o object) any {
 	return v
 }
 
-// TestTheChartShipsTheGeneratedCRDsUnchanged: the chart renders every generated CRD and nothing else as a CRD, each as
-// generated but for the annotations it adds: kept on uninstall, applied first and never pruned by Argo CD.
+// TestTheChartShipsTheGeneratedCRDsUnchanged: with every optional feature on, the chart renders every generated CRD and
+// nothing else as a CRD, each as generated but for the annotations it adds: kept on uninstall, applied first and never
+// pruned by Argo CD.
 func TestTheChartShipsTheGeneratedCRDsUnchanged(t *testing.T) {
 	generated := generatedCRDs(t)
-	rendered := renderedCRDs(render(t))
+	rendered := renderedCRDs(render(t, preservationClass...))
 	if len(rendered) != len(generated) {
 		t.Fatalf("the chart renders %d CRDs, %d are generated", len(rendered), len(generated))
 	}

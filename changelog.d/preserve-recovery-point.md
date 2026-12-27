@@ -1,0 +1,1 @@
+- `yoink preserve` keeps one recovery point beyond its retention: where a plan declares a preservation class, the copier writes a second, complete copy of the point into its locked bucket, and `--offline restore --preserved` restores it.

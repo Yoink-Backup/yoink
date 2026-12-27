@@ -231,3 +231,7 @@ value replacing base's. */}}
 {{- end }}
 {{- toJson $out }}
 {{- end -}}
+{{- /* non-empty when a plan declares a preservation class, and so preservations exist (templates/preservations.yaml) */ -}}
+{{- define "yoink.preserves" -}}
+{{- with .Values.storageCatalog }}{{- range .plans }}{{- if .preservation }}true{{- end }}{{- end }}{{- end }}
+{{- end }}

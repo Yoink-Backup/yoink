@@ -37,8 +37,10 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                                                              fetch a recovery bundle (the program and every runtime image) and verify it
   --offline verify-bundle --bundle <dir> [--digest sha256:<bundle.json>]
                                                              verify a recovery bundle's binary and images
-  --offline status  --bucket <region>/<bucket> ...           what the buckets hold: every data set's newest backup
-  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>]
+  --offline status  [--preservations] --bucket <region>/<bucket> ...
+                                                             what the buckets hold: every data set's newest backup, or
+                                                             with --preservations what preservation buckets hold
+  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>] [--preserved <uid>]
                                                              fetch a backup, check it against its manifest, decrypt it
                                                              with the escrowed key, then write it into <dir> or discard the verified plaintext
   --offline replay <point>.tar --in <private dir> [--catalog <declarations>] [--bundle <OCI layout>] ...
@@ -267,12 +269,16 @@ func (e *Env) status(ctx context.Context, args []string) error {
 	fs.SetOutput(e.Err)
 	var locationsSpec storeOptions
 	locationsSpec.flags(fs)
+	preservations := fs.Bool("preservations", false, "list the preservations of the preservation buckets named")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return usageError{errors.New("invalid offline status arguments")}
 	}
 	locations, err := e.sites(locationsSpec)
 	if err != nil {
 		return err
+	}
+	if *preservations {
+		return e.preservationStatus(ctx, locations)
 	}
 	now := e.Now()
 	w := tabwriter.NewWriter(e.Out, 0, 4, 2, ' ', 0)
@@ -303,7 +309,7 @@ func (e *Env) status(ctx context.Context, args []string) error {
 				size += b.Size
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s", d, d.Cluster, l.region, l.bucket,
-				newest.Time.Format(time.RFC3339), now.Sub(newest.Time).Round(time.Minute), len(backups), bytesText(size))
+				newest.Time.Format(time.RFC3339), now.Sub(newest.Time).Round(time.Minute), len(backups), store.BytesText(size))
 			if len(locationsSpec.files) > 0 || locationsSpec.inventory != "" {
 				fmt.Fprintf(w, "\t%s", l.origin)
 			}
@@ -317,19 +323,6 @@ func (e *Env) status(ctx context.Context, args []string) error {
 		return fmt.Errorf("%d of %d buckets could not be listed", failed, len(locations))
 	}
 	return nil
-}
-
-func bytesText(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 // extensions name the file of a payload format, so the engine's tool takes it.
@@ -346,6 +339,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	at := fs.String("at", "latest", "latest, or an RFC 3339 time: the newest backup at or before it")
 	run := fs.String("run", "", "restore exactly this run ID")
 	sinceAt := fs.String("since", "", "an RFC 3339 time: restore every point from it on, oldest first, up to --at, each checked to continue the one before it when its data set's points are deltas")
+	preservedUID := fs.String("preserved", "", "restore from the preservation of this UID, in the preservation buckets named")
 	cluster := fs.String("cluster", "", "the cluster whose backup is restored, when the bucket holds the data set of several")
 	identity := fs.String("identity", "", "a file with the escrowed key (AGE-SECRET-KEY-1…); without it and --master the key is asked for")
 	master := fs.String("master", "", "a file with the cluster's restore master, which derives the key of the data set's namespace; instead of --identity")
@@ -420,9 +414,17 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *preservedUID != "" && (*pointFile != "" || selected.id != "" || !from.IsZero() || len(locationsSpec.objects) > 0 || locationsSpec.inventory != "") {
+		return usageError{errors.New("--preserved names one preservation's copy in --bucket or --store: it takes no --point, --point-id, --since, --object-bucket or --inventory")}
+	}
 	locations, err := e.sites(locationsSpec)
 	if err != nil {
 		return err
+	}
+	if *preservedUID != "" {
+		if locations, err = e.preservedSites(ctx, locations, *cluster, namespace, *preservedUID); err != nil {
+			return err
+		}
 	}
 	if !from.IsZero() {
 		return e.restoreSince(ctx, locations, namespace, name, *cluster, from, when, *to, keys)
@@ -578,7 +580,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 		} else if err := repository.Fetch(ctx, get, m, io.Discard, id); err != nil {
 			return err
 		}
-		fmt.Fprintf(e.Out, "verified %s of %s from %s, run %s (%s)\n", m.Payload.Format, m.DataSet.Prefix(), from, m.Run, bytesText(m.Payload.Size))
+		fmt.Fprintf(e.Out, "verified %s of %s from %s, run %s (%s)\n", m.Payload.Format, m.DataSet.Prefix(), from, m.Run, store.BytesText(m.Payload.Size))
 		return nil
 	}
 	fmt.Fprintf(e.Out, "restoring %s of %s from %s, run %s, %d parts, encrypted to key %s\n",
@@ -621,7 +623,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	// The index or archive is removed if a referenced object fails. Report the
 	// completed files and extraction instructions only after the whole copy succeeds.
 	var result strings.Builder
-	fmt.Fprintf(&result, "wrote %s (%s, checked against its manifest)\n", path, bytesText(m.Payload.Size))
+	fmt.Fprintf(&result, "wrote %s (%s, checked against its manifest)\n", path, store.BytesText(m.Payload.Size))
 	switch m.Payload.Format {
 	case archivebucket.Format:
 		fmt.Fprintf(&result, "next: extract %s; each entry is one version of the archive bucket's object at its key, its version ID in the"+
@@ -662,7 +664,7 @@ func (e *Env) verifyArchive(m *repository.Manifest, fill func(io.Writer) error) 
 	if want := m.Checks["objects"]; want != strconv.Itoa(n) {
 		return fmt.Errorf("the backup holds %d versions of the archive bucket, its manifest says %s", n, want)
 	}
-	fmt.Fprintf(e.Out, "%d versions of the archive bucket (%s), as the manifest says\n", n, bytesText(size))
+	fmt.Fprintf(e.Out, "%d versions of the archive bucket (%s), as the manifest says\n", n, store.BytesText(size))
 	return nil
 }
 

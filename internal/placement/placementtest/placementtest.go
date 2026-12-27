@@ -30,11 +30,15 @@ type Copy struct {
 // Record is one record copy of a plan.
 type Record struct{ Site, Class string }
 
+// Preservation is one preservation class of a plan.
+type Preservation struct{ Name, Site, Class string }
+
 // Plan is a plan with the tiers that name it.
 type Plan struct {
-	Copies  []Copy
-	Records []Record
-	Tiers   []string
+	Copies       []Copy
+	Records      []Record
+	Preservation []Preservation
+	Tiers        []string
 }
 
 // Spec is a placement: sites (site => class => store, each site its own failure domain unless Domains names one) and
@@ -76,11 +80,16 @@ func Objects(s Spec) []unstructured.Unstructured {
 			"apiVersion": api.Group + "/" + api.Version, "kind": kind, "metadata": map[string]any{"name": name}, "spec": spec,
 		}})
 	}
+	named := map[string]bool{} // two classes may name one store
 	for site, stores := range s.Sites {
 		refs := map[string]any{}
 		for class, st := range stores {
 			name := st.Bucket
 			refs[class] = name
+			if named[name] {
+				continue
+			}
+			named[name] = true
 			obj("BackupStore", name, map[string]any{
 				"backend": map[string]any{"driver": "s3", "endpoint": "https://s3." + site + ".example.com", "region": site,
 					"addressing": "path", "provisionedBucketRef": st.Bucket},
@@ -106,7 +115,15 @@ func Objects(s Spec) []unstructured.Unstructured {
 		for _, r := range plan.Records {
 			records = append(records, map[string]any{"siteRef": r.Site, "storeClass": r.Class})
 		}
-		obj("BackupPlan", name, map[string]any{"copies": copies, "recordCopies": records, "requiredIndependentDomains": int64(1)})
+		spec := map[string]any{"copies": copies, "recordCopies": records, "requiredIndependentDomains": int64(1)}
+		var classes []any
+		for _, c := range plan.Preservation {
+			classes = append(classes, map[string]any{"name": c.Name, "siteRef": c.Site, "storeClass": c.Class})
+		}
+		if len(classes) > 0 {
+			spec["preservation"] = classes
+		}
+		obj("BackupPlan", name, spec)
 		// no window longer than a day, so every store's lock holds it
 		obj("RetentionStrategy", name, map[string]any{"engine": "calendar/v1", "windows": []any{
 			map[string]any{"select": map[string]any{"everySealedPoint": true}, "keepFor": "1d", "copies": names},

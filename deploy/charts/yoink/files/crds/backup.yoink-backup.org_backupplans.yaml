@@ -92,6 +92,40 @@ spec:
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: atomic
+              preservation:
+                description: |-
+                  Where a person may preserve a point of the plan beyond its retention (Preservation), by class. The store of a class
+                  must lock longer than the tier retains any copy, and no copy or record of a plan may use its bucket.
+                items:
+                  properties:
+                    name:
+                      description: The class's name, which a Preservation names.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    siteRef:
+                      description: The BackupSite whose store keeps the preserved
+                        points.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    storeClass:
+                      description: The store class of that site that holds them, points
+                        and the objects they reference alike.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - siteRef
+                  - storeClass
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               recordCopies:
                 description: The sites and store classes the restore records are copied
                   to.

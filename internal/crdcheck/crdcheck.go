@@ -28,6 +28,12 @@ type Difference struct {
 	Version string
 }
 
+// Optional reports whether the chart installs the CRD only where the hosting turns its feature on, so that a cluster
+// or a render without it lacks nothing: Preservations, which exist only where a plan declares a preservation class.
+func Optional(crd string) bool {
+	return crd == "preservations.backup.yoink-backup.org"
+}
+
 // Result is what Check found. Missing names a CRD the cluster lacks ("<name>") or a version of it the cluster does not
 // serve ("<name> <version>"); Differing the served versions whose schema differs from the build's. Both are sorted.
 type Result struct {
@@ -46,7 +52,9 @@ func Check(ctx context.Context, client dynamic.Interface, expected fs.FS) (Resul
 		name := fmt.Sprint(dig(want, "metadata", "name"))
 		got, err := client.Resource(crdResource).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			r.Missing = append(r.Missing, name)
+			if !Optional(name) {
+				r.Missing = append(r.Missing, name)
+			}
 			continue
 		}
 		if err != nil {

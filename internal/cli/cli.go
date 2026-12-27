@@ -46,6 +46,12 @@ const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   eval
                                                    recover overwrites the live store with the point: it prints what it
                                                    overwrites and loses, and runs only with --confirm <namespace>/<data set>
                                                    (--skip-final-point takes no final point of the store first)
+  preserve <namespace>/<data set> --cluster <cluster> --point <sealed-id> --reason <why> [--class <name>]
+                                                   keep one recovery point beyond its retention: a second, complete copy,
+                                                   locked for the preservation class's days; it prints the size and the end
+                                                   date and runs only with --confirm <namespace>/<data set>, since it cannot
+                                                   be undone; put no personal data or secrets in the reason (--another
+                                                   makes one more copy of a point preserved in the class already)
   stop   <namespace>/<run> --cluster <cluster> [--reason <why>]
                                                    stop a running Backup or procedure Restore: the platform ends its
                                                    running step, removes what it made and records you as its stopper
@@ -57,7 +63,7 @@ const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   eval
 const kubeconfigHelp = "kubeconfig (default: $YOINK_KUBE_DIR/<cluster>.yaml, else $KUBECONFIG or ~/.kube/config with the context $YOINK_KUBE_CONTEXT names with {cluster} replaced, else the context <cluster>)"
 
 // Commands are the names of the commands against a cluster.
-var Commands = []string{"status", "backup", "test", "restore", "stop", "preview-enrollment"}
+var Commands = []string{"status", "backup", "test", "restore", "preserve", "stop", "preview-enrollment"}
 
 // Exit codes.
 const (
@@ -93,7 +99,8 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 	kubeContext := fs.String("context", "", "kubeconfig context")
 	var namespace string
 	var mode, point, requestName, reason, confirm string
-	var skipFinalPoint bool
+	var skipFinalPoint, another bool
+	var class string
 	if command != "status" {
 		fs.StringVar(&reason, "reason", "", "why you ask, in your words (up to 1024 characters); a restore beside needs one")
 	}
@@ -103,6 +110,12 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 		fs.BoolVar(&skipFinalPoint, "skip-final-point", false, "a recover's: take no final point of the store before it is overwritten")
 		fs.StringVar(&point, "point", "", "immutable recovery point ID for a procedure restore")
 		fs.StringVar(&requestName, "request-name", "", "Kubernetes name for this restore attempt; reuse it when retrying")
+	}
+	if command == "preserve" {
+		fs.StringVar(&point, "point", "", "the recovery point's ID")
+		fs.StringVar(&class, "class", "", "the preservation class of the point's plan (default: the only one)")
+		fs.StringVar(&confirm, "confirm", "", "the <namespace>/<data set> preserved, once you read what it costs")
+		fs.BoolVar(&another, "another", false, "make one more full copy of a point preserved in the class already")
 	}
 	if command == "status" {
 		fs.Func("namespace", "limit the status to one Kubernetes namespace", func(value string) error {
@@ -117,11 +130,15 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 		fmt.Fprintf(errOut, "usage: yoink %s --cluster <cluster> [options]\n\n%s\n\noptions:\n", command, Usage)
 		fs.PrintDefaults()
 	}
-	target, rest := positional(args[1:], "skip-final-point")
+	target, rest := positional(args[1:], "skip-final-point", "another")
 	if err := fs.Parse(rest); err != nil {
 		return ExitUsage
 	}
 	switch command {
+	case "preserve":
+		namespace, dataSet, _ := strings.Cut(target, "/")
+		req := online.PreserveRequest{Namespace: namespace, DataSet: dataSet, Point: point, Class: class, Reason: reason, Another: another}
+		return preserveCommand(ctx, fs, req, confirm, *cluster, *kubeconfig, *kubeContext, connect, out, errOut)
 	case "stop":
 		return stopCommand(ctx, fs, target, reason, *cluster, *kubeconfig, *kubeContext, connect, out, errOut)
 	case "restore":
@@ -171,6 +188,44 @@ func platform(ctx context.Context, command, target, reason, cluster, kubeconfig,
 		fmt.Fprintf(errOut, "yoink: %v\n", err)
 		return ExitFailed
 	}
+	return ExitOK
+}
+
+// preserveCommand asks to keep a recovery point beyond its retention, once the person confirmed what that costs by
+// naming the data set.
+func preserveCommand(ctx context.Context, fs *flag.FlagSet, req online.PreserveRequest, confirm, cluster, kubeconfig, kubeContext string, connect Connect, out, errOut io.Writer) int {
+	err := req.Validate()
+	if err == nil && (fs.NArg() != 0 || cluster == "") {
+		err = errors.New("yoink preserve takes one <namespace>/<data set> and --cluster")
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return ExitUsage
+	}
+	env, err := connect(ctx, cluster, kubeconfig, kubeContext)
+	if err != nil {
+		fmt.Fprintf(errOut, "yoink: %v\n", err)
+		return ExitFailed
+	}
+	plan, err := online.PlanPreserve(ctx, env.Dyn, req, env.Now())
+	if err != nil {
+		fmt.Fprintf(errOut, "yoink: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprint(out, plan.Text())
+	dataSet := req.Namespace + "/" + req.DataSet
+	if confirm != dataSet {
+		fmt.Fprintf(out, "Nothing was requested. To preserve, run the command again with --confirm %s\n", dataSet)
+		return ExitUsage
+	}
+	name, uid, err := plan.Create(ctx, env.Dyn)
+	if err != nil {
+		fmt.Fprintf(errOut, "yoink: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(out, "Preservation %s/%s requested. It is kept only once its phase is Preserved: kubectl%s -n %s get preservation %s\n",
+		req.Namespace, name, env.connectionFlags, req.Namespace, name)
+	fmt.Fprintf(out, "Without the cluster, it restores with yoink --offline restore %s --preserved %s\n", dataSet, uid)
 	return ExitOK
 }
 

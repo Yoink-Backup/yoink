@@ -88,5 +88,9 @@ func Key(dir, site string) (store.Credentials, error) {
 	return c, nil
 }
 
+// LockTolerance is how far a lock may by default lie from an object's listed write time plus the store's days: a store
+// may start an upload's lock when the upload begins and list the object when it ends.
+const LockTolerance = 15 * time.Minute
+
 // RetainUntil is the lock of an object written at t in a store that locks for days.
 func RetainUntil(t time.Time, days int) time.Time { return t.UTC().AddDate(0, 0, days) }

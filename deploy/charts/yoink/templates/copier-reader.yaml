@@ -110,6 +110,10 @@ spec:
                 {{- if not (lt (int .passSeconds) 3600) }}{{ fail "copier.passSeconds must stay below the Job's deadline of 3600 s, so that the objects begun finish in it" }}{{ end }}
                 - {{ printf "--budget=%ds" (int .passSeconds) | quote }}
                 - {{ printf "--copy-workers=%d" (int .copyWorkers) | quote }}
+                {{- /* a preserved copy's locks are judged as the age reader judges the others */}}
+                {{- if include "yoink.preserves" $ }}
+                - {{ printf "--tolerance=%s" $.Values.reader.tolerance | quote }}
+                {{- end }}
               resources: {{- toYaml .resources | nindent 16 }}
               securityContext: {{- include "yoink.containerSecurity" $ | nindent 16 }}
               volumeMounts:

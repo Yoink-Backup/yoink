@@ -13,6 +13,8 @@
 // manifest waits: a later run stores those objects again. No lock is checked or extended: the copier's own write
 // starts a copy's lock.
 //
+// Where a plan declares a preservation class, a pass first makes the preservations people ask for (preserve.go).
+//
 // The copier routes a point by the tier its manifest names; a tier that is gone takes the cluster's default tier, and
 // the point counts as unplanned. Copies fail independently: a copy that fails holds back only the copies that read
 // from it alone. The records at the capture site go to every record copy of every plan.
@@ -30,6 +32,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
@@ -51,6 +57,18 @@ type Copier struct {
 	Deadline time.Time
 	// CopyWorkers is how many stored objects the copier streams into their copies at once (DefaultCopyWorkers for 0).
 	CopyWorkers int
+	// API reads the Preservations and records their status, where the placement declares a preservation class; nil makes
+	// none.
+	API dynamic.Interface
+	// Events records finished preservations on their data sets; nil records none.
+	Events typedcorev1.EventsGetter
+	// Tolerance is how much earlier than its write time plus the class's days a preserved object's lock may end
+	// (config.LockTolerance for 0).
+	Tolerance time.Duration
+
+	keepSizes bool // the pass works on a preservation, which looks sizes up in the listings
+	// requests are the preservations the pass read first, by UID, which alone it works on (nil before)
+	requests map[types.UID]bool
 
 	until time.Time   // the current part's share ends
 	over  atomic.Bool // the current part's share is spent
@@ -71,6 +89,8 @@ type Result struct {
 	Copied, Present, Waiting, Failed int
 	// Deferred counts the work the pass did not start because its time was spent: the next pass takes it.
 	Deferred int
+	// Progress counts the objects of preservations that were written or whose lock was read.
+	Progress int
 	// Unplanned counts the points whose tier is gone, which the copier copied by the default tier's plan.
 	Unplanned int
 }
@@ -82,16 +102,20 @@ func (r *Result) merge(o Result) {
 	r.Failed += o.Failed
 	r.Deferred += o.Deferred
 	r.Unplanned += o.Unplanned
+	r.Progress += o.Progress
 }
 
-// Once writes what the plans' copies lack: every plan's copies in the plan's order, then the records.
+// Once writes what the plans' copies lack: the preservations people ask for, then every plan's copies in the plan's
+// order, then the records.
 func (c *Copier) Once(ctx context.Context) (Result, error) {
-	c.listings, c.unplanned = map[string]*listing{}, map[string]bool{}
+	c.listings, c.unplanned, c.keepSizes, c.requests = map[string]*listing{}, map[string]bool{}, false, nil
 	var total Result
 	errs := c.Placement.Errors()
-	// the pass's parts: each plan's copies, then the records
+	// the pass's parts: the preservations, whose points near their end, each plan's copies, then the records
 	var parts []func() (Result, error)
-
+	if c.preserves() {
+		parts = append(parts, func() (Result, error) { return c.preservations(ctx) })
+	}
 	for _, plan := range c.Placement.Plans() {
 		for _, cp := range plan.Copies {
 			if cp.Captured() {
@@ -137,7 +161,8 @@ func (c *Copier) rounds(parts []func() (Result, error), errs *[]error) []Result 
 			if round == 0 {
 				r.Present = res.Present
 			}
-			progress = progress || res.Copied > 0
+			r.Progress += res.Progress
+			progress = progress || res.Copied > 0 || res.Progress > 0
 			if err == nil && res.Failed == 0 && res.Deferred > 0 {
 				deferred = append(deferred, i)
 			}
@@ -164,6 +189,7 @@ type listing struct {
 	client    store.Store
 	store     placement.Store
 	objects   map[string]time.Time            // key => when it was written there
+	sizes     map[string]int64                // key => listed size, only where the pass works on a preservation (keepSizes)
 	sorted    []string                        // the listed keys, sorted once (below)
 	manifests map[string]*repository.Manifest // checked manifests from this store only
 }
@@ -211,7 +237,17 @@ func (c *Copier) list(ctx context.Context, site string, st placement.Store) (*li
 	if err != nil {
 		return nil, fmt.Errorf("store %s: %w", st.Name, err)
 	}
-	objects, err := client.List(ctx, c.Platform.Cluster+"/")
+	l, err := newListing(ctx, client, st, c.Platform.Cluster+"/", c.keepSizes)
+	if err != nil {
+		return nil, err
+	}
+	c.listings[st.Name] = l
+	return l, nil
+}
+
+// newListing lists the objects of a store below prefix, with their sizes where asked.
+func newListing(ctx context.Context, client store.Store, st placement.Store, prefix string, sizes bool) (*listing, error) {
+	objects, err := client.List(ctx, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", st.Bucket, err)
 	}
@@ -219,7 +255,12 @@ func (c *Copier) list(ctx context.Context, site string, st placement.Store) (*li
 	for _, o := range objects {
 		l.objects[o.Key] = o.LastModified
 	}
-	c.listings[st.Name] = l
+	if sizes {
+		l.sizes = make(map[string]int64, len(objects))
+		for _, o := range objects {
+			l.sizes[o.Key] = o.Size
+		}
+	}
 	return l, nil
 }
 

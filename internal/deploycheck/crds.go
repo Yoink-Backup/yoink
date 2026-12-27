@@ -10,6 +10,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 	"github.com/Yoink-Backup/yoink/internal/crdcompat"
 )
 
@@ -48,6 +49,9 @@ func crdSchemas(objects []object, crds fs.FS) (int, error) {
 		name := object(crd).metadata("name")
 		got, ok := rendered[name]
 		carried = carried || ok
+		if !ok && crdcheck.Optional(name) {
+			continue
+		}
 		served := servedVersions(crd)
 		for _, v := range served {
 			switch {

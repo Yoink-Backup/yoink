@@ -97,6 +97,7 @@ A check that reached a host, found a token, could not tell or left no readable r
 | --- | --- |
 | Restore admission | A person creates a `Restore` only if Kubernetes allows that same person to update the store the DataSet protects. Admission stamps the data set's identity onto the request; the coordinator restores only points of that identity, and the coordinator's dispatcher releases a step only while the current DataSet has that identity |
 | Step tickets | A step's Job starts only after the coordinator issues a one-use ticket (a Lease in the journal namespace) for the Job's steps in order. An admission policy lets a step account claim only a ticket issued to it, once, for its own Pod |
+| Preservations | A person with ClusterRole `yoink-point-preserver` in a namespace creates a `Preservation` there. Admission records who asked, the request cannot change, and only the copier writes its status. Its reason and requester are stored unencrypted beside the locked copy |
 | Tiers | Only platform admins may write tiers, plans, sites, stores and retention strategies; app operators choose a tier by annotation |
 | Switching an app to restored data | Always a person's act under their own identity. The platform's identities never stop an app or change what it serves |
 

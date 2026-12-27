@@ -103,6 +103,35 @@ their encrypted indexes.
 Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed and deferred,
 and how many seconds it took.
 
+### Preservations
+
+Where a plan declares a preservation class (`spec.preservation`), a pass first works on the unfinished
+[`Preservation`](../how-to/preserve-a-point.md) objects, oldest first. The copy lies below
+`<cluster>/<namespace>/<uid>/` of the class's bucket, with the keys the repositories use below that, so two
+preservations share no object.
+
+1. The copier reads the point's manifest and checks from listings that one source holds the whole point: every part the
+   manifest names at its size and every part of each object it references. A source is a copy of any plan, or another
+   `Preserved` preservation of the point. Without such a source it writes nothing.
+2. It writes `preservation.json`, then the point's parts, then the referenced objects, then the manifest.
+3. It lists the preservation again and checks that the listing holds the whole point.
+4. It reads back the lock of every object with a `HEAD`. Each must be compliance mode until at least the object's write
+   plus the class's days, within the reader's `--tolerance` (chart value `reader.tolerance`, 15 minutes). A shorter lock or another mode ends the preservation as
+   `NotPreserved`. A lock that cannot be read, or an object without one, leaves it `Copying` for the next pass.
+
+**Time.** The preservations are one task of the pass, which gets an equal share like every other task. It starts no
+write and no lock read after its share; the next round or pass writes only what the listing lacks, and the lock check
+resumes after the last key it read (`status.lockCheck`). The check reads every object once: one `HEAD` per object,
+`--copy-workers` at a time.
+
+**Requests made during a pass.** A pass works on the requests it finds when it starts, since it judges them by listings
+from then; a later one waits for the next pass.
+
+**Memory.** A pass keeps sizes with its listings only while a preservation is unfinished.
+
+The copier sends no lock headers here either, and it deletes nothing. The reader does not measure preservation
+buckets, so their bytes count toward no quota.
+
 ### Buckets of other writers
 
 The copier copies no bucket of another writer. Such a bucket, like a log archive or a search engine's snapshot

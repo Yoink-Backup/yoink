@@ -126,3 +126,14 @@ func TestCRDsThatLackWhatTheBuildWritesFail(t *testing.T) {
 		}
 	}
 }
+
+// A CRD the chart renders only for a feature the hosting turns on is not missed, and is compared where it is rendered.
+func TestAnOptionalCRDTheRenderLeavesOutIsNotMissed(t *testing.T) {
+	p := withCRDs()
+	p.CRDs.(fstest.MapFS)["backup.yoink-backup.org_preservations.yaml"] = &fstest.MapFile{
+		Data: []byte(strings.ReplaceAll(gadgetCRD, "gadgets.example.org", "preservations.backup.yoink-backup.org"))}
+	lines, err := Check(strings.NewReader(render("copier", `{"cluster":"a"}`, widgetCRD(exposedUntil, true), gadgetCRD)), image, p)
+	if err != nil {
+		t.Fatalf("%v, %q", err, lines)
+	}
+}
