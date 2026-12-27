@@ -61,6 +61,25 @@ name, or when the point continues a chain of points, whose restore needs the ear
 
 A point near the end of its lock can expire before the copy is complete. Preserve a point as early as you can.
 
+## Watch a preservation
+
+The age reader checks each preserved copy at every poll until `status.until`: that it still holds as many objects and
+bytes, and that each object is locked until then ([alerts](../reference/alerts.md#preservations)).
+
+## Remove a preservation
+
+A `Preservation` that ended `Refused` or `NotPreserved` raises an alert until it is deleted. Deleting one needs
+ClusterRole `yoink-preservation-remover`, which the chart binds to nobody and which is not part of
+`yoink-point-preserver`; cluster admins have the right too.
+
+```shell
+kubectl delete preservation -n <namespace> <preservation>
+```
+
+!!! warning
+    Deleting a `Preservation` deletes no data: its copy stays locked. From then on **nothing measures that copy**. RBAC
+    cannot limit the right to failed ones, so give the role only to people who may end the watch over a `Preserved` copy.
+
 ## Restore a preserved point
 
 A preserved point restores without the cluster, from the preservation bucket alone:
@@ -97,8 +116,9 @@ bucket. Before you declare a class:
 
 1. Create the bucket with a default lock in compliance mode of the class's days, and a lifecycle rule that removes
    what is no longer locked.
-2. Grant the copier's key of that site the actions for preservation buckets
-   ([storage permissions](../reference/storage-permissions.md)).
+2. Grant the copier's and the reader's keys of that site their actions for preservation buckets
+   ([storage permissions](../reference/storage-permissions.md)). Do this before you declare the class: a copy the
+   reader may not read raises `YoinkPreservationNotMeasured`.
 3. Make sure that what a restore needs lasts as long as the class's days
    ([hosting contract](../hosting-contract.md#preservation-classes)).
 4. To limit how many preservations a namespace makes, set a `ResourceQuota` on

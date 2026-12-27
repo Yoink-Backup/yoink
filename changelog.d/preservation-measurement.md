@@ -1,0 +1,1 @@
+- The age reader checks every preserved copy until its promise ends, that it is whole and locked, with alerts for that and for failed or stuck preservations; ClusterRole `yoink-preservation-remover` deletes a `Preservation`. The reader's key needs `ListBucket`, `GetObject` and `GetObjectRetention` on the preservation buckets.

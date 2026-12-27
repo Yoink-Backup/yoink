@@ -254,6 +254,60 @@ spec:
             summary: "The coordinator has not evaluated the storage quotas for an hour"
             description: "The DataSets' status.storage and the quota series show an earlier state, and a quota that refuses stops refusing once its measurement is three hours old. The leading coordinator's log names the failed storage quotas pass, usually the age reader's findings it could not read."
 {{- end }}
+{{- if and .Values.metrics.prometheusRules .Values.reader.enabled (include "yoink.preserves" .) }}
+---
+# Preserved copies (yoink_preservation*, from the age reader): a promise a person was given. The series of a copy end
+# with status.until, so a copy that expires does not alert.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-preservations
+spec:
+  groups:
+    - name: yoink-preservations
+      rules:
+        - alert: YoinkPreservationFailed
+          expr: max by (namespace, preservation, dataset, phase) (yoink_preservation_failed) == 1
+          labels: {severity: warning}
+          annotations:
+            summary: "Preservation {{`{{ $labels.namespace }}`}}/{{`{{ $labels.preservation }}`}} of {{`{{ $labels.dataset }}`}} ended as {{`{{ $labels.phase }}`}}"
+            description: "The point is not preserved; the object's status.message says why. Ask again while the point is still retained, with yoink preserve. Once a person has dealt with it, ClusterRole yoink-preservation-remover deletes the object, which ends the alert: kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}}. That deletes no data, and nothing measures the copy afterwards."
+        - alert: YoinkPreservationStuck
+          expr: time() - max by (namespace, preservation, dataset) (yoink_preservation_copying_since_timestamp_seconds) > 86400
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "Preservation {{`{{ $labels.namespace }}`}}/{{`{{ $labels.preservation }}`}} has not finished for a day"
+            description: "The point can expire before its copy is whole. The object's status.message and the copier's log say what it waits for; the copier starts every 15 minutes by default. Deleting the object (ClusterRole yoink-preservation-remover: kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}}) gives the preservation up; what was written stays locked."
+        - alert: YoinkPreservedCopyIncomplete
+          expr: max by (namespace, preservation, dataset) (yoink_preservation_complete) == 0
+          for: 15m
+          labels: {severity: critical}
+          annotations:
+            summary: "The preserved copy {{`{{ $labels.namespace }}`}}/{{`{{ $labels.preservation }}`}} of {{`{{ $labels.dataset }}`}} is incomplete"
+            description: "Its prefix of the preservation bucket holds fewer objects or bytes than when it was Preserved: someone deleted them in spite of their locks, or the bucket or the reader's configuration changed. Preserve the point again while it is retained. After that, kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}} (ClusterRole yoink-preservation-remover) ends the alert."
+        - alert: YoinkPreservedCopyLockTooShort
+          expr: max by (namespace, preservation, dataset) (yoink_preservation_lock_wrong) > 0
+          for: 15m
+          labels: {severity: critical}
+          annotations:
+            summary: "Objects of the preserved copy {{`{{ $labels.namespace }}`}}/{{`{{ $labels.preservation }}`}} are not locked as promised"
+            description: "{{`{{ $value }}`}} objects are not in compliance mode until the object's status.until, so they can be removed before it. Look at the bucket's default retention, and preserve the point again while it is retained. After that, kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}} (ClusterRole yoink-preservation-remover) ends the alert."
+        - alert: YoinkPreservationNotMeasured
+          expr: time() - max by (namespace, preservation, dataset) (yoink_preservation_measured_timestamp_seconds) > 3 * 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The preserved copy {{`{{ $labels.namespace }}`}}/{{`{{ $labels.preservation }}`}} has not been measured for three hours"
+            description: "The age reader could not list its prefix or read the locks of its objects, so nothing checks the copy. The reader's log names the failure: its key needs ListBucket, GetObject and GetObjectRetention on the preservation bucket, and the plan must still declare a class with that bucket. An object nobody can repair is removed with kubectl delete preservation -n {{`{{ $labels.namespace }}`}} {{`{{ $labels.preservation }}`}} (ClusterRole yoink-preservation-remover)."
+        - alert: YoinkPreservationsNotListed
+          expr: time() - max(yoink_preservations_listed_timestamp_seconds) > 3 * 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The age reader has not listed the Preservations for three hours"
+            description: "The preservation series show an earlier state: a new failure, or a copy preserved since, is not seen. The reader's log names the failed listing; its account needs ClusterRole yoink-preservation-reader."
+{{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.recoveryBundle.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1

@@ -7,7 +7,7 @@ objects when `metrics.prometheusRules` is on. Whoever routes the alerts or is pa
 
 ## What the chart renders
 
-`metrics.prometheusRules` is off by default. With it on, the chart renders eight `PrometheusRule` objects, each with
+`metrics.prometheusRules` is off by default. With it on, the chart renders up to nine `PrometheusRule` objects, each with
 one rule group of the same name:
 
 | Object and group | Alerts | Also needs |
@@ -20,6 +20,7 @@ one rule group of the same name:
 | `yoink-storage` | 2 | `reader.enabled` |
 | `yoink-quota` | 5 | `reader.enabled` |
 | `yoink-recovery-bundle` | 3 | `recoveryBundle.enabled` |
+| `yoink-preservations` | 6 | `reader.enabled` and a plan with a preservation class |
 
 Two values set thresholds:
 
@@ -123,6 +124,22 @@ arriving as on one that fails:
 
 [Recovery bundles](recovery-assets.md#recovery-bundles) describes the bundle.
 
+## Preservations
+
+These watch the copies people [preserved](../how-to/preserve-a-point.md). The series of a copy end at its
+`status.until`, so a copy that expires as promised raises none. ClusterRole `yoink-preservation-remover` deletes a
+`Preservation`, which ends its alerts and the measuring of its copy
+([remove a preservation](../how-to/preserve-a-point.md#remove-a-preservation)).
+
+| Alert | Fires when | For | Labels | Where the cause shows |
+| --- | --- | --- | --- | --- |
+| `YoinkPreservationFailed` | A preservation ended `Refused` or `NotPreserved` (`yoink_preservation_failed`), until its object is deleted | - | `namespace`, `preservation`, `dataset`, `phase` | The Preservation's `status.message` |
+| `YoinkPreservationStuck` | A preservation is not finished a day after its request (`yoink_preservation_copying_since_timestamp_seconds`). The copier starts every 15 minutes by default | 15m | `namespace`, `preservation`, `dataset` | The Preservation's `status.message` and the copier's log |
+| `YoinkPreservedCopyIncomplete` (critical) | A preserved copy holds fewer objects or bytes than when it was `Preserved` (`yoink_preservation_complete` is 0) | 15m | `namespace`, `preservation`, `dataset` | The listing of the copy's prefix in the preservation bucket |
+| `YoinkPreservedCopyLockTooShort` (critical) | Objects of a preserved copy are not locked in compliance mode until `status.until` (`yoink_preservation_lock_wrong` is above 0) | 15m | `namespace`, `preservation`, `dataset` | The objects' locks and the bucket's default retention |
+| `YoinkPreservationNotMeasured` | A preserved copy was not listed with all its locks read for over three hours (`yoink_preservation_measured_timestamp_seconds`), as when the reader's key lacks a right on the bucket | 15m | `namespace`, `preservation`, `dataset` | The reader's log |
+| `YoinkPreservationsNotListed` | The reader has not listed the `Preservation` objects for over three hours (`yoink_preservations_listed_timestamp_seconds`) | 15m | none | The reader's log |
+
 ## Transfer workers
 
 | Alert | Fires when | For | Labels | Where the cause shows |
@@ -149,6 +166,8 @@ arriving as on one that fails:
 | `yoink_restore_passed` | Reader | `dataset`, `tier`, `type`, `select` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
 | `yoink_restore_timestamp_seconds` | Reader | `dataset`, `type`, `select` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
 | `yoink_restore_test_interval_seconds` | Reader | `dataset`, `tier`, `select` | [The reader](copier-and-age-reader.md#restores-and-restore-tests) |
+| `yoink_preservation_failed`, `yoink_preservation_copying_since_timestamp_seconds`, `yoink_preservation_complete`, `yoink_preservation_lock_wrong`, `yoink_preservation_measured_timestamp_seconds` | Reader | `namespace`, `preservation`, `dataset`, and `phase` for a failed one | [The reader](copier-and-age-reader.md#preserved-copies) |
+| `yoink_preservations_listed_timestamp_seconds` | Reader | none | [The reader](copier-and-age-reader.md#preserved-copies) |
 | `yoink_stored_bytes_measured_timestamp_seconds` | Reader | `location`, `repository` | [The reader](copier-and-age-reader.md#stored-sizes) |
 | `yoink_quota_used_bytes`, `yoink_quota_limit_bytes`, `yoink_quota_projected_bytes`, `yoink_quota_refusing` | Coordinator | `level`, `quota`, `namespace`, `dataset` | [Storage quotas](storage-quotas.md#metrics) |
 | `yoink_quota_evaluated_timestamp_seconds` | Coordinator | none | [Storage quotas](storage-quotas.md#metrics) |

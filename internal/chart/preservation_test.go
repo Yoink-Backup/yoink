@@ -65,7 +65,8 @@ func TestOnlyAPreservationClassRendersPreservations(t *testing.T) {
 	}
 	slices.Sort(added)
 	want := []string{
-		"ClusterRole /yoink-point-preserver", "ClusterRole /yoink-preservations", "ClusterRoleBinding /yoink-preservations",
+		"ClusterRole /yoink-point-preserver", "ClusterRole /yoink-preservation-reader", "ClusterRole /yoink-preservation-remover",
+		"ClusterRole /yoink-preservations", "ClusterRoleBinding /yoink-preservation-reader", "ClusterRoleBinding /yoink-preservations",
 		"CustomResourceDefinition /preservations.backup.yoink-backup.org",
 		"MutatingAdmissionPolicy /yoink-preservation-requester", "MutatingAdmissionPolicyBinding /yoink-preservation-requester",
 		"ValidatingAdmissionPolicy /yoink-preservations", "ValidatingAdmissionPolicyBinding /yoink-preservations",
@@ -83,6 +84,19 @@ func TestOnlyAPreservationClassRendersPreservations(t *testing.T) {
 	plan := named(t, with, "BackupPlan", "two-sites")
 	if dig(plan, "spec", "preservation", 0, "name") != "long" {
 		t.Errorf("the plan declares %v", dig(plan, "spec"))
+	}
+	// deleting a Preservation ends the measuring of its copy, so it is a right of its own, which the preserver lacks
+	verbs := func(role string) (out []any) {
+		for _, rule := range dig(named(t, with, "ClusterRole", role), "rules").([]any) {
+			out = append(out, dig(rule, "verbs").([]any)...)
+		}
+		return out
+	}
+	if slices.Contains(verbs("yoink-point-preserver"), any("delete")) {
+		t.Error("a preserver deletes preservations")
+	}
+	if got := verbs("yoink-preservation-remover"); !slices.Equal(got, []any{"get", "list", "delete"}) {
+		t.Errorf("the remover's verbs %v", got)
 	}
 	// the right to preserve is bound by nobody of the chart's, and grants no status, which the copier alone writes
 	for _, rule := range dig(named(t, with, "ClusterRole", "yoink-point-preserver"), "rules").([]any) {

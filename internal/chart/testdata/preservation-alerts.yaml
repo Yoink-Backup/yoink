@@ -1,0 +1,125 @@
+# promtool tests of the preservations' rules (TestThePreservationAlertsFireWhenACopyFailsItsPromise).
+rule_files: [rules.yaml]
+evaluation_interval: 15m
+tests:
+  # a preservation that failed alerts until its object is deleted
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservation_failed{namespace="web-app",preservation="keep",dataset="db",phase="Refused"}'
+        values: '1x60 stale'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: YoinkPreservationFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web-app, preservation: keep, dataset: db, phase: Refused}
+      - eval_time: 9h
+        alertname: YoinkPreservationFailed
+        exp_alerts: []
+  # one still copying alerts after a day; once it is finished its series is gone
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservation_copying_since_timestamp_seconds{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '0x360 stale'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: YoinkPreservationStuck
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: YoinkPreservationStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web-app, preservation: keep, dataset: db}
+      - eval_time: 33h
+        alertname: YoinkPreservationStuck
+        exp_alerts: []
+  # a copy just preserved, measured and whole, is quiet; after its promise its series are gone
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservation_complete{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '1x60 stale'
+      - series: 'yoink_preservation_lock_wrong{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '0x60 stale'
+      - series: 'yoink_preservation_measured_timestamp_seconds{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '0+300x60 stale'
+    alert_rule_test:
+      - eval_time: 0h
+        alertname: YoinkPreservedCopyIncomplete
+        exp_alerts: []
+      - eval_time: 0h
+        alertname: YoinkPreservedCopyLockTooShort
+        exp_alerts: []
+      - eval_time: 0h
+        alertname: YoinkPreservationNotMeasured
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: YoinkPreservedCopyIncomplete
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: YoinkPreservedCopyLockTooShort
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: YoinkPreservationNotMeasured
+        exp_alerts: []
+      - eval_time: 12h
+        alertname: YoinkPreservedCopyIncomplete
+        exp_alerts: []
+      - eval_time: 12h
+        alertname: YoinkPreservedCopyLockTooShort
+        exp_alerts: []
+      - eval_time: 12h
+        alertname: YoinkPreservationNotMeasured
+        exp_alerts: []
+  # an object fewer
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservation_complete{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '1 0x60'
+    alert_rule_test:
+      - eval_time: 0h
+        alertname: YoinkPreservedCopyIncomplete
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: YoinkPreservedCopyIncomplete
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: web-app, preservation: keep, dataset: db}
+  # a lock that ends before the promise
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservation_lock_wrong{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '0 2x60'
+    alert_rule_test:
+      - eval_time: 0h
+        alertname: YoinkPreservedCopyLockTooShort
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: YoinkPreservedCopyLockTooShort
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: web-app, preservation: keep, dataset: db}
+  # a copy not measured for three hours, as when the reader lacks the rights on its bucket
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservation_measured_timestamp_seconds{namespace="web-app",preservation="keep",dataset="db"}'
+        values: '0x72'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: YoinkPreservationNotMeasured
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: YoinkPreservationNotMeasured
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web-app, preservation: keep, dataset: db}
+      - eval_time: 5h
+        alertname: YoinkPreservedCopyLockTooShort
+        exp_alerts: []
+  # the list of the Preservations fails
+  - interval: 5m
+    input_series:
+      - series: 'yoink_preservations_listed_timestamp_seconds'
+        values: '0x72'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: YoinkPreservationsNotListed
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: YoinkPreservationsNotListed
+        exp_alerts:
+          - exp_labels: {severity: warning}
