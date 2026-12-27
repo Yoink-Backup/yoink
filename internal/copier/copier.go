@@ -61,6 +61,11 @@ type Copier struct {
 	API dynamic.Interface
 	// Events records finished preservations on their data sets; nil records none.
 	Events typedcorev1.EventsGetter
+	// Tolerance is how much earlier than its write time plus the class's days a preserved object's lock may end
+	// (config.LockTolerance for 0).
+	Tolerance time.Duration
+
+	keepSizes bool // the pass works on a preservation, which looks sizes up in the listings
 
 	until time.Time   // the current part's share ends
 	over  atomic.Bool // the current part's share is spent
@@ -100,7 +105,7 @@ func (r *Result) merge(o Result) {
 // Once writes what the plans' copies lack: the preservations people ask for, then every plan's copies in the plan's
 // order, then the records.
 func (c *Copier) Once(ctx context.Context) (Result, error) {
-	c.listings, c.unplanned = map[string]*listing{}, map[string]bool{}
+	c.listings, c.unplanned, c.keepSizes = map[string]*listing{}, map[string]bool{}, false
 	var total Result
 	errs := c.Placement.Errors()
 	// the pass's parts: the preservations, whose points near their end, each plan's copies, then the records
@@ -181,7 +186,7 @@ type listing struct {
 	client    store.Store
 	store     placement.Store
 	objects   map[string]time.Time            // key => when it was written there
-	found     map[string]store.Object         // the objects as listed
+	sizes     map[string]int64                // key => listed size, only where the pass works on a preservation (keepSizes)
 	sorted    []string                        // the listed keys, sorted once (below)
 	manifests map[string]*repository.Manifest // checked manifests from this store only
 }
@@ -229,7 +234,7 @@ func (c *Copier) list(ctx context.Context, site string, st placement.Store) (*li
 	if err != nil {
 		return nil, fmt.Errorf("store %s: %w", st.Name, err)
 	}
-	l, err := newListing(ctx, client, st, c.Platform.Cluster+"/")
+	l, err := newListing(ctx, client, st, c.Platform.Cluster+"/", c.keepSizes)
 	if err != nil {
 		return nil, err
 	}
@@ -237,16 +242,21 @@ func (c *Copier) list(ctx context.Context, site string, st placement.Store) (*li
 	return l, nil
 }
 
-// newListing lists the objects of a store below prefix.
-func newListing(ctx context.Context, client store.Store, st placement.Store, prefix string) (*listing, error) {
+// newListing lists the objects of a store below prefix, with their sizes where asked.
+func newListing(ctx context.Context, client store.Store, st placement.Store, prefix string, sizes bool) (*listing, error) {
 	objects, err := client.List(ctx, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", st.Bucket, err)
 	}
-	l := &listing{client: client, store: st, objects: map[string]time.Time{}, found: map[string]store.Object{},
-		manifests: map[string]*repository.Manifest{}}
+	l := &listing{client: client, store: st, objects: map[string]time.Time{}, manifests: map[string]*repository.Manifest{}}
 	for _, o := range objects {
-		l.objects[o.Key], l.found[o.Key] = o.LastModified, o
+		l.objects[o.Key] = o.LastModified
+	}
+	if sizes {
+		l.sizes = make(map[string]int64, len(objects))
+		for _, o := range objects {
+			l.sizes[o.Key] = o.Size
+		}
 	}
 	return l, nil
 }

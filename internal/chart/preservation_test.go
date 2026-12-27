@@ -53,7 +53,9 @@ func TestOnlyAPreservationClassRendersPreservations(t *testing.T) {
 	for _, o := range without {
 		got, ok := rendered[id(o)]
 		delete(rendered, id(o))
-		if !ok || (o["kind"] != "BackupPlan" && !reflect.DeepEqual(got, o)) {
+		// the plan declares the class, and the copier judges its copies' locks by the reader's tolerance
+		copier := o["kind"] == "CronJob" && dig(o, "metadata", "name") == "backup-copier"
+		if !ok || (o["kind"] != "BackupPlan" && !copier && !reflect.DeepEqual(got, o)) {
 			t.Errorf("a class changes %s", id(o))
 		}
 	}
@@ -70,6 +72,13 @@ func TestOnlyAPreservationClassRendersPreservations(t *testing.T) {
 	}
 	if !slices.Equal(added, want) {
 		t.Errorf("a class adds %v, want %v", added, want)
+	}
+	args := func(objects []object) any {
+		return dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec", "containers", 0, "args")
+	}
+	old, got := args(without).([]any), args(with).([]any)
+	if !reflect.DeepEqual(got, append(slices.Clone(old), "--tolerance=15m")) {
+		t.Errorf("a class changes the copier's arguments from %v to %v", old, got)
 	}
 	plan := named(t, with, "BackupPlan", "two-sites")
 	if dig(plan, "spec", "preservation", 0, "name") != "long" {

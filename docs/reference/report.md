@@ -91,6 +91,8 @@ and gaps), `failureDomains`, `requiredFailureDomains` and `restoreTest` (`restor
   selection that stopped running goes unnoticed while another one runs.
 - A restore that ended before the coordinator kept records, and whose Restore was deleted, is in no status, so a data
   set tested only that way counts as never tested.
+- A preserved copy ([preserve a recovery point](../how-to/preserve-a-point.md)) counts as no copy of its point, and the
+  report does not check its locks.
 - The report covers registered data sets. It does not find data that nothing registered.
 - A point of which no repository lists a manifest any more does not appear, so the report does not notice its absence.
 - The age reader checks an object's lock when it first sees the object and keeps the result.

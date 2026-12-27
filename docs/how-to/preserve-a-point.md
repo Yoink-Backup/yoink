@@ -105,3 +105,19 @@ bucket. Before you declare a class:
    `count/preservations.backup.yoink-backup.org`.
 
 The chart installs the kind `Preservation`, its admission policies and its roles only where a plan declares a class.
+
+### Remove the last class
+
+When no plan declares a class any more, the chart renders none of these, and the copier looks at no `Preservation`.
+An unfinished one stays as it is until a class of its name is declared again. What a preservation wrote stays locked in
+its bucket either way, and [restores without the cluster](#restore-a-preserved-point). What happens to the
+`Preservation` objects depends on `crds.keep`:
+
+| `crds.keep` | The CRD and the `Preservation` objects |
+| --- | --- |
+| `true` (default) | Stay. Helm keeps the CRD, and with the default `crds.annotations` Argo CD does not prune it |
+| `false` | A `helm upgrade` removes the CRD, which **deletes every `Preservation` object** |
+
+!!! warning
+    A deployment tool that prunes what the chart no longer renders, without honouring these annotations, deletes the
+    CRD and with it the objects.

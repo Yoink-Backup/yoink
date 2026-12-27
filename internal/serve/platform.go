@@ -65,6 +65,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	keyDir := fs.String("key-dir", "/etc/yoink/copier", "the copier's keys: per site (each site of a plan) a directory <site> with the files access_key and secret_key")
 	budget := fs.Duration("budget", 0, "how long the pass may start work, from its start (0: no limit); each part of it gets an equal share of the time left, and what it leaves is the next pass's. Set it below the Job's deadline by the longest object's copy, so a pass ends by itself")
 	copies := fs.Int("copy-workers", copier.DefaultCopyWorkers, "how many stored objects the copier streams into their copies at once; each holds a transfer buffer only")
+	tolerance := fs.Duration("tolerance", config.LockTolerance, "how much earlier than its write time plus the class's days a preserved object's lock may end")
 	check := fs.String("check-placement", "", "a dry run: read the placement from this file of the cluster's rendered manifests instead of the API server, print the planned work per site and write nothing; it fails when a plan cannot be followed")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -96,7 +97,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	}
 	// API and Events serve the preservations, which only a placement with a preservation class has
 	c := &copier.Copier{Platform: p, Placement: pl, Store: openStore(*keyDir), Log: log, CopyWorkers: *copies,
-		API: dyn, Events: kube.CoreV1()}
+		API: dyn, Tolerance: *tolerance, Events: kube.CoreV1()}
 	if *budget > 0 {
 		c.Deadline = time.Now().Add(*budget)
 	}
@@ -165,7 +166,7 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 	path := fs.String("config", "/etc/yoink/platform.json", "the cluster's part of the placement")
 	keyDir := fs.String("key-dir", "/etc/yoink/reader", "the reader's keys: per site (each site of a plan) a directory <site> with the files access_key and secret_key")
 	every := fs.Duration("every", 5*time.Minute, "how often to poll")
-	tolerance := fs.Duration("tolerance", 15*time.Minute, "how far a lock may lie from its write time plus the store's days")
+	tolerance := fs.Duration("tolerance", config.LockTolerance, "how far a lock may lie from its write time plus the store's days")
 	listen := fs.String("listen", ":9090", "the metrics' address")
 	if err := fs.Parse(args); err != nil {
 		return err

@@ -2,8 +2,11 @@ package placement_test
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
@@ -69,5 +72,25 @@ func TestAPreservationClassThatKeepsNoLongerThanTheCopiesOrSharesABucketIsRefuse
 				t.Fatalf("errors %v", pl.Errors())
 			}
 		})
+	}
+}
+
+// The audit report judges a plan's copies and records (DeclaredPlans): a preservation class is neither.
+func TestAPreservationClassIsNoDeclaredCopy(t *testing.T) {
+	object := func(name string, spec map[string]any) unstructured.Unstructured {
+		return unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": name}, "spec": spec}}
+	}
+	plan := map[string]any{"copies": []any{map[string]any{"name": "local", "siteRef": "a", "storeClass": "r30", "from": []any{"capture"}}}}
+	without, err := placement.DeclaredPlans([]unstructured.Unstructured{object("pair", plan)}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan["preservation"] = []any{map[string]any{"name": "long", "siteRef": "b", "storeClass": "keep"}}
+	with, err := placement.DeclaredPlans([]unstructured.Unstructured{object("pair", plan)}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(with, without) {
+		t.Fatalf("a class changes the declared plan from %+v to %+v", without, with)
 	}
 }

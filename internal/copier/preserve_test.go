@@ -524,3 +524,96 @@ func chainedRun(t *testing.T, srv *s3test.Server, run string) {
 		t.Fatal(err)
 	}
 }
+
+// A store may start an upload's lock when the upload begins and list the object when it ends, so a lock that ends a few
+// minutes before the listed write time plus the class's days holds, within the tolerance the age reader allows too.
+func TestAnUploadThatTookMinutesIsNotTakenForAShortLock(t *testing.T) {
+	for _, tc := range []struct {
+		short     time.Duration
+		tolerance time.Duration
+		phase     string
+	}{
+		{short: 10 * time.Minute, phase: "Preserved"},
+		{short: 16 * time.Minute, phase: "NotPreserved"},
+		{short: 16 * time.Minute, tolerance: time.Hour, phase: "Preserved"},
+	} {
+		srv, c := preservationStand(t, 3650)
+		backup(t, srv, run, true)
+		client := preservationAPI()
+		request(t, client, ds, "keep", pointID(t, srv, "a-r30", ds, run), "long")
+		srv.Refuse = func(method, bucket, key string) bool { return method == http.MethodHead && bucket == "b-keep" }
+		_, _ = preserver(t, srv, c, preserving(), client).Once(context.Background())
+		srv.Refuse = nil
+		for _, k := range kept(srv, "keep") {
+			o := srv.Object("b-keep", k)
+			o.LockUntil = o.LastModified.AddDate(0, 0, 3650).Add(-tc.short)
+		}
+		cp := preserver(t, srv, c, preserving(), client)
+		cp.Tolerance = tc.tolerance
+		_, _ = cp.Once(context.Background())
+		if st := status(t, client, ds, "keep"); st.Phase != tc.phase {
+			t.Errorf("a lock %s short, tolerance %s: %+v, want %s", tc.short, tc.tolerance, st, tc.phase)
+		}
+	}
+}
+
+// All open preservations together are one part of the pass: however many there are, the normal copies of the same pass
+// run.
+func TestSeveralOpenPreservationsTogetherTakeOneShareOfThePass(t *testing.T) {
+	srv, c := preservationStand(t, 3650)
+	backup(t, srv, run, true)
+	client := preservationAPI()
+	point := pointID(t, srv, "a-r30", ds, run)
+	names := []string{"one", "two", "three"}
+	for _, name := range names {
+		request(t, client, ds, name, point, "long")
+	}
+	var mu sync.Mutex
+	puts := map[string]int{}
+	var beforeNormal int
+	normal := false
+	srv.Refuse = func(method, bucket, key string) bool {
+		if method == http.MethodPut {
+			// each write takes a minute
+			c.add(time.Minute)
+			mu.Lock()
+			defer mu.Unlock()
+			puts[bucket+"/"+key]++
+			if bucket != "b-keep" {
+				normal = true
+			} else if !normal {
+				beforeNormal++
+			}
+		}
+		return false
+	}
+	pass := func() {
+		cp := preserver(t, srv, c, preserving(), client)
+		cp.CopyWorkers = 1
+		cp.Deadline = c.time().Add(12 * time.Minute)
+		if _, err := cp.Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	if srv.Object("b-r30", part(t, ds, run, repository.ManifestName)) == nil {
+		t.Fatalf("the point's normal copy waited for the preservations: %v", srv.Keys("b-r30"))
+	}
+	// one share of the pass is well below half of it, and one preservation alone would fill more
+	if beforeNormal == 0 || beforeNormal > 6 {
+		t.Fatalf("%d writes of preservations before the first normal copy", beforeNormal)
+	}
+	for range 10 {
+		pass()
+	}
+	for _, name := range names {
+		if st := status(t, client, ds, name); st.Phase != "Preserved" {
+			t.Errorf("%s: %+v", name, st)
+		}
+	}
+	for k, n := range puts {
+		if n != 1 {
+			t.Errorf("%s written %d times", k, n)
+		}
+	}
+}

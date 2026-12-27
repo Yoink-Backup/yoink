@@ -32,10 +32,6 @@ import (
 // the next. It counts as Preserved only once a fresh listing holds the whole point and the lock of every object of the
 // copy, read back, is compliance mode for at least the class's days.
 
-// lockTolerance is how much earlier than its write time plus the class's days a lock may end: clocks of a listing and
-// of a lock differ by rounding.
-const lockTolerance = time.Minute
-
 // maxMessage is the length of a status message the CRD takes.
 const maxMessage = 1024
 
@@ -93,6 +89,8 @@ func (c *Copier) preservations(ctx context.Context) (Result, error) {
 		if api.PreservationFinished(p.status.Phase) {
 			continue
 		}
+		// before the pass lists any store: preservations are its first part
+		c.keepSizes = true
 		if c.spent() {
 			res.Deferred++
 			continue
@@ -293,7 +291,7 @@ func (c *Copier) preservationListing(ctx context.Context, p *preservation, t pla
 		return nil, fmt.Errorf("store %s: %w", t.Store.Name, err)
 	}
 	below := store.Below(client, repository.PreservationPrefix(c.Platform.Cluster, p.Namespace, string(p.UID)))
-	return newListing(ctx, below, t.Store, "")
+	return newListing(ctx, below, t.Store, "", true)
 }
 
 // pointSources are the places the point may be read from: every copy of every plan, and the other preservations of the
@@ -391,11 +389,20 @@ func findPoint(ctx context.Context, ds repository.DataSet, point, run string, so
 // manifest does not record come from the other manifests of the sources and, for a copy that lists its manifest, which
 // was written after all of them, from its own listing.
 func holds(ctx context.Context, s pointSource, m *repository.Manifest, dir string, sources []pointSource) (bool, error) {
+	// what CopyState looks up: the point's parts and the parts of the objects it references, not the whole repository
+	parts := make(map[string]store.Object, len(m.Payload.Parts))
+	for _, p := range m.Payload.Parts {
+		if size, ok := s.points.sizes[dir+p.Name]; ok {
+			parts[dir+p.Name] = store.Object{Size: size}
+		}
+	}
 	var stored repository.Sizes
 	if s.objects != nil {
 		stored = repository.Sizes{}
-		for key, o := range s.objects.found {
-			stored[key] = o.Size
+		for _, id := range m.References {
+			for _, key := range objectKeys(s.objects, m.DataSet, id) {
+				stored[key] = s.objects.sizes[key]
+			}
 		}
 	}
 	known := func() (map[string]int, error) {
@@ -418,7 +425,7 @@ func holds(ctx context.Context, s pointSource, m *repository.Manifest, dir strin
 		}
 		return counts, nil
 	}
-	state, err := repository.CopyState(m, dir, s.points.found, stored, known)
+	state, err := repository.CopyState(m, dir, parts, stored, known)
 	if state == repository.CopyUnverified && err != nil {
 		return false, err
 	}
@@ -566,7 +573,7 @@ func (c *Copier) checkLocks(ctx context.Context, p *preservation, st placement.S
 			return res, fmt.Errorf("%s has no lock that can be read: the bucket has no default retention, or the copier's key may not read it", key)
 		}
 		want := config.RetainUntil(dst.objects[key], st.Days)
-		if r.info.Lock.Mode != store.Compliance || r.info.Lock.Until.Before(want.Add(-lockTolerance)) {
+		if r.info.Lock.Mode != store.Compliance || r.info.Lock.Until.Before(want.Add(-cmp.Or(c.Tolerance, config.LockTolerance))) {
 			return res, refusal(fmt.Sprintf("%s is locked until %s in mode %s, not in compliance mode until %s as the class's %d days require",
 				key, r.info.Lock.Until.UTC().Format(time.RFC3339), r.info.Lock.Mode, want.Format(time.RFC3339), st.Days))
 		}
@@ -584,8 +591,8 @@ func (c *Copier) checkLocks(ctx context.Context, p *preservation, st placement.S
 	p.status.Phase, p.status.Message, p.status.LockCheck = api.PreservationPreserved, "", nil
 	p.status.Until = until.UTC().Format(time.RFC3339)
 	p.status.Objects, p.status.Bytes = int64(len(keys)), 0
-	for _, o := range dst.found {
-		p.status.Bytes = store.AddBytes(p.status.Bytes, o.Size)
+	for _, size := range dst.sizes {
+		p.status.Bytes = store.AddBytes(p.status.Bytes, size)
 	}
 	return res, nil
 }

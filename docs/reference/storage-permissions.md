@@ -22,7 +22,7 @@ Google Cloud Storage's equivalents.
 | The copier | every copy's bucket at its site | `PutObject`, `ListBucket` |
 | The copier | every preservation class's bucket at its site, and no other bucket for these | `PutObject`, `GetObject`, `GetObjectVersion`, `GetObjectRetention`, `ListBucket` |
 | The restore identity, for a preserved point | the preservation buckets | `GetObject`, `GetObjectVersion`, `ListBucket` |
-| The reader it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The reader | every repository it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The catalog (`yoink api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The restore identity (`--offline restore`) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only, on any driver (Azure `blobs/read`, `blobs/write`, `blobs/delete`; Google Cloud Storage `storage.objects.create`, `get`, `list`, `delete`) | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |

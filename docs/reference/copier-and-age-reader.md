@@ -116,13 +116,15 @@ preservations share no object.
 2. It writes `preservation.json`, then the point's parts, then the referenced objects, then the manifest.
 3. It lists the preservation again and checks that the listing holds the whole point.
 4. It reads back the lock of every object with a `HEAD`. Each must be compliance mode until at least the object's write
-   plus the class's days (one minute of difference is allowed). A shorter lock or another mode ends the preservation as
+   plus the class's days, within the reader's `--tolerance` (chart value `reader.tolerance`, 15 minutes). A shorter lock or another mode ends the preservation as
    `NotPreserved`. A lock that cannot be read, or an object without one, leaves it `Copying` for the next pass.
 
 **Time.** The preservations are one task of the pass, which gets an equal share like every other task. It starts no
 write and no lock read after its share; the next round or pass writes only what the listing lacks, and the lock check
 resumes after the last key it read (`status.lockCheck`). The check reads every object once: one `HEAD` per object,
 `--copy-workers` at a time.
+
+**Memory.** A pass keeps sizes with its listings only while a preservation is unfinished.
 
 The copier sends no lock headers here either, and it deletes nothing. The reader does not measure preservation
 buckets, so their bytes count toward no quota.
