@@ -60,6 +60,7 @@ lock.
 | Points | Each site of a plan's copies | `points` (`broker.pointsClass`) | At least the longest retention of the copies it holds, for example 30 days | Each point's manifest and catalog |
 | Objects | Each site of a plan's copies | `objects` (`storageCatalog.objectsClass`) | At least the longest retention of those copies plus the reuse window of 30 days, for example 60 days | The chunks of every point's files |
 | Records | The capture site and any record copy | `records` (`broker.recordsClass`) | As long as you keep restore evidence, for example 730 days | The restore tests' and restores' records |
+| [Preservation classes](#preservation-classes), optional | A site of a plan's preservation class | your choice | Longer than the longest retention of the plan's copies | Preserved points and the objects they reference |
 | Log bucket (`archive.bucket`) | One at the capture site | none | None | The step logs, which the archive API keeps there and removes itself |
 | Recovery bundles (`recoveryBundle.stores`), optional | One per failure domain | none | At least the longest retention of the points, no lifecycle rule that expires current versions | The runtime images and the program that the points need to restore |
 
@@ -98,6 +99,22 @@ storageCatalog:
     objects store must lock 30 days longer than the retention of the copies at its site. The copier refuses a plan
     that breaks this and fails only the tiers that name it.
 
+### Preservation classes
+
+A plan may declare where a person preserves single recovery points beyond their retention
+([preserve a recovery point](how-to/preserve-a-point.md)).
+
+**You provide** per class a bucket of its own, with the class's days as its default lock, and whatever a restore of a
+preserved point needs for at least that long:
+
+| What a restore needs | Keep it as long as the longest preservation lasts |
+| --- | --- |
+| The escrowed private key, or the restore master of the cluster that captured the point | Also after you rotate either: a preserved point stays encrypted to the keys of its capture |
+| The runtime images and the program that the point's restore and verify steps run with | In a [recovery bundle](how-to/keep-a-recovery-bundle.md) whose bucket locks as long, or in a registry that keeps the digests of the Backup's `status.runtimeImages` |
+| The record of where the bucket is | With the hosting's other recovery inventory |
+
+A preservation copies neither keys nor images.
+
 ## Sites and failure domains
 
 A **site** is a failure domain: a region, a zone or another provider.
@@ -116,7 +133,7 @@ A **site** is a failure domain: a region, a zone or another provider.
 | Identity | Needs | Must not |
 | --- | --- | --- |
 | Broker (writer) | Put objects in the capture site's repositories | Delete objects or change locks |
-| Copier | Read the sources of its copies, put objects at the copies' sites | Delete objects or change locks |
+| Copier | Read the sources of its copies, put objects at the copies' sites; on preservation buckets also read objects and their locks | Delete objects or change locks |
 | Reader | List, read and HEAD objects and their locks | Write |
 | Archive API catalog identity | List and read the repositories | Read the log bucket |
 | Archive API log identity | Read and write the log bucket | Read a repository |

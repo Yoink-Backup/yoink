@@ -74,7 +74,7 @@ spec:
   stores: {{ toJson $stores }}
 {{- end }}
 {{- range $name, $plan := .plans }}
-{{- range concat $plan.copies $plan.recordCopies }}
+{{- range concat $plan.copies $plan.recordCopies ($plan.preservation | default list) }}
 {{- if not (hasKey (get $sites .siteRef | default dict) .storeClass) }}
 {{- fail (printf "storageCatalog.plans.%s: no site %s with a store of class %s (storageCatalog.sites)" $name .siteRef .storeClass) }}
 {{- end }}

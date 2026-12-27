@@ -90,7 +90,13 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	if err != nil {
 		return err
 	}
-	c := &copier.Copier{Platform: p, Placement: pl, Store: openStore(*keyDir), Log: log, CopyWorkers: *copies}
+	kube, dyn, err := inCluster()
+	if err != nil {
+		return err
+	}
+	// API and Events serve the preservations, which only a placement with a preservation class has
+	c := &copier.Copier{Platform: p, Placement: pl, Store: openStore(*keyDir), Log: log, CopyWorkers: *copies,
+		API: dyn, Events: kube.CoreV1()}
 	if *budget > 0 {
 		c.Deadline = time.Now().Add(*budget)
 	}

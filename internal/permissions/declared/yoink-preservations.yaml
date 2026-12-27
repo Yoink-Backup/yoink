@@ -1,0 +1,7 @@
+# The copier's requests where the placement declares a preservation class, and none otherwise (beside the placement's,
+# yoink-placement-read): the Preservations people ask for, their status, and an Event on the data set of a finished one.
+# internal/copier's tests of preservations record its requests.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [preservations], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [preservations/status], verbs: [update]}
+  - {apiGroups: [""], resources: [events], verbs: [create]}

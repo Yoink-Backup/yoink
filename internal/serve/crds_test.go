@@ -96,3 +96,12 @@ func TestTheCoordinatorIsQuietWithItsOwnCRDs(t *testing.T) {
 		t.Fatalf("%d Events", len(recorder.Events))
 	}
 }
+
+// The chart installs Preservations only where a plan declares a preservation class, so the coordinator starts without.
+func TestTheCoordinatorStartsWithoutThePreservationCRD(t *testing.T) {
+	differs := (&metrics.Registry{}).New("yoink_crd_schema_differs", "gauge", "")
+	err := checkCRDs(t.Context(), clusterCRDs(t, "preservations.backup.yoink-backup.org", ""), testCRDs, record.NewFakeRecorder(1), differs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+}

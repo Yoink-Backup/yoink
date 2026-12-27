@@ -25,6 +25,7 @@ nav = [
     "docs/how-to/back-up-and-test-now.md",
     "docs/how-to/restore.md",
     "docs/how-to/recover-a-store.md",
+    "docs/how-to/preserve-a-point.md",
     "docs/how-to/observe-external-points.md",
     "docs/how-to/change-a-recipe.md",
     "docs/how-to/troubleshoot.md",

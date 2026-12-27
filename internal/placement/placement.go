@@ -95,6 +95,30 @@ type Plan struct {
 	Copies          []Copy
 	Records         []Target
 	RequiredDomains int
+	// Preservation are the classes a person may preserve a point of the plan in.
+	Preservation []Preservation
+}
+
+// Preservation is one preservation class of a plan; Err says why it cannot be followed, which fails no copy.
+type Preservation struct {
+	Name string
+	Target
+	Err error
+}
+
+// PreservationClass returns the plan's preservation class of that name.
+func (p Plan) PreservationClass(name string) (Preservation, bool) {
+	for _, c := range p.Preservation {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return Preservation{}, false
+}
+
+// Preserves reports whether any followed plan declares a preservation class.
+func (p Placement) Preserves() bool {
+	return slices.ContainsFunc(p.Plans(), func(plan Plan) bool { return len(plan.Preservation) > 0 })
 }
 
 // Copy returns the plan's copy of that name.
@@ -159,12 +183,20 @@ func (p Placement) Plans() []Plan {
 	return out
 }
 
-// Errors say why the plans of some tiers cannot be followed, sorted.
+// Errors say why the plans of some tiers cannot be followed, sorted, and then why preservation classes of the others
+// cannot.
 func (p Placement) Errors() []error {
 	var out []error
 	for _, name := range slices.Sorted(maps.Keys(p.tiers)) {
 		if err := p.tiers[name].err; err != nil {
 			out = append(out, err)
+		}
+	}
+	for _, plan := range p.Plans() {
+		for _, c := range plan.Preservation {
+			if c.Err != nil {
+				out = append(out, fmt.Errorf("plan %s: preservation class %s: %w", plan.Name, c.Name, c.Err))
+			}
 		}
 	}
 	return out
@@ -267,6 +299,7 @@ func resolveAll(lists map[schema.GroupVersionResource][]unstructured.Unstructure
 		}
 		p.tiers[strings.ToLower(u.GetName())] = t
 	}
+	p.separatePreservation()
 	t, ok := p.tiers[strings.ToLower(o.DefaultTier)]
 	if !ok {
 		return Placement{}, fmt.Errorf("no default tier %s", o.DefaultTier)
@@ -275,6 +308,35 @@ func resolveAll(lists map[schema.GroupVersionResource][]unstructured.Unstructure
 		return Placement{}, fmt.Errorf("the default %w", t.err)
 	}
 	return p, nil
+}
+
+// separatePreservation refuses a preservation class whose bucket a copy, a record or a site's objects store uses: a
+// key that may write and read there for preservations would gain those rights on the repository too.
+func (p Placement) separatePreservation() {
+	type bucket struct{ driver, endpoint, region, name string }
+	of := func(s Store) bucket { return bucket{s.Driver, s.Endpoint, s.Region, s.Bucket} }
+	used := map[bucket]bool{}
+	for _, s := range p.Sites {
+		if s.Objects.Bucket != "" {
+			used[of(s.Objects)] = true
+		}
+	}
+	for _, t := range p.tiers {
+		for _, c := range t.plan.Copies {
+			used[of(c.Store)] = true
+		}
+		for _, r := range t.plan.Records {
+			used[of(r.Store)] = true
+		}
+	}
+	// tiers of one plan share its slice, and a plan resolves the same for each of them, its retention apart
+	for _, t := range p.tiers {
+		for i, c := range t.plan.Preservation {
+			if c.Err == nil && used[of(c.Store)] {
+				t.plan.Preservation[i].Err = fmt.Errorf("its bucket %s holds copies, records or objects of a plan: a preservation class needs a bucket of its own", c.Store.Bucket)
+			}
+		}
+	}
 }
 
 type storeOrError struct {
@@ -373,6 +435,11 @@ func (p Placement) resolve(name string, plans map[string]map[string]any, retenti
 			StoreClass string `json:"storeClass"`
 		} `json:"recordCopies"`
 		RequiredDomains int `json:"requiredIndependentDomains"`
+		Preservation    []struct {
+			Name       string `json:"name"`
+			Site       string `json:"siteRef"`
+			StoreClass string `json:"storeClass"`
+		} `json:"preservation"`
 	}
 	if err := api.Decode(obj, &spec, "spec"); err != nil {
 		return Plan{}, fmt.Errorf("plan %s: %w", name, err)
@@ -466,12 +533,25 @@ func (p Placement) resolve(name string, plans map[string]map[string]any, retenti
 	if err := api.Decode(sobj, &strategy, "spec"); err != nil {
 		return fail("retention strategy %s: %w", retentionRef, err)
 	}
+	for _, c := range spec.Preservation {
+		t, err := target(c.Site, c.StoreClass)
+		if err == nil && !t.Site.Online {
+			err = fmt.Errorf("site %s is an asynchronous-recall site, which takes no copy online", c.Site)
+		}
+		plan.Preservation = append(plan.Preservation, Preservation{Name: c.Name, Target: t, Err: err})
+	}
 	// a copy's lock starts at its write, no earlier than the point's consistency cut that its retention counts from
 	anchor := time.Date(2000, 1, 31, 0, 0, 0, 0, time.UTC)
 	for _, c := range plan.Copies {
 		until, err := strategy.Through(c.Name, anchor)
 		if err != nil {
 			return fail("retention strategy %s: %w", retentionRef, err)
+		}
+		for i, k := range plan.Preservation {
+			if k.Err == nil && !until.Before(anchor.AddDate(0, 0, k.Store.Days)) {
+				plan.Preservation[i].Err = fmt.Errorf("store %s locks for %d days, no longer than retention strategy %s keeps copy %s: a preservation class must keep longer",
+					k.Store.Name, k.Store.Days, retentionRef, c.Name)
+			}
 		}
 		if until.After(anchor.AddDate(0, 0, c.Store.Days)) {
 			return fail("retention strategy %s keeps copy %s longer than store %s locks it (%d days)", retentionRef, c.Name, c.Store.Name, c.Store.Days)

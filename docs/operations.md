@@ -25,6 +25,7 @@ Each guide below gives the steps of one task, for platform admins and app operat
 | Start a backup or a restore test outside the schedule, or stop a run | [Back up and test now](how-to/back-up-and-test-now.md) |
 | Test a point you choose, or get a copy beside the live data | [Restore a data set](how-to/restore.md) |
 | Overwrite a lost or damaged store with a point | [Recover a store](how-to/recover-a-store.md) |
+| Keep one recovery point beyond its normal retention | [Preserve a recovery point](how-to/preserve-a-point.md) |
 
 ## Recover without the cluster
 

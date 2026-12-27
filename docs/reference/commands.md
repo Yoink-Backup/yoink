@@ -31,6 +31,12 @@ With your kubeconfig and your sign-in:
                                                    recover overwrites the live store with the point: it prints what it
                                                    overwrites and loses, and runs only with --confirm <namespace>/<data set>
                                                    (--skip-final-point takes no final point of the store first)
+  preserve <namespace>/<data set> --cluster <cluster> --point <sealed-id> --reason <why> [--class <name>]
+                                                   keep one recovery point beyond its retention: a second, complete copy,
+                                                   locked for the preservation class's days; it prints the size and the end
+                                                   date and runs only with --confirm <namespace>/<data set>, since it cannot
+                                                   be undone; put no personal data or secrets in the reason (--another
+                                                   makes one more copy of a point preserved in the class already)
   stop   <namespace>/<run> --cluster <cluster> [--reason <why>]
                                                    stop a running Backup or procedure Restore: the platform ends its
                                                    running step, removes what it made and records you as its stopper
@@ -53,8 +59,10 @@ With nothing but the backups' buckets, a provider key and the escrowed key (`yoi
                                                              fetch a recovery bundle (the program and every runtime image) and verify it
   --offline verify-bundle --bundle <dir> [--digest sha256:<bundle.json>]
                                                              verify a recovery bundle's binary and images
-  --offline status  --bucket <region>/<bucket> ...           what the buckets hold: every data set's newest backup
-  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>]
+  --offline status  [--preservations] --bucket <region>/<bucket> ...
+                                                             what the buckets hold: every data set's newest backup, or
+                                                             with --preservations what preservation buckets hold
+  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>] [--preserved <uid>]
                                                              fetch a backup, check it against its manifest, decrypt it
                                                              with the escrowed key, then write it into <dir> or discard the verified plaintext
   --offline replay <point>.tar --in <private dir> [--catalog <declarations>] [--bundle <OCI layout>] ...

@@ -20,13 +20,19 @@ Google Cloud Storage's equivalents.
 | The broker (the cluster's writer) | the in-region repositories, the objects repository included | `PutObject`, `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The copier | the repositories a copy reads from (earlier copies' sites) | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The copier | every copy's bucket at its site | `PutObject`, `ListBucket` |
-| The reader | every repository it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The copier | every preservation class's bucket at its site, and no other bucket for these | `PutObject`, `GetObject`, `GetObjectVersion`, `GetObjectRetention`, `ListBucket` |
+| The restore identity, for a preserved point | the preservation buckets | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The reader it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The catalog (`yoink api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The restore identity (`--offline restore`) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only, on any driver (Azure `blobs/read`, `blobs/write`, `blobs/delete`; Google Cloud Storage `storage.objects.create`, `get`, `list`, `delete`) | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
 
 ## What the table implies
 
+- **Preservation buckets are their own.** The copier reads back the lock of every object of a preserved copy, and reads
+  an earlier preservation as a source, so it needs `GetObject` and `GetObjectRetention` (S3 answers the lock headers
+  only with it) on these buckets. The placement refuses a preservation class in a bucket that holds copies, records or
+  objects, so no right on a repository grows. No identity gets a delete, retention or policy right.
 - **Readers read versions.** Every identity that reads a repository needs `GetObjectVersion` too, since the objects
   repository's parts are read by their version ID.
 - **Grants use the broker's key.** A seal's upload and a fetch's read go through the broker's presigned requests,

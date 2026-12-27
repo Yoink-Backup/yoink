@@ -51,6 +51,13 @@ type BackupPlanSpec struct {
 	// +listMapKey=storeClass
 	// +required
 	RecordCopies []BackupPlanRecordCopy `json:"recordCopies,omitempty"`
+	// Where a person may preserve a point of the plan beyond its retention (Preservation), by class. The store of a class
+	// must lock longer than the tier retains any copy, and no copy or record of a plan may use its bucket.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Preservation []BackupPlanPreservation `json:"preservation,omitempty"`
 	// How many failure domains (a BackupSite's failureDomain) must hold a complete copy of each point.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=16
@@ -80,6 +87,24 @@ type BackupPlanCopy struct {
 	// +required
 	SiteRef string `json:"siteRef,omitempty"`
 	// The store class of the site, which the site maps to a BackupStore.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	StoreClass string `json:"storeClass,omitempty"`
+}
+
+// ---
+// BackupPlanPreservation is a preservation class of a plan.
+type BackupPlanPreservation struct {
+	// The class's name, which a Preservation names.
+	// +required
+	Name DNSLabel `json:"name,omitempty"`
+	// The BackupSite whose store keeps the preserved points.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	SiteRef string `json:"siteRef,omitempty"`
+	// The store class of that site that holds them, points and the objects they reference alike.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required

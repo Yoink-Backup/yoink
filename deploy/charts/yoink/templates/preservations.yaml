@@ -1,0 +1,89 @@
+{{- /*
+Preservations (the kind Preservation) exist only where a plan of storageCatalog.plans declares a preservation class: a
+person keeps one recovery point beyond its retention, and the copier writes a second copy of it into the class's store,
+with the Preservations' own ClusterRole besides what it has. Admission records who asked as the API server authenticated
+them. ClusterRole yoink-point-preserver is bound by the hosting to who may preserve, per namespace; it is aggregated
+into no built-in role, since a preservation cannot be undone and keeps storage occupied for the class's days.
+*/ -}}
+{{- if include "yoink.preserves" . }}
+{{- if .Values.copier.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-preservations
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+rules: {{- include "yoink.rules.yoink-preservations.cluster" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-preservations
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-preservations }
+subjects:
+  - { kind: ServiceAccount, name: backup-copier, namespace: {{ .Release.Namespace }} }
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-point-preserver
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+rules:
+  - { apiGroups: [backup.yoink-backup.org], resources: [preservations], verbs: [get, list, watch, create] }
+  - { apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list] }
+  - { apiGroups: [archive.yoink-backup.org], resources: [recoverypoints], verbs: [get, list] }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: yoink-preservation-requester
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE], resources: [preservations]}
+  matchConditions:
+    - {name: unnamed, expression: "!has(object.spec.requestedBy)"}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{requestedBy: request.userInfo.username}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: yoink-preservation-requester
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-preservation-requester
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-preservations
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE], resources: [preservations]}
+  validations:
+    - expression: has(object.spec.requestedBy) && object.spec.requestedBy == request.userInfo.username
+      messageExpression: >-
+        'a Preservation records who requested it, ' + request.userInfo.username + ', as the API server authenticated
+        them (the yoink chart)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-preservations
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-preservations
+  validationActions: [Deny]
+{{- end }}

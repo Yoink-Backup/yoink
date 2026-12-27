@@ -575,6 +575,35 @@ rewrites this file. */ -}}
 []
 {{- end -}}
 
+{{- define "yoink.rules.yoink-preservations.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - preservations
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - preservations/status
+  verbs:
+  - update
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+{{- end -}}
+
+{{- define "yoink.rules.yoink-preservations.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-preservations.subjects" -}}
+[]
+{{- end -}}
+
 {{- define "yoink.rules.yoink-reader.cluster" -}}
 - apiGroups:
   - backup.yoink-backup.org

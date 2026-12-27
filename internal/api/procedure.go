@@ -24,6 +24,7 @@ var (
 	BackupStores        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "backupstores"}
 	RetentionStrategies = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "retentionstrategies"}
 	BackupQuotas        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "backupquotas"}
+	Preservations       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "preservations"}
 )
 
 // Backup run phases. A run captures, then seals its point; Succeeded means the point is in the repository.

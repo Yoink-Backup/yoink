@@ -4,6 +4,8 @@ and run `go generate ./internal/api/v1alpha2`. Deleting a CRD deletes every obje
 release goes (crds.keep). */ -}}
 {{- if .Values.crds.install }}
 {{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
+{{- /* Preservations exist only where a plan declares a preservation class (templates/preservations.yaml) */}}
+{{- if or (not (hasSuffix "_preservations.yaml" $path)) (include "yoink.preserves" $) }}
 {{- $crd := $.Files.Get $path | fromYaml }}
 {{- $annotations := merge (dict) ($.Values.crds.annotations | default dict) ($crd.metadata.annotations | default dict) }}
 {{- if $.Values.crds.keep }}
@@ -12,5 +14,6 @@ release goes (crds.keep). */ -}}
 {{- $_ := set $crd.metadata "annotations" $annotations }}
 ---
 {{ toYaml $crd }}
+{{- end }}
 {{- end }}
 {{- end }}

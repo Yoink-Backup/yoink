@@ -25,6 +25,10 @@ Where the tier's points lie: the copies at the capture site and at other sites, 
 | `spec.copies[].name` | string | The copy's name, unique in the plan; capture is reserved. Required. |
 | `spec.copies[].siteRef` | string | The BackupSite the copy lies at. Required. |
 | `spec.copies[].storeClass` | string | The store class of the site, which the site maps to a BackupStore. Required. |
+| `spec.preservation` | list of object | Where a person may preserve a point of the plan beyond its retention (Preservation), by class. The store of a class must lock longer than the tier retains any copy, and no copy or record of a plan may use its bucket. |
+| `spec.preservation[].name` | string | The class's name, which a Preservation names. Required. |
+| `spec.preservation[].siteRef` | string | The BackupSite whose store keeps the preserved points. Required. |
+| `spec.preservation[].storeClass` | string | The store class of that site that holds them, points and the objects they reference alike. Required. |
 | `spec.recordCopies` | list of object | The sites and store classes the restore records are copied to. Required. |
 | `spec.recordCopies[].siteRef` | string | The BackupSite the records are copied to. Required. |
 | `spec.recordCopies[].storeClass` | string | The store class of that site that holds them. Required. |

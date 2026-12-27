@@ -94,6 +94,14 @@ other.
 and age of the newest backup, the number of backups and their size. With a store profile or an inventory the listing
 also names each site's endpoint. When a bucket cannot be listed, `status` prints the others and exits with 1.
 
+`status --preservations` lists the preservations of the preservation buckets named: the UID, cluster, data set, run,
+region, bucket, when and by whom the preservation was requested, whether the point's manifest lies in it, and the
+reason.
+
+`restore --preserved <uid>` restores from that preservation's copy in the buckets named with `--bucket` or `--store`,
+whose objects lie in the same bucket. It takes no `--point`, `--point-id`, `--since`, `--object-bucket` or
+`--inventory` ([preserve a recovery point](../how-to/preserve-a-point.md#restore-a-preserved-point)).
+
 ## What restore does
 
 `restore` works in this order:

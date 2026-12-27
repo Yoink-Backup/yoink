@@ -1,0 +1,172 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: preservations.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: Preservation
+    listKind: PreservationList
+    plural: preservations
+    singular: preservation
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.dataSetRef.name
+      name: Data set
+      type: string
+    - jsonPath: .spec.class
+      name: Class
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.until
+      name: Until
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          One recovery point kept longer than its retention: the copier writes a second, complete copy of the point into a
+          preservation class of its plan (BackupPlan spec.preservation), whose store locks it from that write. A person creates
+          it, with yoink preserve. It cannot be undone: the copy stays locked until status.until, and deleting the object
+          deletes no data.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: 'The request: the point, the class that keeps it, who asked
+              for it and why.'
+            properties:
+              class:
+                description: The preservation class of the point's plan (BackupPlan
+                  spec.preservation) that keeps the copy.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              dataSetRef:
+                description: The DataSet of this namespace whose point is preserved.
+                  The DataSet need not exist any more.
+                properties:
+                  name:
+                    description: The DataSet's name.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              point:
+                description: The point's ID, the SHA-256 of its manifest (sha256:<hex>).
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+              reason:
+                description: |-
+                  Why the point is preserved, in the person's words. It is stored unencrypted beside the copy and cannot be removed
+                  before the lock ends: no personal data and no secrets.
+                maxLength: 256
+                minLength: 1
+                type: string
+              requestedBy:
+                description: |-
+                  The Kubernetes username of the person who asked, as the API server authenticated them; admission stamps it
+                  (yoink-preservation-requester) and refuses another (yoink-preservations). Stored unencrypted beside the copy.
+                maxLength: 256
+                minLength: 1
+                type: string
+            required:
+            - class
+            - dataSetRef
+            - point
+            - reason
+            - requestedBy
+            type: object
+            x-kubernetes-validations:
+            - message: A preservation's request does not change once it is made.
+              rule: self == oldSelf
+          status:
+            description: 'What the copier records of the copy: its phase, where it
+              lies and until when it is locked.'
+            properties:
+              bucket:
+                description: The bucket of the preservation store, as <region>/<bucket>.
+                maxLength: 512
+                type: string
+              bytes:
+                description: The bytes the copy holds.
+                format: int64
+                type: integer
+              lockCheck:
+                description: Where the copier's check of the locks stands, so that
+                  a later pass resumes it.
+                properties:
+                  through:
+                    description: The last key, in order, whose lock was read and holds.
+                    maxLength: 2048
+                    type: string
+                  until:
+                    description: The earliest lock read so far.
+                    format: date-time
+                    type: string
+                type: object
+              message:
+                description: Why the copy is not Preserved, in the copier's words.
+                maxLength: 1024
+                type: string
+              objects:
+                description: How many objects the copy holds, and their bytes. Set
+                  only once Preserved.
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  Copying while the copier writes or checks the copy; Preserved once every object of the point lies in the
+                  preservation store, locked in compliance mode for the class's days; NotPreserved when the copy was begun and cannot
+                  be completed or is locked too short, so that what was written stays locked and is no promise; Refused when nothing
+                  was written.
+                enum:
+                - Copying
+                - Preserved
+                - NotPreserved
+                - Refused
+                type: string
+              run:
+                description: The repository run that holds the point.
+                maxLength: 64
+                type: string
+              until:
+                description: 'Until when every object of the copy is locked: the earliest
+                  lock the copier read. Set only once Preserved.'
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -284,6 +284,20 @@ func StatusOf(err error) int {
 	return 0
 }
 
+// BytesText is a size for people, in binary units.
+func BytesText(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
 // Create writes body under key only if no object lies there, and answers the version it wrote. A 412 does not prove
 // another writer: an HTTP/2 client sends a request again on its own when the connection or stream breaks after the
 // store took it (GOAWAY, RST_STREAM), and a create then sees the 412 to its own repeat. So a 412 counts as written when
