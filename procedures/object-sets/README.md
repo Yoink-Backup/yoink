@@ -33,6 +33,10 @@ SDK) and reads and writes the buckets through their bindings.
 The `into` steps run on a person's request only: a Restore of `mode` `into` or `beside`. The script never writes over
 an object: the bucket it writes into must be empty.
 
+The capture fails on a bucket without a current object. If your bucket may be empty, add `--allow-empty` to the
+capture's command: the point then holds `index.json` with no objects, and its restore test and `into` steps succeed
+with a count of 0, the outcome reason `RestoredNothing`.
+
 A read of an object goes on over a new connection, from the byte it reached, when its connection fails or delivers less
 than 256 KiB/s in 60 seconds of waiting for the store. The step fails when five connections in a row do.
 
