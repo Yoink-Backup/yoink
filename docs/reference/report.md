@@ -33,6 +33,10 @@ A point may still be on its way to a copy for the copy budget per copier write a
 either it is 9000 seconds, the chart's default. Until then `independentCopies` judges the newest older point, and `retentionAndLocks` does
 not count the copy as missing.
 
+The copier writes a point into no copy once it is
+[older than a store of the plan locks it for](copier-and-age-reader.md#which-points-are-too-old-to-copy). If such a point
+is the newest and lacks copies, `independentCopies` answers insufficient, not non-compliant.
+
 The age reader's findings are current for an hour after its poll.
 
 Without any recorded restore test, `restoreTest` is `nonCompliant` once the DataSet is older than that limit, and

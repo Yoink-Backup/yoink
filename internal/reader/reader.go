@@ -441,7 +441,8 @@ func (r *Reader) Poll(ctx context.Context) {
 // servePlans serves, for each data set with a newest point, where the plan of its tier keeps copies and how far the
 // copies of its newest point reach: yoink_copy_planned and yoink_copy_delay_budget_seconds per planned site,
 // yoink_required_domains and yoink_point_domains, the failure domains whose locations hold a complete copy of
-// the newest point. The tier is the newest point's.
+// the newest point. The tier is the newest point's. The two domain counts are not served of a newest point past the
+// days a store of its plan locks for, which the copier writes into no copy (config.Expired).
 func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]string) {
 	if r.Placement.Sites == nil {
 		return
@@ -473,8 +474,11 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 		if err != nil {
 			continue // Placement.Errors names it
 		}
-		hops := map[string]int{}
+		hops, days := map[string]int{}, 0
 		for _, c := range plan.Copies {
+			if days == 0 || c.Store.Days < days {
+				days = c.Store.Days
+			}
 			if h, ok := hops[c.Site.Name]; !ok || c.Hops < h {
 				hops[c.Site.Name] = c.Hops
 			}
@@ -483,6 +487,9 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 			k := site + "|" + ds
 			planned[k], labels[k] = 1, map[string]string{"dataset": ds, "location": site}
 			budget[k] = float64(h) * r.CopyBudget.Seconds()
+		}
+		if taken, err := repository.RunTime(d.run); err == nil && config.Expired(taken, days, r.Now()) {
+			continue
 		}
 		held := map[string]bool{}
 		for location := range d.holders {

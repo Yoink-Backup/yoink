@@ -62,6 +62,7 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 	r.Locations = locations(t, srv, spec)
 	r.CopyBudget = 2 * time.Hour
 	written := time.Date(2026, 11, 24, 4, 10, 0, 0, time.UTC)
+	r.Now = func() time.Time { return written.Add(time.Hour) }
 	// the newest point is at region-a and region-b (one domain); region-c holds only the one before
 	storePlanPoint(t, srv, "a-r30", "20261124t040000z", "T2", written)
 	storePlanPoint(t, srv, "b-r30", "20261124t040000z", "T2", written)
@@ -127,5 +128,29 @@ func TestPlanAndProjectionFollowTheNewestPointAcrossRepositories(t *testing.T) {
 	r.Poll(t.Context())
 	if !strings.Contains(series(reg), `yoink_copy_planned{dataset="web-app/web-app-postgresql",location="region-b"} 1`) {
 		t.Fatal("an older tier displaced the default plan for the newest point")
+	}
+}
+
+// The copier writes a point into no copy once it is past the days a store of its plan locks for, and a lifecycle rule
+// may have removed it from one store before another: of such a newest point the reader serves no count of domains,
+// which an alert would read as a copy the copier failed to write.
+func TestANewestPointPastItsRetentionIsNoShortfallOfCopies(t *testing.T) {
+	srv, r, reg := setup(t)
+	r.Placement, r.Locations = placementtest.Read(t, placementtest.Pair()), locations(t, srv, placementtest.Pair())
+	taken := time.Date(2026, 11, 24, 4, 0, 0, 0, time.UTC)
+	storePlanPoint(t, srv, "a-r30", "20261124t040000z", "T2", taken)
+	ds := `dataset="web-app/web-app-postgresql"`
+	for age, served := range map[time.Duration]bool{30*24*time.Hour - time.Second: true, 30 * 24 * time.Hour: false} {
+		r.Now = func() time.Time { return taken.Add(age) }
+		r.Poll(t.Context())
+		out := series(reg)
+		for _, name := range []string{"yoink_point_domains{", "yoink_required_domains{"} {
+			if got := strings.Contains(out, name+ds); got != served {
+				t.Errorf("at %s: %s served %v:\n%s", age, name, got, out)
+			}
+		}
+		if !strings.Contains(out, `yoink_copy_planned{`+ds+`,location="region-b"} 1`) {
+			t.Errorf("at %s: no planned copy", age)
+		}
 	}
 }

@@ -53,7 +53,7 @@ func withEarlierWrite(t *testing.T, srv *s3test.Server, bucket, key string, body
 // (412 to If-None-Match: *). The same bytes count as written and the copy moves on; other bytes fail it loudly.
 func TestACopyFindingItsObjectWrittenAlreadyMovesOnWhenItHoldsTheSameBytes(t *testing.T) {
 	srv := stand(t)
-	now := time.Now().UTC().Truncate(time.Second)
+	now := time.Date(2026, 11, 25, 4, 0, 0, 0, time.UTC)
 	srv.Now = func() time.Time { return now }
 	backup(t, srv, "20261124t040000z", true)
 	part := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00000.age"
@@ -81,7 +81,7 @@ func TestACopyFindingItsObjectWrittenAlreadyMovesOnWhenItHoldsTheSameBytes(t *te
 
 func TestACopyFindingOtherBytesUnderItsKeyFailsNamingBothChecksums(t *testing.T) {
 	srv := stand(t)
-	now := time.Now().UTC().Truncate(time.Second)
+	now := time.Date(2026, 11, 25, 4, 0, 0, 0, time.UTC)
 	srv.Now = func() time.Time { return now }
 	backup(t, srv, "20261124t040000z", true)
 	part := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00000.age"

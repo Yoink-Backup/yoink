@@ -682,3 +682,19 @@ func TestARequestMadeDuringAPassWaitsForTheNext(t *testing.T) {
 		}
 	}
 }
+
+// A preservation is a deliberate copy: it takes a point whose retention ran out, as long as its source holds it.
+func TestAPreservationTakesAPointPastItsRetention(t *testing.T) {
+	srv, c := preservationStand(t, 3650)
+	backup(t, srv, run, true)
+	c.add(40 * day)
+	client := preservationAPI()
+	request(t, client, ds, "keep", pointID(t, srv, "a-r30", ds, run), "long")
+	res, err := preserver(t, srv, c, preserving(), client).Once(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := status(t, client, ds, "keep"); got.Phase != api.PreservationPreserved || len(srv.Keys("b-r30")) != 0 || res.Expired != 1 {
+		t.Fatalf("%+v, %+v, %v", got, res, srv.Keys("b-r30"))
+	}
+}

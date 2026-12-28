@@ -15,6 +15,11 @@
 //
 // Where a plan declares a preservation class, a pass first makes the preservations people ask for (preserve.go).
 //
+// A point is copied into a copy only while it is younger than the days the copy's store and the source's store lock
+// for (config.Expired, from the run's start, which its key names). Past that, a lifecycle rule may have removed it
+// from one store and not yet from the other, and writing it again would lock it for the store's days once more. A
+// record is judged so from when its source was written. Preservations are not bound by this.
+//
 // The copier routes a point by the tier its manifest names; a tier that is gone takes the cluster's default tier, and
 // the point counts as unplanned. Copies fail independently: a copy that fails holds back only the copies that read
 // from it alone. The records at the capture site go to every record copy of every plan.
@@ -93,6 +98,8 @@ type Result struct {
 	Progress int
 	// Unplanned counts the points whose tier is gone, which the copier copied by the default tier's plan.
 	Unplanned int
+	// Expired counts the points and records a copy lacks and no longer gets, since their retention ran out.
+	Expired int
 }
 
 func (r *Result) merge(o Result) {
@@ -103,6 +110,7 @@ func (r *Result) merge(o Result) {
 	r.Deferred += o.Deferred
 	r.Unplanned += o.Unplanned
 	r.Progress += o.Progress
+	r.Expired += o.Expired
 }
 
 // Once writes what the plans' copies lack: the preservations people ask for, then every plan's copies in the plan's
@@ -159,7 +167,7 @@ func (c *Copier) rounds(parts []func() (Result, error), errs *[]error) []Result 
 			r.Copied, r.Failed, r.Unplanned = r.Copied+res.Copied, r.Failed+res.Failed, r.Unplanned+res.Unplanned
 			r.Waiting, r.Deferred = res.Waiting, res.Deferred
 			if round == 0 {
-				r.Present = res.Present
+				r.Present, r.Expired = res.Present, res.Expired
 			}
 			r.Progress += res.Progress
 			progress = progress || res.Copied > 0 || res.Progress > 0
@@ -179,7 +187,7 @@ func (c *Copier) rounds(parts []func() (Result, error), errs *[]error) []Result 
 // logCopy logs what a pass did for one copy at its site, and how long it took since it began.
 func (c *Copier) logCopy(plan, copyName, site string, r Result, began time.Time) {
 	c.Log.Info("copy", "plan", plan, "copy", copyName, "site", site,
-		"copied", r.Copied, "present", r.Present, "waiting", r.Waiting, "failed", r.Failed, "deferred", r.Deferred,
+		"copied", r.Copied, "present", r.Present, "waiting", r.Waiting, "failed", r.Failed, "deferred", r.Deferred, "expired", r.Expired,
 		"seconds", int(c.now().Sub(began).Seconds()))
 }
 
@@ -304,16 +312,23 @@ func (c *Copier) copyPoints(ctx context.Context, plan placement.Plan, cp placeme
 	}
 	slices.Sort(manifests)
 	var res Result
+	now := c.now()
 	for _, key := range manifests {
 		if dst.has(key) {
 			res.Present++
+			continue
+		}
+		// before the share's end and any request: a point past its retention is no work left over
+		held := retaining(cp, sources, key, now)
+		if len(held) == 0 {
+			res.Expired++
 			continue
 		}
 		if c.spent() {
 			res.Deferred++
 			continue
 		}
-		r, err := c.copyPoint(ctx, plan, cp, dst, sources, key)
+		r, err := c.copyPoint(ctx, plan, cp, dst, held, key)
 		res.merge(r)
 		if err != nil {
 			errs = append(errs, err)
@@ -323,6 +338,18 @@ func (c *Copier) copyPoints(ctx context.Context, plan placement.Plan, cp placeme
 		errs = append(errs, fmt.Errorf("copy %s of plan %s in %s: %d points not copied", cp.Name, plan.Name, cp.Store.Bucket, res.Failed))
 	}
 	return res, errors.Join(errs...)
+}
+
+// retaining are the sources that hold a point's manifest and from which the copy may still take it (config.Expired).
+func retaining(cp placement.Copy, sources []source, key string, now time.Time) []source {
+	run, _ := parseBackupDir(key)
+	var out []source
+	for _, s := range sources {
+		if s.l.has(key) && !config.Expired(run.Time, min(cp.Store.Days, s.copy.Store.Days), now) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // parseBackupDir reads a manifest's key into its backup's directory: <cluster>/<ns>/<data set>/backups/<date>/<run>/.
@@ -336,15 +363,13 @@ func parseBackupDir(key string) (repository.Backup, bool) {
 	return repository.Backup{}, false
 }
 
-// copyPoint copies one point from the first source that holds it complete, if its tier's plan is this one. A source
+// copyPoint copies one point from the first of the sources, which all hold its manifest, that holds it complete, if its
+// tier's plan is this one. A source
 // whose manifest cannot be read is passed over: the point fails only when no source serves it.
 func (c *Copier) copyPoint(ctx context.Context, plan placement.Plan, cp placement.Copy, dst *listing, sources []source, key string) (Result, error) {
 	dir := strings.TrimSuffix(key, repository.ManifestName)
 	var unread []error
 	for _, s := range sources {
-		if !s.l.has(key) {
-			continue
-		}
 		m, err := s.l.manifest(ctx, key)
 		if err != nil {
 			c.Log.Warn("manifest not read", "key", key, "source", s.copy.Name, "error", err.Error())
@@ -547,9 +572,17 @@ func (c *Copier) records(ctx context.Context) (Result, error) {
 			errs = append(errs, err)
 			continue
 		}
+		days, now := min(p.from.Store.Days, p.to.Store.Days), c.now()
 		keys := slices.Sorted(func(yield func(string) bool) {
-			for k := range src.objects {
-				if !dst.has(k) && !yield(k) {
+			for k, written := range src.objects {
+				if dst.has(k) {
+					continue
+				}
+				if config.Expired(written, days, now) {
+					res.Expired++
+					continue
+				}
+				if !yield(k) {
 					return
 				}
 			}

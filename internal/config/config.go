@@ -94,3 +94,9 @@ const LockTolerance = 15 * time.Minute
 
 // RetainUntil is the lock of an object written at t in a store that locks for days.
 func RetainUntil(t time.Time, days int) time.Time { return t.UTC().AddDate(0, 0, days) }
+
+// Expired reports whether a store that locks for days may have disposed, at now, of what was made at t. An unknown
+// time or lock never counts as expired.
+func Expired(t time.Time, days int, now time.Time) bool {
+	return !t.IsZero() && days > 0 && !now.Before(RetainUntil(t, days))
+}
