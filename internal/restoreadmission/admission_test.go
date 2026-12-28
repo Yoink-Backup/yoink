@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,6 +26,7 @@ import (
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
@@ -196,6 +199,8 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
 	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Resource: "configmaps", Namespace: "shop", Name: "source"}, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders, BesideAllowed: true}
 	rule := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 2, "every": "24h", "select": "latest"}
+	covering := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 2, "every": "24h", "select": "latest",
+		"covers": []map[string]any{{"select": "oldest", "slot": "2026-11-27T00:00:00Z"}}}
 	check := map[string]any{"kind": "ClusterBackupProcedure", "name": "postgres", "generation": 4, "replaced": "generation 3", "which": "oldest"}
 	change := map[string]any{"digest": "sha256:" + strings.Repeat("a", 64), "stepImage": "registry.example/yoink@sha256:" + strings.Repeat("b", 64)}
 	for _, tc := range []struct {
@@ -205,6 +210,8 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 		allowed          bool
 	}{
 		{"the scheduler's restore test names its tier rule", scheduler, "drill", map[string]any{"schedule": rule}, false, true},
+		// a DataSet's only point is its newest and its oldest one: one restore test stands for both selections
+		{"the scheduler's restore test covers another selection", scheduler, "drill", map[string]any{"schedule": covering}, false, true},
 		{"the scheduler's restore test without its tier rule", scheduler, "drill", nil, false, false},
 		{"the scheduler's restore beside", scheduler, "beside", map[string]any{"schedule": rule, "reason": "r"}, false, false},
 		{"a step's restore test", "system:serviceaccount:shop:yoink-step", "drill", map[string]any{"schedule": rule}, false, false},
@@ -249,6 +256,41 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 				t.Fatalf("want allowed=%v, got %s", tc.allowed, w.Body)
 			}
 		})
+	}
+}
+
+// The reviewer refuses a Restore with a field it does not know, so it must know every field a new Restore may set. The
+// CRD keeps the earlier engine's fields for its retained Restores only.
+func TestTheReviewerKnowsEveryFieldOfARestore(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/charts/yoink/files/crds/" + api.Group + "_restores.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd apiextensionsv1.CustomResourceDefinition
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	retained := []string{"kind", "dataSet", "at", "from", "requestedBy"}
+	var known func(path string, schema apiextensionsv1.JSONSchemaProps, in reflect.Type)
+	known = func(path string, schema apiextensionsv1.JSONSchemaProps, in reflect.Type) {
+		for name, property := range schema.Properties {
+			field, ok := in.FieldByNameFunc(func(f string) bool { return strings.EqualFold(f, name) })
+			if !ok {
+				t.Errorf("the reviewer does not know %s.%s", path, name)
+			} else if field.Type.Kind() == reflect.Struct {
+				known(path+"."+name, property, field.Type)
+			}
+		}
+	}
+	for _, version := range crd.Spec.Versions {
+		spec := version.Schema.OpenAPIV3Schema.Properties["spec"]
+		if len(spec.Properties) == 0 {
+			t.Fatalf("%s declares no spec", version.Name)
+		}
+		for _, field := range retained {
+			delete(spec.Properties, field)
+		}
+		known(version.Name+" spec", spec, reflect.TypeFor[procedureSpec]())
 	}
 }
 
