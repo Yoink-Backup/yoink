@@ -108,10 +108,8 @@ type Reader struct {
 	mu sync.Mutex // one poll at a time
 	// cache guards checked, manifests and read, which the locations' polls share while they run side by side
 	cache sync.Mutex
-	// checked is, per location/bucket, the lock found of each object of its last listing, by the object's lockID: an
-	// object the listing no longer holds expired with its lock and is forgotten. An objects repository holds hundreds of
-	// thousands of objects, so an entry keeps a digest of the key and a kind, never the key.
-	checked map[string]map[lockID]uint8
+	// checked holds, per location/bucket, the locks found of the objects of its last listing
+	checked map[string]*lockCache
 	// manifests are the manifests a poll read, by location/bucket/key; read names those the current poll read or looked
 	// up, the only ones the next poll reads again: the rest are dropped after the poll
 	manifests map[string]cachedManifest
@@ -283,7 +281,7 @@ func (r *Reader) Poll(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.checked == nil {
-		r.checked, r.manifests, r.last = map[string]map[lockID]uint8{}, map[string]cachedManifest{}, map[string]*bucketPoll{}
+		r.checked, r.manifests, r.last = map[string]*lockCache{}, map[string]cachedManifest{}, map[string]*bucketPoll{}
 	}
 	r.read = map[string]bool{}
 	newestValues, newestLabels, newestRuns := map[string]float64{}, map[string]map[string]string{}, map[string]string{}
@@ -574,15 +572,18 @@ type target struct {
 // then the objects store once, which the points' references are looked up in, and then reads each listing. The
 // objects store is listed after the others because a run writes its objects before its manifest: every manifest the
 // earlier listings hold finds its objects in the later one. It holds each site's most objects, so it is listed once
-// per poll, and its listing is read and dropped before the points are.
+// per poll, and of its listing only what is needed is kept (bucketListing).
 func (r *Reader) pollLocation(ctx context.Context, l Location) []targetPoll {
-	listings := make([][]store.Object, len(l.Targets))
+	listings := make([]*bucketListing, len(l.Targets))
+	locks := make([]*lockCache, len(l.Targets))
 	errs := make([]error, len(l.Targets))
 	list := func(j int) {
-		if t := l.Targets[j]; t.Err != nil {
+		t := l.Targets[j]
+		locks[j] = r.locksOf(l.Name + "/" + t.Store.Bucket)
+		if t.Err != nil {
 			errs[j] = t.Err
 		} else {
-			listings[j], errs[j] = t.Client.List(ctx, r.Platform.Cluster+"/")
+			listings[j], errs[j] = r.list(ctx, t, locks[j])
 		}
 	}
 	objects := -1
@@ -593,12 +594,12 @@ func (r *Reader) pollLocation(ctx context.Context, l Location) []targetPoll {
 		}
 		list(j)
 	}
-	var stored repository.Sizes // nil when the site has none or it could not be listed: references stay Unverified
+	var stored map[string]*repository.ObjectIndex // nil when the site has none or it could not be listed: references stay Unverified
 	order := make([]int, 0, len(l.Targets))
 	if objects >= 0 {
 		list(objects)
 		if errs[objects] == nil {
-			stored = repository.SizesOf(listings[objects])
+			stored = listings[objects].stored
 		}
 		order = append(order, objects)
 	}
@@ -612,74 +613,71 @@ func (r *Reader) pollLocation(ctx context.Context, l Location) []targetPoll {
 		t := l.Targets[j]
 		out[j] = targetPoll{target: target{t.Store.Bucket, t.Store.Name}, err: errs[j]}
 		if errs[j] == nil {
-			out[j].poll, out[j].complete = r.pollBucket(ctx, l, t, listings[j], stored)
+			out[j].poll, out[j].complete = r.pollBucket(ctx, l, t, listings[j], locks[j], stored)
 		}
 		listings[j] = nil
 	}
 	return out
 }
 
+// locksOf is the lock cache of a bucket, by location/bucket.
+func (r *Reader) locksOf(where string) *lockCache {
+	r.cache.Lock()
+	defer r.cache.Unlock()
+	c := r.checked[where]
+	if c == nil {
+		c = &lockCache{entries: map[lockID]uint16{}}
+		r.checked[where] = c
+	}
+	return c
+}
+
 // pollBucket reads one bucket's listing: it reads the lock of each object it has not read before and returns what it
-// found; complete is false when a lock or a point could not be read. stored is the location's objects store by key.
-func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, objects []store.Object, stored repository.Sizes) (*bucketPoll, bool) {
+// found; complete is false when a lock or a point could not be read. stored is the location's objects store's index.
+func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, listing *bucketListing, locks *lockCache, stored map[string]*repository.ObjectIndex) (*bucketPoll, bool) {
 	bucket := t.Store.Bucket
 	p := &bucketPoll{
 		newest: map[string]float64{}, runs: map[string]string{}, labels: map[string]map[string]string{},
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{},
 		tiers: map[string]string{}, latest: map[string]api.VisiblePoint{},
-		sizes: measure(objects, cmp.Or(r.Growth, GrowthWindow), r.Now()), logical: map[string]int64{}, listed: r.Now(),
+		sizes: measure(listing.written, cmp.Or(r.Growth, GrowthWindow), r.Now()), logical: map[string]int64{}, listed: r.Now(),
 		live: map[string]int64{}, days: t.Store.Days,
 	}
 	if t.Role == Objects {
 		p.reuse = repository.ReuseDays * 24 * time.Hour
 	}
-	var reads []lockRead
-	where := l.Name + "/" + bucket
-	r.cache.Lock()
-	known := r.checked[where]
-	r.cache.Unlock()
-	// the bucket's locks as this listing holds them: an object it no longer holds expired with its lock
-	checked := make(map[lockID]uint8, len(objects))
-	for _, o := range objects {
-		ds := dataSetOf(o.Key)
-		if ds == "" {
-			continue
-		}
+	for ds := range listing.written {
 		p.found[ds] = true
-		id := lockOf(o.Key)
-		code, done := known[id]
-		if !done {
-			reads = append(reads, lockRead{id: id, key: o.Key, dataSet: ds, written: o.LastModified})
-			continue
-		}
-		checked[id] = code
-		if kind := kindOf(code); kind != "" {
-			p.wrong[l.Name+"|"+ds+"|"+kind]++
-		}
 	}
-	complete := r.readLocks(ctx, l, t.Client, bucket, t.Store.Days, reads, p, checked)
-	r.cache.Lock()
-	r.checked[where] = checked
-	r.cache.Unlock()
+	listing.written = nil
+	for k, n := range listing.wrong {
+		p.wrong[l.Name+"|"+k] = float64(n)
+	}
+	complete := true
+	listing.unknown.batches(lockBatch, func(reads []lockRead) {
+		complete = r.readLocks(ctx, l, t.Client, bucket, t.Store.Days, reads, p, locks) && complete
+	})
 	if t.Role != Points {
 		// the objects store and the records' store: their objects' locks only. The points look their references up in
-		// the objects store's listing; no restore writes a record object any more, and the restore series come from
+		// the objects store's index; no restore writes a record object any more, and the restore series come from
 		// the journal's records (Restored)
 		return p, complete
 	}
-	listed := byKey(objects)
-	sizes := repository.NewSizeIndex(nil, stored)
-	for d, backups := range repository.Catalog(objects) {
+	listed := byKey(listing.objects)
+	for d, backups := range repository.Catalog(listing.objects) {
 		if d.Cluster != r.Platform.Cluster {
 			continue
 		}
-		s := pointListing{reader: r, location: l, client: t.Client, bucket: bucket, objects: listed, stored: stored, runs: backups, sizes: sizes}
+		s := pointListing{reader: r, location: l, client: t.Client, bucket: bucket, objects: listed, stored: stored, runs: backups}
 		if !s.observe(ctx, p, r.last[l.Name+"/"+bucket]) {
 			complete = false
 		}
 	}
 	return p, complete
 }
+
+// lockBatch is how many of the locks still to read are taken from the queue at a time.
+const lockBatch = 10000
 
 // LockReads is how many object locks one bucket's poll reads at once. After a restart the reader knows no lock and reads
 // every object's: one request after the other, a large repository's first poll took as many round trips as it holds
@@ -694,9 +692,9 @@ type lockRead struct {
 	written      time.Time
 }
 
-// readLocks reads the locks of reads, LockReads at a time, keeps each one read in checked and counts it into p: a
+// readLocks reads the locks of reads, LockReads at a time, keeps each one read in locks and counts it into p: a
 // deviation as wrong, a lock it could not read as unread; false when it could not read one.
-func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, bucket string, days int, reads []lockRead, p *bucketPoll, checked map[lockID]uint8) bool {
+func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, bucket string, days int, reads []lockRead, p *bucketPoll, locks *lockCache) bool {
 	kinds, errs := make([]string, len(reads)), make([]error, len(reads))
 	next := make(chan int)
 	var wg sync.WaitGroup
@@ -725,7 +723,7 @@ func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, 
 			p.unread[at]++
 			continue
 		}
-		checked[read.id] = kindCode(kinds[i])
+		locks.put(read.id, kindCode(kinds[i]))
 		if kinds[i] != "" {
 			r.Log.Warn("object lock is not its repository's", "location", l.Name, "dataSet", read.dataSet, "kind", kinds[i])
 			p.wrong[at+"|"+kinds[i]]++

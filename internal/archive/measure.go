@@ -27,6 +27,9 @@ import (
 // manifestBudget bounds the bytes of the manifests read at once; a larger manifest is read alone.
 const manifestBudget = 8 << 20
 
+// a manifest this large references some tens of thousands of objects: their listing is worth dividing
+const shardedManifest = 1 << 20
+
 // openRepository is a repository with its stores, opened for one scan.
 type openRepository struct {
 	repo    Repository
@@ -262,11 +265,11 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	var stored *storedObjects
+	var stored *repository.ObjectIndex
 	if r.objects != nil {
 		sharded := slices.ContainsFunc(ids, func(run string) bool { return runs[run][i].manifest >= shardedManifest })
 		var err error
-		if stored, err = listObjects(ctx, r.objects, d.Prefix()+"objects/", sharded); err != nil {
+		if stored, err = repository.ListObjectIndex(ctx, r.objects, d.Prefix()+"objects/", sharded); err != nil {
 			return nil, fmt.Errorf("list the objects repository %s in %s: %w", r.repo.Objects, r.repo.Site, err)
 		}
 	}
@@ -282,11 +285,7 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 				first = cmp.Or(first, err)
 				continue
 			}
-			full := references{refs: refs}
-			for i := range m.ReferencePartCounts {
-				m.References = append(m.References, full.ID(i))
-			}
-			m.AddReferenceCounts(counts)
+			m.WithReferences(refs).AddReferenceCounts(counts)
 		}
 		return counts, first
 	})
@@ -318,13 +317,13 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 			}
 			var referenced int64
 			if stored != nil {
-				c.ordinal, referenced = stored.count(refs)
+				c.ordinal, referenced = stored.Count(refs)
 			}
 			if !wanted[run] {
 				return
 			}
 			c.facts = factsOf(raw, m)
-			c.copy.State, _ = repository.CopyStateOf(m, listed.dir, listed.objects(m), references{refs, stored}, stored != nil, known)
+			c.copy.State, _ = repository.CopyStateOf(m, listed.dir, listed.objects(m), repository.IndexedReferences{Refs: refs, Index: stored}, stored != nil, known)
 			// a point that references objects has no size where they were not listed: unknown, never smaller
 			if len(refs) == 0 || stored != nil {
 				c.copy.Size = &PointCopySize{StoredBytes: store.AddBytes(listed.bytes, referenced), OwnBytes: listed.bytes, ReferencedBytes: referenced}
@@ -340,7 +339,7 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 	}
 	var exclusive []int64
 	if stored != nil {
-		exclusive = stored.exclusive()
+		exclusive = stored.Exclusive()
 	}
 	for _, c := range out {
 		if c.copy.Size == nil {

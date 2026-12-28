@@ -1,4 +1,4 @@
-package archive
+package repository
 
 // The index of what an objects repository holds of one data set.
 
@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
@@ -20,14 +19,12 @@ const (
 	shards = 16
 	// lists of the shards at once, each holding a page of its listing
 	listers = 8
-	// a manifest this large references some tens of thousands of objects: their listing is worth dividing
-	shardedManifest = 1 << 20
 )
 
-// storedObjects is what an objects repository holds of one data set: 40 bytes per object, where its listing takes
+// ObjectIndex is what an objects repository holds of one data set: 40 bytes per object, where its listing takes
 // hundreds per key. The objects lie in blocks, so that the index grows without a copy of itself, sorted by ID as a
 // listing is.
-type storedObjects struct {
+type ObjectIndex struct {
 	shards  [shards]objectShard
 	counted int // manifests counted
 }
@@ -42,7 +39,7 @@ type objectShard struct {
 }
 
 type storedObject struct {
-	id     repository.ObjectID
+	id     ObjectID
 	bytes  int64  // of its parts and record
 	parts  uint64 // the listed parts among its first 64
 	last   int32  // the last manifest that references it, from 1
@@ -50,23 +47,23 @@ type storedObject struct {
 }
 
 type partOf struct {
-	object repository.ObjectID
+	object ObjectID
 	part   int
 }
 
-// listObjects indexes what the objects repository holds under prefix, a data set's objects/: in one walk, or in one per
+// ListObjectIndex indexes what the objects repository holds under prefix, a data set's objects/: in one walk, or in one per
 // shard, listers at once, which a large listing's many pages make much quicker.
-func listObjects(ctx context.Context, client store.Store, prefix string, sharded bool) (*storedObjects, error) {
-	s := &storedObjects{}
+func ListObjectIndex(ctx context.Context, client store.Store, prefix string, sharded bool) (*ObjectIndex, error) {
+	s := &ObjectIndex{}
 	add := func(o store.Object) error {
-		s.add(strings.TrimPrefix(o.Key, prefix), o.Size)
+		s.Add(strings.TrimPrefix(o.Key, prefix), o.Size)
 		return nil
 	}
 	if !sharded {
 		if err := store.Walk(ctx, client, prefix, add); err != nil {
 			return nil, err
 		}
-		s.seal()
+		s.Seal()
 		return s, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -92,14 +89,14 @@ func listObjects(ctx context.Context, client store.Store, prefix string, sharded
 	if failed != nil {
 		return nil, failed
 	}
-	s.seal()
+	s.Seal()
 	return s, nil
 }
 
-// add takes one object by its key below the data set's objects/.
-func (s *storedObjects) add(key string, size int64) {
+// Add takes one object by its key below the data set's objects/.
+func (s *ObjectIndex) Add(key string, size int64) {
 	dir, name, found := strings.Cut(key, "/")
-	id, ok := repository.ParseObjectID(dir)
+	id, ok := ParseObjectID(dir)
 	if !found || !ok {
 		return
 	}
@@ -138,9 +135,9 @@ func (s *storedObjects) add(key string, size int64) {
 	}
 }
 
-// seal ends the adding: a shard whose objects did not come in order, as the drivers' listings do, is sorted, and each
+// Seal ends the adding: a shard whose objects did not come in order, as the drivers' listings do, is sorted, and each
 // shard learns where its IDs' ranges start.
-func (s *storedObjects) seal() {
+func (s *ObjectIndex) Seal() {
 	for i := range s.shards {
 		shard := &s.shards[i]
 		if shard.unsorted {
@@ -168,7 +165,7 @@ func (s *storedObjects) seal() {
 // ranges is how many ranges of IDs a shard knows the start of: its IDs' second to fourth digit.
 const ranges = 1 << 12
 
-func idRange(id repository.ObjectID) int { return int(id[0]&0x0f)<<8 | int(id[1]) }
+func idRange(id ObjectID) int { return int(id[0]&0x0f)<<8 | int(id[1]) }
 
 func (shard *objectShard) sort() {
 	all := slices.Concat(shard.blocks...)
@@ -186,7 +183,7 @@ func (shard *objectShard) sort() {
 }
 
 // find is the object of that ID, nil when none is listed.
-func (s *storedObjects) find(id repository.ObjectID) *storedObject {
+func (s *ObjectIndex) find(id ObjectID) *storedObject {
 	shard := &s.shards[id[0]>>4]
 	if shard.starts == nil {
 		return nil
@@ -207,8 +204,8 @@ func (s *storedObjects) find(id repository.ObjectID) *storedObject {
 	return nil
 }
 
-// has says whether part n of the referenced object is listed.
-func (s *storedObjects) has(r repository.Reference, n int) bool {
+// Has says whether part n of the referenced object is listed.
+func (s *ObjectIndex) Has(r Reference, n int) bool {
 	if !r.Valid {
 		return false
 	}
@@ -219,8 +216,8 @@ func (s *storedObjects) has(r repository.Reference, n int) bool {
 	return o != nil && o.parts&(1<<n) != 0
 }
 
-// count adds a manifest's references and returns its ordinal and the bytes of the objects it references, each once.
-func (s *storedObjects) count(references []repository.Reference) (ordinal int, bytes int64) {
+// Count adds a manifest's references and returns its ordinal and the bytes of the objects it references, each once.
+func (s *ObjectIndex) Count(references []Reference) (ordinal int, bytes int64) {
 	ordinal = s.counted
 	s.counted++
 	mark := int32(ordinal + 1)
@@ -239,8 +236,8 @@ func (s *storedObjects) count(references []repository.Reference) (ordinal int, b
 	return ordinal, bytes
 }
 
-// exclusive are, by manifest's ordinal, the bytes of the objects that only it references.
-func (s *storedObjects) exclusive() []int64 {
+// Exclusive are, by manifest's ordinal, the bytes of the objects that only it references.
+func (s *ObjectIndex) Exclusive() []int64 {
 	out := make([]int64, s.counted)
 	for _, shard := range s.shards {
 		for _, block := range shard.blocks {
@@ -254,19 +251,23 @@ func (s *storedObjects) exclusive() []int64 {
 	return out
 }
 
-// references are a manifest's references against the index, as repository.CopyStateOf asks about them.
-type references struct {
-	refs   []repository.Reference
-	stored *storedObjects
+// IndexedReferences are a compact manifest's references against the index of its data set's stored objects, as
+// CopyStateOf asks about them.
+type IndexedReferences struct {
+	Refs  []Reference
+	Index *ObjectIndex
 }
 
-func (r references) Len() int             { return len(r.refs) }
-func (r references) Stored(i, n int) bool { return r.stored.has(r.refs[i], n) }
+// Len is how many references there are.
+func (r IndexedReferences) Len() int { return len(r.Refs) }
+
+// Stored says whether part n of the i-th referenced object is listed.
+func (r IndexedReferences) Stored(i, n int) bool { return r.Index.Has(r.Refs[i], n) }
 
 // ID is the i-th reference as text; "" for one of another shape, which no manifest records a part count for.
-func (r references) ID(i int) string {
-	if !r.refs[i].Valid {
+func (r IndexedReferences) ID(i int) string {
+	if !r.Refs[i].Valid {
 		return ""
 	}
-	return hex.EncodeToString(r.refs[i].ID[:])
+	return hex.EncodeToString(r.Refs[i].ID[:])
 }

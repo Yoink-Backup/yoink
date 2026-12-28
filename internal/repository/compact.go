@@ -134,3 +134,14 @@ func (a ObjectID) Compare(b ObjectID) int {
 	}
 	return cmp.Compare(binary.BigEndian.Uint64(a[8:]), binary.BigEndian.Uint64(b[8:]))
 }
+
+// WithReferences is a compactly read manifest with the references as text again, where it records a part count for
+// each: what AddReferenceCounts takes of it. A reference of another shape, which no such manifest holds, stays empty.
+func (m *Manifest) WithReferences(refs []Reference) *Manifest {
+	out := *m
+	out.References = make([]string, len(m.ReferencePartCounts))
+	for i := range out.References {
+		out.References[i] = IndexedReferences{Refs: refs}.ID(i)
+	}
+	return &out
+}
