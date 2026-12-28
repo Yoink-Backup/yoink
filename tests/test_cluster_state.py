@@ -392,7 +392,10 @@ def seed(store: Store) -> None:
     a(
         "networking.k8s.io",
         "ipaddresses",
-        {"metadata": meta("198.18.0.9"), "spec": {"parentRef": {"resource": "services", "name": "web"}}},
+        {
+            "metadata": meta("198.18.0.9", labels={"ipaddress.kubernetes.io/managed-by": "ipallocator.k8s.io"}),
+            "spec": {"parentRef": {"resource": "services", "name": "web"}},
+        },
     )
     a("", "events", {"metadata": meta("e1", "app")})
     a("", "endpoints", {"metadata": meta("web", "app", annotations={cs.ENDPOINT_CHANGE: "now"})})
@@ -1005,6 +1008,39 @@ def test_a_runs_own_secrets_are_neither_captured_nor_restored_from_an_older_poin
     for turl, tstore in serve(Store(RESOURCES)):
         restore(turl, older, *PAUSE)
         assert ("", "secrets", "app", "orders-run-seal") not in tstore.objects
+
+
+def test_a_restore_leaves_out_the_api_servers_addresses_that_an_older_point_holds(
+    server: tuple[str, Store], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The API server removes an IPAddress of its allocator that it did not make itself, so a restore that created one
+    from a point of an older capture would fail its verification. It says that it leaves it out. An IPAddress of another
+    maker that a capture took with --include is restored."""
+    url, store = server
+    seed(store)
+    other = {"metadata": meta("192.0.2.7", labels={"ipaddress.kubernetes.io/managed-by": "example.org"}), "spec": {}}
+    store.add("networking.k8s.io", "ipaddresses", other)
+    # a point of an older capture, which held every address
+    with monkeypatch.context() as m:
+        m.setattr(cs, "regenerated", lambda *_: False)
+        older = capture(url, "--include", "networking.k8s.io/ipaddresses")
+    assert "objects/networking.k8s.io/ipaddresses/_cluster/198.18.0.9.json" in members(older)
+    for turl, target in serve(Store(RESOURCES)):
+        capsys.readouterr()
+        report = restore(turl, older)
+        said = capsys.readouterr().err
+        # what the API server's repair of its allocations removes
+        target.objects.pop(("networking.k8s.io", "ipaddresses", "", "198.18.0.9"), None)
+        verify(turl, older, report, tmp_path)
+        assert ("networking.k8s.io", "ipaddresses", "", "192.0.2.7") in target.objects
+        made_again = ("apps/replicasets", "core/configmaps", "core/endpoints", "core/secrets", "networking.k8s.io/ipaddresses")
+        assert report["leftOut"] == dict.fromkeys(made_again, 1)
+        assert f"the restore leaves out of the point, as made again: {json.dumps(report['leftOut'], sort_keys=True)}" in said
+    # a capture today leaves it out itself, with --include too
+    today = members(capture(url, "--include", "networking.k8s.io/ipaddresses"))
+    assert "objects/networking.k8s.io/ipaddresses/_cluster/198.18.0.9.json" not in today
+    assert "objects/networking.k8s.io/ipaddresses/_cluster/192.0.2.7.json" in today
+    assert json.loads(today[cs.INDEX])["excluded"]["regenerated"]["networking.k8s.io/ipaddresses"] == 1
 
 
 def classify(archive: bytes, *args: str) -> dict[str, Any]:
