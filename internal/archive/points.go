@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -27,6 +28,16 @@ var ErrPointNotFound = errors.New("no such recovery point")
 // PointsTTL is how long Points keeps a namespace's listing: the repositories change only when a backup is sealed or
 // copied, and the console asks often.
 const PointsTTL = 60 * time.Second
+
+// scanTimeout ends a scan that no repository answers; a large one takes minutes at most.
+const scanTimeout = 10 * time.Minute
+
+// patience is how long a list waits for a scan before it answers ErrStillReading: less than the minute the Kubernetes
+// API server gives a request.
+const patience = 45 * time.Second
+
+// ErrStillReading is the answer to a list whose scan goes on: ask again, and the same scan answers.
+var ErrStillReading = errors.New("the repositories are still being read; ask again")
 
 // Limits of what one point's clear objects may hold, as the broker reads them.
 const (
@@ -63,6 +74,8 @@ type Points struct {
 	Open     func(site, bucket string) (store.Store, error)
 	DataSets DataSetLookup
 	Now      func() time.Time
+	// Log takes the scans that failed, whose callers may all have gone; nil is slog.Default().
+	Log *slog.Logger
 
 	mu        sync.Mutex
 	cache     map[string]keptPoints
@@ -78,12 +91,11 @@ type keptPoints struct {
 
 func (k keptPoints) expired(at time.Time) bool { return at.Sub(k.at) >= PointsTTL }
 
-// A pointScan shares one repository read among callers waiting for the same namespace.
+// A pointScan shares one repository read among callers asking for the same namespace.
 type pointScan struct {
-	done     chan struct{}
-	points   []RecoveryPoint
-	err      error
-	canceled bool
+	done   chan struct{}
+	points []RecoveryPoint
+	err    error
 }
 
 func (p *Points) now() time.Time {
@@ -107,60 +119,70 @@ func (p *Points) List(ctx context.Context, namespace string) ([]RecoveryPoint, e
 	return out, p.addDataSets(ctx, out)
 }
 
-// listed shares only repository facts. Each caller resolves its DataSets separately in List.
+// listed shares only repository facts. Each caller resolves its DataSets separately in List. A scan is not its
+// callers': large repositories take longer to read than a request is allowed, so it goes on when they leave and keeps
+// its listing for the next one.
 func (p *Points) listed(ctx context.Context, namespace string) ([]RecoveryPoint, error) {
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		p.mu.Lock()
-		at := p.now()
-		// Reclaim listings even when their namespaces are never requested again.
-		if !at.Before(p.nextSweep) {
-			maps.DeleteFunc(p.cache, func(_ string, kept keptPoints) bool { return kept.expired(at) })
-			p.nextSweep = at.Add(PointsTTL)
-		}
-		if kept, ok := p.cache[namespace]; ok && !kept.expired(at) {
-			p.mu.Unlock()
-			return kept.points, nil
-		}
-		if scan := p.scanning[namespace]; scan != nil {
-			p.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-scan.done:
-				if scan.canceled {
-					continue // the caller doing the scan left; a remaining caller can take over
-				}
-				return scan.points, scan.err
-			}
-		}
-		scan := &pointScan{done: make(chan struct{})}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	at := p.now()
+	// Reclaim listings even when their namespaces are never requested again.
+	if !at.Before(p.nextSweep) {
+		maps.DeleteFunc(p.cache, func(_ string, kept keptPoints) bool { return kept.expired(at) })
+		p.nextSweep = at.Add(PointsTTL)
+	}
+	if kept, ok := p.cache[namespace]; ok && !kept.expired(at) {
+		p.mu.Unlock()
+		return kept.points, nil
+	}
+	scan := p.scanning[namespace]
+	if scan == nil {
+		scan = &pointScan{done: make(chan struct{})}
 		if p.scanning == nil {
 			p.scanning = map[string]*pointScan{}
 		}
 		p.scanning[namespace] = scan
-		p.mu.Unlock()
-
-		prefix := p.Cluster + "/"
-		if namespace != "" {
-			prefix += namespace + "/"
-		}
-		scan.points, scan.err = p.scan(ctx, prefix, nil, false)
-		scan.canceled = scan.err != nil && ctx.Err() != nil
-		p.mu.Lock()
-		if scan.err == nil {
-			if p.cache == nil {
-				p.cache = map[string]keptPoints{}
-			}
-			p.cache[namespace] = keptPoints{at: at, points: scan.points}
-		}
-		delete(p.scanning, namespace)
-		close(scan.done)
-		p.mu.Unlock()
+		go p.share(context.WithoutCancel(ctx), namespace, scan)
+	}
+	p.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(patience):
+		return nil, ErrStillReading
+	case <-scan.done:
 		return scan.points, scan.err
 	}
+}
+
+// share reads a namespace's points for every caller of the scan and keeps them from the moment they are read.
+func (p *Points) share(ctx context.Context, namespace string, scan *pointScan) {
+	ctx, cancel := context.WithTimeout(ctx, scanTimeout)
+	defer cancel()
+	prefix := p.Cluster + "/"
+	if namespace != "" {
+		prefix += namespace + "/"
+	}
+	started := time.Now()
+	scan.points, scan.err = p.scan(ctx, prefix, nil, false)
+	// Logged once the scan is no longer shared, so that who reads the line can ask anew.
+	defer func() {
+		if scan.err != nil {
+			cmp.Or(p.Log, slog.Default()).Error("reading the recovery points failed", "namespace", namespace, "duration", time.Since(started).Round(time.Millisecond), "error", store.Keyless(scan.err))
+		}
+	}()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if scan.err == nil {
+		if p.cache == nil {
+			p.cache = map[string]keptPoints{}
+		}
+		p.cache[namespace] = keptPoints{at: p.now(), points: scan.points}
+	}
+	delete(p.scanning, namespace)
+	close(scan.done)
 }
 
 // Get reads one point of a namespace with its files, fresh from the repositories.

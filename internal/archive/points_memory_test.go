@@ -1,11 +1,15 @@
 package archive_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +30,7 @@ type synthetic struct {
 	mu         sync.Mutex
 	base, peak uint64
 	reads      atomic.Int64
+	quiet      bool // no sampling: the test watches the heap itself
 }
 
 const syntheticPoints, syntheticObjects = "points", "objects"
@@ -41,6 +46,9 @@ func (s *synthetic) open(_, bucket string) (store.Store, error) {
 
 // sample takes the live heap above where it started.
 func (s *synthetic) sample() {
+	if s.quiet {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	runtime.GC()
@@ -145,12 +153,23 @@ func listSynthetic(tb testing.TB, s *synthetic) ([]archive.RecoveryPoint, uint64
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	s.base, s.peak = m.HeapAlloc, 0
-	list, err := points.List(context.Background(), "")
+	list, err := listWhenRead(context.Background(), points)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	s.sample()
 	return list, s.peak
+}
+
+// listWhenRead lists every namespace's points, asking again as a client does while they are still being read, which a
+// slow machine can make them be.
+func listWhenRead(ctx context.Context, points *archive.Points) ([]archive.RecoveryPoint, error) {
+	for {
+		list, err := points.List(ctx, "")
+		if !errors.Is(err, archive.ErrStillReading) {
+			return list, err
+		}
+	}
 }
 
 type archivetestDataSets struct{}
@@ -190,5 +209,70 @@ func BenchmarkPointsList(b *testing.B) {
 			}
 			b.ReportMetric(float64(peak)/(1<<20), "peak-MiB")
 		})
+	}
+}
+
+// madeAhead answers a manifest's Get with a copy of one made before, so that the heap holds no more of the making than
+// a driver's buffer.
+type madeAhead struct {
+	syntheticBucket
+	manifest []byte
+}
+
+func (s madeAhead) Get(_ context.Context, key, _, _ string, _ int64) ([]byte, error) {
+	return bytes.Replace(s.manifest, []byte(syntheticRun(0)), []byte(strings.Split(key, "/")[7]), 1), nil
+}
+
+func (s madeAhead) Head(context.Context, string, string) (store.Info, error) {
+	return store.Info{}, nil
+}
+
+// A large data set costs its stored objects a few tens of bytes each and one manifest at a time, decoding included:
+// 70,000 objects, 3 points of 40,000 references and two sites stay under 14 MiB. The heap is watched as it is, with a
+// collection at every tenth of growth, so that what decoding a manifest holds for a moment counts too.
+func TestALargeDataSetsListHoldsOneCompactIndexAndManifest(t *testing.T) {
+	const bound = 14 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(10))
+	s := &synthetic{dataSets: 1, points: 3, objects: 70000, quiet: true}
+	manifest, err := syntheticBucket{&synthetic{objects: 40000, quiet: true}, syntheticPoints}.Get(t.Context(), "lab/shop/ds00000/backups/2026/11/01/"+syntheticRun(0)+"/"+repository.ManifestName, "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := &archive.Points{Cluster: "lab", DataSets: archivetestDataSets{},
+		Repositories: []archive.Repository{{Site: "a", Bucket: syntheticPoints, Objects: syntheticObjects}, {Site: "b", Bucket: syntheticPoints, Objects: syntheticObjects}},
+		Open: func(_, bucket string) (store.Store, error) {
+			return madeAhead{syntheticBucket{s, bucket}, manifest}, nil
+		}}
+	runtime.GC()
+	heap := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(heap)
+	base, peak := heap[0].Value.Uint64(), uint64(0)
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			metrics.Read(heap)
+			if now := heap[0].Value.Uint64(); now > base {
+				peak = max(peak, now-base)
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Microsecond):
+			}
+		}
+	}()
+	list, err := listWhenRead(t.Context(), points)
+	close(done)
+	<-stopped
+	if err != nil || len(list) != 3 {
+		t.Fatalf("%d points, %v", len(list), err)
+	}
+	if size := list[0].Spec.Copies[1].Size; list[0].Spec.Copies[1].State != repository.CopyVisible || size == nil || size.ReferencedBytes != 4000000 {
+		t.Fatalf("a copy's state and size: %+v %+v", list[0].Spec.Copies[1], size)
+	}
+	t.Logf("peak heap %.1f MiB, manifest %.1f MiB", float64(peak)/(1<<20), float64(len(manifest))/(1<<20))
+	if peak > bound {
+		t.Errorf("the list held %.1f MiB, more than %d MiB", float64(peak)/(1<<20), bound>>20)
 	}
 }

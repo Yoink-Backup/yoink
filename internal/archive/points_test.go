@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,32 +163,38 @@ func TestARepositoryThatCannotBeListedFailsTheList(t *testing.T) {
 	}
 }
 
-func TestCanceledScanCannotPopulateTheListingCache(t *testing.T) {
-	for _, interruptedMethod := range []string{http.MethodGet, http.MethodHead} {
-		t.Run(interruptedMethod, func(t *testing.T) {
-			points, srv, _ := archivetest.Points(t)
-			id := archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "postgres"})
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var once sync.Once
-			srv.Refuse = func(method, bucket, key string) bool {
-				interrupted := false
-				if method == interruptedMethod && bucket == archivetest.PointsA && strings.HasSuffix(key, repository.ManifestName) {
-					once.Do(func() {
-						cancel()
-						interrupted = true
-					})
-				}
-				return interrupted
-			}
-			if _, err := points.List(ctx, "shop"); !errors.Is(err, context.Canceled) {
-				t.Errorf("interrupted listing returned %v", err)
-			}
-			list, err := points.List(t.Context(), "shop")
-			if err != nil || len(list) != 1 || list[0].Spec.ID != id || list[0].Spec.Copies[0].State != repository.CopyVisible || list[0].Spec.Copies[0].LockedUntil == nil {
-				t.Fatalf("next listing: %+v, %v", list, err)
-			}
-		})
+// A caller who gives up, as a request that timed out does, leaves the scan to go on: the next one gets its listing,
+// complete, without the repositories being read again.
+func TestAScanOutlivesTheCallerWhoStartedIt(t *testing.T) {
+	points, srv, _ := archivetest.Points(t)
+	id := archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "postgres"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	var once sync.Once
+	var listings atomic.Int32
+	srv.Refuse = func(method, bucket, key string) bool {
+		if method == http.MethodGet && key == "" {
+			listings.Add(1)
+		}
+		if strings.HasSuffix(key, repository.ManifestName) {
+			once.Do(func() {
+				cancel()
+				<-release
+			})
+		}
+		return false
+	}
+	if _, err := points.List(ctx, "shop"); !errors.Is(err, context.Canceled) {
+		t.Errorf("the caller who left got %v", err)
+	}
+	close(release)
+	list, err := points.List(t.Context(), "shop")
+	if err != nil || len(list) != 1 || list[0].Spec.ID != id || list[0].Spec.Copies[0].State != repository.CopyVisible || list[0].Spec.Copies[0].LockedUntil == nil {
+		t.Fatalf("next listing: %+v, %v", list, err)
+	}
+	if got := listings.Load(); got != 2 {
+		t.Errorf("%d listings of the two repositories, not one each", got)
 	}
 }
 
@@ -445,5 +453,64 @@ func TestAnUnreadManifestLeavesItsSitesUniqueBytesUnknown(t *testing.T) {
 	}
 	if second.ID != ids[damaged] || second.Kind != "bucket" || second.Finished == nil {
 		t.Errorf("facts from the site that can be read: %+v", second)
+	}
+}
+
+// logged hands on each line a logger writes.
+type logged chan string
+
+func (l logged) Write(line []byte) (int, error) {
+	l <- string(line)
+	return len(line), nil
+}
+
+// A scan that fails after every caller has gone is seen in the log, once and without an object's key, and the next list
+// reads anew.
+func TestAScanThatFailsUnseenIsLoggedAndReadAgain(t *testing.T) {
+	points, srv, _ := archivetest.Points(t)
+	archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "postgres"})
+	lines := make(logged, 10)
+	points.Log = slog.New(slog.NewTextHandler(lines, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	var once sync.Once
+	var failing atomic.Bool
+	failing.Store(true)
+	srv.Refuse = func(method, _, key string) bool {
+		if method != http.MethodGet || key != "" || !failing.Load() {
+			return false
+		}
+		once.Do(func() {
+			cancel()
+			<-release
+		})
+		return true
+	}
+	if _, err := points.List(ctx, "shop"); !errors.Is(err, context.Canceled) {
+		t.Errorf("the caller who left got %v", err)
+	}
+	close(release)
+	var line string
+	select {
+	case line = <-lines:
+	case <-time.After(20 * time.Second):
+		t.Fatal("nothing logged")
+	}
+	for _, want := range []string{"level=ERROR", "namespace=shop", "duration=", "403"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the line %q lacks %s", line, want)
+		}
+	}
+	if strings.Contains(line, "orders") || strings.Contains(line, "http") {
+		t.Errorf("the line names an object: %q", line)
+	}
+	failing.Store(false)
+	list, err := points.List(t.Context(), "shop")
+	if err != nil || len(list) != 1 {
+		t.Fatalf("next listing: %+v, %v", list, err)
+	}
+	if len(lines) != 0 {
+		t.Errorf("logged more: %q", <-lines)
 	}
 }

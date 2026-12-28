@@ -102,12 +102,14 @@ A copy's `size` has four fields:
 
 A copy has no `size` where the site's objects repository is not listed for a point that references objects.
 
-Each replica keeps a namespace's listing for 60 s; a get reads its point fresh. The memory a list or get needs grows
-with the points it reads, not with the objects the repositories hold: listings are read a page at a time and not kept,
-and only one data set at a time has its stored objects (some tens of bytes each) and its manifests in memory. `yoink api` reads the repositories
-with a separate identity, `backup-catalog-<cluster>`, which may only list and read them: the log bucket's key never
-reads a repository, and the catalog identity never reads the log bucket
-([storage permissions](storage-permissions.md)).
+Each replica keeps a namespace's listing for 60 s from when it was read; a get reads its point fresh. A large listing
+is read to its end even when the request that started it is gone, and a list that has waited 45 s for it answers `429
+Too Many Requests` with `Retry-After`, which `kubectl` and client libraries follow. A get has no such help. The memory
+a list or get needs grows with the points it reads, not with the objects the repositories hold: listings are read a
+page at a time and not kept, and only one data set at a time has its stored objects (some tens of bytes each) and its
+manifests in memory. `yoink api` reads the repositories with a separate identity, `backup-catalog-<cluster>`, which
+may only list and read them: the log bucket's key never reads a repository, and the catalog identity never reads the
+log bucket ([storage permissions](storage-permissions.md)).
 
 ## Downloads
 

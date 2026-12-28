@@ -198,13 +198,17 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &j); err != nil {
 		return err
 	}
-	*m = Manifest{
+	*m = j.manifest()
+	return nil
+}
+
+func (j *manifestJSON) manifest() Manifest {
+	return Manifest{
 		Format: j.Format, Kind: j.Kind, DataSet: DataSet{Cluster: j.Cluster, Namespace: j.Namespace, Name: j.DataSet},
 		Run: j.Run, Tier: j.Tier, IntervalSeconds: j.IntervalSeconds, Started: j.Started, Finished: j.Finished,
 		Program: j.Program, Recipients: j.Recipients, Payload: j.Payload, Checks: j.Checks,
 		References: j.References, ReferencePartCounts: j.ReferencePartCounts,
 	}
-	return nil
 }
 
 // Validate refuses a manifest that does not describe a complete backup of its data set.

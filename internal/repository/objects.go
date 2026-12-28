@@ -60,7 +60,6 @@ type ObjectPart struct {
 // object holds. The point's chunk index maps its files to these objects.
 var (
 	objectPartRE = regexp.MustCompile(`^objects/[0-9a-f]{32}/\d{5}\.age$`)
-	objectIDRE   = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	objectKeyRE  = regexp.MustCompile(`/objects/([0-9a-f]{32})/\d{5}\.age$`)
 )
 
@@ -89,7 +88,10 @@ func (d DataSet) ObjectPartKey(name string) (string, error) {
 }
 
 // IsObjectID says whether id is an object ID: 32 lower-case hex digits.
-func IsObjectID(id string) bool { return objectIDRE.MatchString(id) }
+func IsObjectID(id string) bool {
+	_, ok := parseObjectID(id)
+	return ok
+}
 
 // ObjectIDOf is the object ID of an object part's key, false for any other key.
 func ObjectIDOf(key string) (string, bool) {

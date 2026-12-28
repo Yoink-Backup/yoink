@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -265,13 +264,9 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 	}
 	var stored *storedObjects
 	if r.objects != nil {
-		stored = &storedObjects{index: map[objectID]int{}, more: map[partOf]bool{}}
-		prefix := d.Prefix() + "objects/"
-		err := store.Walk(ctx, r.objects, prefix, func(o store.Object) error {
-			stored.add(strings.TrimPrefix(o.Key, prefix), o.Size)
-			return nil
-		})
-		if err != nil {
+		sharded := slices.ContainsFunc(ids, func(run string) bool { return runs[run][i].manifest >= shardedManifest })
+		var err error
+		if stored, err = listObjects(ctx, r.objects, d.Prefix()+"objects/", sharded); err != nil {
 			return nil, fmt.Errorf("list the objects repository %s in %s: %w", r.repo.Objects, r.repo.Site, err)
 		}
 	}
@@ -282,10 +277,14 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 		counts := map[string]int{}
 		var first error
 		for _, run := range slices.Backward(ids) {
-			_, m, err := readManifest(ctx, r.client, d, run, runs[run][i])
+			_, m, refs, err := readManifest(ctx, r.client, d, run, runs[run][i])
 			if err != nil {
 				first = cmp.Or(first, err)
 				continue
+			}
+			full := references{refs: refs}
+			for i := range m.ReferencePartCounts {
+				m.References = append(m.References, full.ID(i))
 			}
 			m.AddReferenceCounts(counts)
 		}
@@ -306,7 +305,7 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { budget.Release(weight); <-slots }()
-			raw, m, err := readManifest(ctx, r.client, d, run, listed)
+			raw, m, refs, err := readManifest(ctx, r.client, d, run, listed)
 			mu.Lock()
 			defer mu.Unlock()
 			c := &measuredCopy{copy: PointCopy{Site: r.repo.Site, Bucket: r.repo.Bucket, State: repository.CopyUnverified}}
@@ -317,21 +316,17 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 				unread = true
 				return
 			}
-			var has func(string, int) bool
-			if stored != nil {
-				has = stored.has
-			}
 			var referenced int64
 			if stored != nil {
-				c.ordinal, referenced = stored.count(m.References)
+				c.ordinal, referenced = stored.count(refs)
 			}
 			if !wanted[run] {
 				return
 			}
 			c.facts = factsOf(raw, m)
-			c.copy.State, _ = repository.CopyStateOf(m, listed.dir, listed.objects(m), has, known)
+			c.copy.State, _ = repository.CopyStateOf(m, listed.dir, listed.objects(m), references{refs, stored}, stored != nil, known)
 			// a point that references objects has no size where they were not listed: unknown, never smaller
-			if len(m.References) == 0 || stored != nil {
+			if len(refs) == 0 || stored != nil {
 				c.copy.Size = &PointCopySize{StoredBytes: store.AddBytes(listed.bytes, referenced), OwnBytes: listed.bytes, ReferencedBytes: referenced}
 			}
 		})
@@ -360,19 +355,20 @@ func measureCopies(ctx context.Context, r openRepository, i int, d repository.Da
 	return out, nil
 }
 
-func readManifest(ctx context.Context, client store.Store, d repository.DataSet, run string, listed *listedRun) ([]byte, *repository.Manifest, error) {
+// readManifest reads a run's manifest, its references compact beside it.
+func readManifest(ctx context.Context, client store.Store, d repository.DataSet, run string, listed *listedRun) ([]byte, *repository.Manifest, []repository.Reference, error) {
 	raw, err := client.Get(ctx, listed.dir+repository.ManifestName, "", "", maxManifest)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	m, err := repository.ReadManifest(raw)
+	m, refs, err := repository.ReadManifestCompact(raw)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if m.DataSet != d || m.Run != run {
-		return nil, nil, errors.New("the manifest differs from its place")
+		return nil, nil, nil, errors.New("the manifest differs from its place")
 	}
-	return raw, m, nil
+	return raw, m, refs, nil
 }
 
 // objects are the run's listed objects that the manifest names as parts, by key.
@@ -380,107 +376,6 @@ func (r *listedRun) objects(m *repository.Manifest) map[string]store.Object {
 	out := make(map[string]store.Object, len(m.Payload.Parts))
 	for _, p := range r.parts {
 		out[r.dir+p.name] = store.Object{Size: p.size}
-	}
-	return out
-}
-
-// storedObjects is what an objects repository holds of one data set: a few dozen bytes per object, where its listing
-// takes hundreds per key.
-type storedObjects struct {
-	index   map[objectID]int
-	objects []storedObject
-	more    map[partOf]bool // parts beyond the first 64 of an object
-	counted int             // manifests counted
-}
-
-type objectID [16]byte
-
-type storedObject struct {
-	bytes  int64  // of its parts and record
-	parts  uint64 // the listed parts among its first 64
-	last   int    // the last manifest that references it, from 1
-	shared bool   // more than one does
-}
-
-type partOf struct{ object, part int }
-
-func parseObjectID(id string) (out objectID, ok bool) {
-	if !repository.IsObjectID(id) {
-		return out, false
-	}
-	_, err := hex.Decode(out[:], []byte(id))
-	return out, err == nil
-}
-
-// add takes one object by its key below the data set's objects/.
-func (s *storedObjects) add(key string, size int64) {
-	dir, name, found := strings.Cut(key, "/")
-	id, ok := parseObjectID(dir)
-	if !found || !ok {
-		return
-	}
-	i, seen := s.index[id]
-	if !seen {
-		i = len(s.objects)
-		s.index[id] = i
-		s.objects = append(s.objects, storedObject{})
-	}
-	o := &s.objects[i]
-	o.bytes = store.AddBytes(o.bytes, size)
-	number, isPart := strings.CutSuffix(name, ".age")
-	if n, err := strconv.ParseUint(number, 10, 31); isPart && err == nil && len(number) == 5 {
-		if n < 64 {
-			o.parts |= 1 << n
-		} else {
-			s.more[partOf{i, int(n)}] = true
-		}
-	}
-}
-
-// has says whether part n of the object is listed.
-func (s *storedObjects) has(id string, n int) bool {
-	key, ok := parseObjectID(id)
-	if !ok {
-		return false
-	}
-	i, ok := s.index[key]
-	if !ok {
-		return false
-	}
-	if n < 64 {
-		return s.objects[i].parts&(1<<n) != 0
-	}
-	return s.more[partOf{i, n}]
-}
-
-// count adds a manifest's references and returns its ordinal and the bytes of the objects it references, each once.
-func (s *storedObjects) count(references []string) (ordinal int, bytes int64) {
-	ordinal = s.counted
-	s.counted++
-	for _, id := range references {
-		key, ok := parseObjectID(id)
-		if !ok {
-			continue
-		}
-		i, ok := s.index[key]
-		if !ok || s.objects[i].last == ordinal+1 {
-			continue
-		}
-		o := &s.objects[i]
-		o.shared = o.shared || o.last != 0
-		o.last = ordinal + 1
-		bytes = store.AddBytes(bytes, o.bytes)
-	}
-	return ordinal, bytes
-}
-
-// exclusive are, by manifest's ordinal, the bytes of the objects that only it references.
-func (s *storedObjects) exclusive() []int64 {
-	out := make([]int64, s.counted)
-	for _, o := range s.objects {
-		if o.last != 0 && !o.shared {
-			out[o.last-1] = store.AddBytes(out[o.last-1], o.bytes)
-		}
 	}
 	return out
 }
