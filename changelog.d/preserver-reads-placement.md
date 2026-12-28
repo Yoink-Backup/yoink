@@ -1,0 +1,1 @@
+- ClusterRole `yoink-point-preserver` grants the reads of tiers, plans, sites and stores, so that `yoink preserve` prints the class's end date; they take effect through a ClusterRoleBinding only.

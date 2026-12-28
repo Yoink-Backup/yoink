@@ -33,8 +33,9 @@ for longer.
     ```
 
     It prints the point's size and until when the copy stays locked. It reads the class and its days from the plan,
-    which needs the right to read tiers, plans, sites and stores; without it, name the class with `--class`, and the
-    command prints no end date.
+    which needs the right to read tiers, plans, sites and stores. These kinds are cluster-scoped:
+    `yoink-point-preserver` grants the right only through a ClusterRoleBinding, which also lets you preserve in every
+    namespace. Without the right, name the class with `--class`, and the command prints no end date.
 
 2. Run it again with `--confirm <namespace>/<data set>`.
 3. Wait for the phase `Preserved`:
