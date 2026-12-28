@@ -11,6 +11,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -98,6 +99,48 @@ func TestReportNamesWhatItCouldNotRead(t *testing.T) {
 		code := Report(t.Context(), []string{"--cluster", "lab", "--format", "markdown", "--namespace", "shop", "--reader", "platform/reader:metrics"}, &out, &errs, connect, "1.2.3")
 		if code != 3 || !strings.Contains(out.String(), "- age reader findings: not read: ") || !strings.Contains(out.String(), "- backupstores: not read: ") || !strings.Contains(out.String(), "namespace shop") {
 			t.Errorf("%s: exit %d: %s %s", name, code, &out, &errs)
+		}
+	}
+}
+
+// The archive API reads repositories to answer, so a report asks it for one namespace at a time, only where it judges a
+// data set, and asks no more once it could not answer.
+func TestReportListsRecoveryPointsOneNamespaceAtATime(t *testing.T) {
+	for _, failing := range []string{"", "shop"} {
+		dyn, _, connect := reportCluster(response{})
+		for _, namespace := range []string{"web", "other"} {
+			spec := map[string]any{"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "logical"}}
+			if namespace == "other" {
+				spec["points"] = "External"
+			}
+			set := apitest.DataSet(namespace, "sessions", spec)
+			if _, err := dyn.Resource(api.DataSets).Namespace(namespace).Create(t.Context(), set, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dyn.PrependReactor("list", "recoverypoints", func(a k8stesting.Action) (bool, runtime.Object, error) {
+			if a.GetNamespace() == failing {
+				return true, nil, apierrors.NewServiceUnavailable("the server is unable to handle the request")
+			}
+			return false, nil, nil
+		})
+		var out, errs bytes.Buffer
+		Report(t.Context(), []string{"--cluster", "lab"}, &out, &errs, connect, "1.2.3")
+		var asked []string
+		for _, a := range dyn.Actions() {
+			if a.GetResource() == archive.RecoveryPoints {
+				asked = append(asked, a.GetNamespace())
+			}
+		}
+		want := "shop web"
+		if failing != "" {
+			want = "shop"
+		}
+		if strings.Join(asked, " ") != want {
+			t.Errorf("failing %q: listed %q, not %q", failing, asked, want)
+		}
+		if named := strings.Contains(out.String(), "namespace shop: "); named != (failing != "") {
+			t.Errorf("failing %q: %s", failing, &out)
 		}
 	}
 }

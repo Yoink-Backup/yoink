@@ -53,6 +53,13 @@ func (b below) List(ctx context.Context, prefix string) ([]Object, error) {
 	return objects, err
 }
 
+func (b below) Walk(ctx context.Context, prefix string, each func(Object) error) error {
+	return Walk(ctx, b.s, b.prefix+prefix, func(o Object) error {
+		o.Key = strings.TrimPrefix(o.Key, b.prefix)
+		return each(o)
+	})
+}
+
 func (b below) ListVersions(ctx context.Context, prefix string) ([]Version, error) {
 	versions, err := b.s.ListVersions(ctx, b.prefix+prefix)
 	for i := range versions {

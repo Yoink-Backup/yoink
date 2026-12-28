@@ -2,6 +2,7 @@ package archiveserver
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/archive"
 
@@ -15,6 +16,8 @@ import (
 	"k8s.io/apiserver/pkg/registry/rest"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	basecompatibility "k8s.io/component-base/compatibility"
+	"k8s.io/kube-openapi/pkg/util"
+	"k8s.io/kube-openapi/pkg/validation/spec"
 
 	"github.com/Yoink-Backup/yoink/internal/archive/openapi"
 )
@@ -81,6 +84,15 @@ func NewServer(generic *genericapiserver.RecommendedConfig, c Config) (*generica
 	generic.OpenAPIConfig.Info.Title, generic.OpenAPIConfig.Info.Version = "Yoink! archive", archive.Version
 	generic.OpenAPIV3Config = genericapiserver.DefaultOpenAPIV3Config(openapi.GetOpenAPIDefinitions, namer)
 	generic.OpenAPIV3Config.Info.Title, generic.OpenAPIV3Config.Info.Version = "Yoink! archive", archive.Version
+	// openapi-gen keys this module's schemas by Go import path, the namer knows kinds by REST-friendly names
+	definitionName := func(name string) (string, spec.Extensions) {
+		if strings.Contains(name, "/") {
+			name = util.ToRESTFriendlyName(name)
+		}
+		return namer.GetDefinitionName(name)
+	}
+	generic.OpenAPIConfig.GetDefinitionName, generic.OpenAPIV3Config.GetDefinitionName = definitionName, definitionName
+	generic.OpenAPIV3Config.Definitions = nil // built with the namer's names; the builder builds them anew
 	generic.Serializer = textOnly{Codecs}
 	server, err := generic.Complete().New("yoink-api", genericapiserver.NewEmptyDelegate())
 	if err != nil {

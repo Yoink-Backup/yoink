@@ -77,7 +77,10 @@ type Bucket struct {
 	base *url.URL
 }
 
-var _ store.Store = (*Bucket)(nil)
+var (
+	_ store.Store  = (*Bucket)(nil)
+	_ store.Walker = (*Bucket)(nil)
+)
 
 // New is the store of a bucket.
 func New(cfg Config) (*Bucket, error) {
@@ -498,7 +501,7 @@ type listResult struct {
 }
 
 // list pages through a listing of the bucket; next names the next page's query parameters, false when done.
-func (b *Bucket) list(ctx context.Context, query url.Values, page func(listResult), next func(listResult, url.Values) bool) error {
+func (b *Bucket) list(ctx context.Context, query url.Values, page func(listResult) error, next func(listResult, url.Values) bool) error {
 	seen := map[string]bool{}
 	for {
 		resp, err := b.do(ctx, http.MethodGet, "", query, nil, nil)
@@ -519,7 +522,9 @@ func (b *Bucket) list(ctx context.Context, query url.Values, page func(listResul
 		if err := xml.Unmarshal(body, &r); err != nil {
 			return fmt.Errorf("list %s: no ListBucketResult: %w", b.cfg.Bucket, err)
 		}
-		page(r)
+		if err := page(r); err != nil {
+			return err
+		}
 		if !r.IsTruncated {
 			return nil
 		}
@@ -550,12 +555,23 @@ func modified(s string) time.Time {
 // List returns every object under prefix.
 func (b *Bucket) List(ctx context.Context, prefix string) ([]store.Object, error) {
 	var out []store.Object
-	err := b.list(ctx, url.Values{"list-type": {"2"}, "prefix": {prefix}}, func(r listResult) {
-		for _, o := range r.Contents {
-			out = append(out, store.Object{Key: o.Key, ETag: o.ETag, MD5: md5Of(o.ETag), Size: o.Size, LastModified: modified(o.LastModified)})
-		}
-	}, continuation)
+	err := b.Walk(ctx, prefix, func(o store.Object) error {
+		out = append(out, o)
+		return nil
+	})
 	return out, err
+}
+
+// Walk calls each with every object under prefix, a page at a time, and stops at each's first error.
+func (b *Bucket) Walk(ctx context.Context, prefix string, each func(store.Object) error) error {
+	return b.list(ctx, url.Values{"list-type": {"2"}, "prefix": {prefix}}, func(r listResult) error {
+		for _, o := range r.Contents {
+			if err := each(store.Object{Key: o.Key, ETag: o.ETag, MD5: md5Of(o.ETag), Size: o.Size, LastModified: modified(o.LastModified)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, continuation)
 }
 
 // md5Of is an object's MD5 from its ETag, which is its body's MD5 for an object of one write.
@@ -571,10 +587,11 @@ func md5Of(etag string) string {
 // generation was deleted has generations none of which is the latest.
 func (b *Bucket) ListVersions(ctx context.Context, prefix string) ([]store.Version, error) {
 	var out []store.Version
-	err := b.list(ctx, url.Values{"versions": {""}, "prefix": {prefix}}, func(r listResult) {
+	err := b.list(ctx, url.Values{"versions": {""}, "prefix": {prefix}}, func(r listResult) error {
 		for _, v := range r.Versions {
 			out = append(out, store.Version{Key: v.Key, VersionID: v.Generation, Latest: v.IsLatest, Size: v.Size, LastModified: modified(v.LastModified)})
 		}
+		return nil
 	}, func(r listResult, q url.Values) bool {
 		if r.NextMarker == "" {
 			return false

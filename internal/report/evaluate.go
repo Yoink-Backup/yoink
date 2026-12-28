@@ -196,7 +196,7 @@ func (j judgement) freshness() Control {
 	}
 	limit := late(t.CaptureEvery)
 	c.Evidence.LimitSeconds = int64(limit.Seconds())
-	if j.PointsErr != nil {
+	if j.pointsUnread(j.d.Namespace) {
 		return c.end(Insufficient, "the RecoveryPoints could not be read")
 	}
 	own, unknown := j.points()
@@ -265,7 +265,7 @@ func (j judgement) retention() Control {
 	j.budgetEvidence(&c)
 	var p problems
 	verified := map[string]bool{}
-	if j.PointsErr != nil {
+	if j.pointsUnread(j.d.Namespace) {
 		p.gap("the RecoveryPoints could not be read")
 	} else {
 		own, unknown := j.points()
@@ -438,7 +438,7 @@ func (j judgement) copies() Control {
 		return c.end(Insufficient, "plan %s declares no required number of failure domains", t.PlanRef)
 	case j.Declared.SitesErr != nil:
 		return c.end(Insufficient, "the BackupSites could not be read")
-	case j.PointsErr != nil:
+	case j.pointsUnread(j.d.Namespace):
 		return c.end(Insufficient, "the RecoveryPoints could not be read")
 	}
 	c.Evidence.RequiredDomains = plan.RequiredDomains

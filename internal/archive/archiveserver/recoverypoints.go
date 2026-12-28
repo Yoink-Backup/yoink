@@ -18,6 +18,9 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 )
 
+// retrySeconds is when a client is to ask again for a list still being read.
+const retrySeconds = 5
+
 // RecoveryPointREST serves RecoveryPoints from the cluster's repositories: get and list only. The points are the
 // repositories' and never change through the API, so there is no create, update, delete or watch. The API server's
 // delegated authorization has decided each request before it arrives here.
@@ -63,6 +66,9 @@ func (r *RecoveryPointREST) List(ctx context.Context, options *metainternalversi
 	ns, _ := genericapirequest.NamespaceFrom(ctx)
 	points, err := r.Points.List(ctx, ns)
 	if err != nil {
+		if errors.Is(err, archive.ErrStillReading) {
+			return nil, apierrors.NewTooManyRequests(err.Error(), retrySeconds)
+		}
 		return nil, apierrors.NewInternalError(err)
 	}
 	selector := labels.Everything()

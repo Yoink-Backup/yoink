@@ -49,7 +49,7 @@ func NewestCheckpoint(objects []store.Object, d DataSet, before string) (Checkpo
 	var newestPoint string
 	runs := map[string]*Checkpoint{}
 	for _, o := range objects {
-		b, name, ok := parseRunKey(o.Key)
+		b, name, ok := ParseRunKey(o.Key)
 		if !ok || b.DataSet != d {
 			continue
 		}

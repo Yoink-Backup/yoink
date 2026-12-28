@@ -400,16 +400,30 @@ type listResult struct {
 // List returns every object under prefix (ListObjectsV2, all pages).
 func (c *Client) List(ctx context.Context, bucket, prefix string) ([]store.Object, error) {
 	var out []store.Object
+	err := c.Walk(ctx, bucket, prefix, func(o store.Object) error {
+		out = append(out, o)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Walk calls each with every object under prefix, a page at a time, and stops at each's first error.
+func (c *Client) Walk(ctx context.Context, bucket, prefix string, each func(store.Object) error) error {
 	for page, err := range c.listPages(ctx, bucket, url.Values{"prefix": {prefix}}, 64<<20) {
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, o := range page.Contents {
 			modified, _ := time.Parse(time.RFC3339, o.LastModified)
-			out = append(out, store.Object{ETag: o.ETag, MD5: md5Of(o.ETag), Key: o.Key, Size: o.Size, LastModified: modified.UTC()})
+			if err := each(store.Object{ETag: o.ETag, MD5: md5Of(o.ETag), Key: o.Key, Size: o.Size, LastModified: modified.UTC()}); err != nil {
+				return err
+			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (c *Client) listPages(ctx context.Context, bucket string, q url.Values, limit int64) iter.Seq2[*listResult, error] {

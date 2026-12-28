@@ -198,13 +198,17 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &j); err != nil {
 		return err
 	}
-	*m = Manifest{
+	*m = j.manifest()
+	return nil
+}
+
+func (j *manifestJSON) manifest() Manifest {
+	return Manifest{
 		Format: j.Format, Kind: j.Kind, DataSet: DataSet{Cluster: j.Cluster, Namespace: j.Namespace, Name: j.DataSet},
 		Run: j.Run, Tier: j.Tier, IntervalSeconds: j.IntervalSeconds, Started: j.Started, Finished: j.Finished,
 		Program: j.Program, Recipients: j.Recipients, Payload: j.Payload, Checks: j.Checks,
 		References: j.References, ReferencePartCounts: j.ReferencePartCounts,
 	}
-	return nil
 }
 
 // Validate refuses a manifest that does not describe a complete backup of its data set.
@@ -275,12 +279,12 @@ func Catalog(objects []store.Object) map[DataSet][]Backup {
 }
 
 func parseManifestKey(key string) (Backup, bool) {
-	b, name, ok := parseRunKey(key)
+	b, name, ok := ParseRunKey(key)
 	return b, ok && name == ManifestName
 }
 
-// parseRunKey reads the key of an object of a run's directory into the run and the object's name below it.
-func parseRunKey(key string) (Backup, string, bool) {
+// ParseRunKey reads the key of an object of a run's directory into the run and the object's name below it.
+func ParseRunKey(key string) (Backup, string, bool) {
 	parts := strings.SplitN(key, "/", 9)
 	// cluster ns ds backups yyyy mm dd run name
 	if len(parts) != 9 || parts[3] != "backups" {

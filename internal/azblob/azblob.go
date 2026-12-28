@@ -95,7 +95,10 @@ type Container struct {
 	keptKey    *delegationKey
 }
 
-var _ store.Store = (*Container)(nil)
+var (
+	_ store.Store  = (*Container)(nil)
+	_ store.Walker = (*Container)(nil)
+)
 
 // New is the store of a container; it refuses an account key the config does not allow and a key of neither kind.
 func New(cfg Config) (*Container, error) {
@@ -675,7 +678,7 @@ type listResult struct {
 }
 
 // list pages through a listing of the container.
-func (c *Container) list(ctx context.Context, query url.Values, page func(listResult)) error {
+func (c *Container) list(ctx context.Context, query url.Values, page func(listResult) error) error {
 	query.Set("restype", "container")
 	query.Set("comp", "list")
 	seen := map[string]bool{}
@@ -698,7 +701,9 @@ func (c *Container) list(ctx context.Context, query url.Values, page func(listRe
 		if err := xml.Unmarshal(body, &result); err != nil {
 			return fmt.Errorf("list %s: no EnumerationResults: %w", c.cfg.Container, err)
 		}
-		page(result)
+		if err := page(result); err != nil {
+			return err
+		}
 		if result.NextMarker == "" {
 			return nil
 		}
@@ -713,26 +718,38 @@ func (c *Container) list(ctx context.Context, query url.Values, page func(listRe
 // List returns every blob under prefix.
 func (c *Container) List(ctx context.Context, prefix string) ([]store.Object, error) {
 	var out []store.Object
-	err := c.list(ctx, url.Values{"prefix": {prefix}}, func(r listResult) {
+	err := c.Walk(ctx, prefix, func(o store.Object) error {
+		out = append(out, o)
+		return nil
+	})
+	return out, err
+}
+
+// Walk calls each with every blob under prefix, a page at a time, and stops at each's first error.
+func (c *Container) Walk(ctx context.Context, prefix string, each func(store.Object) error) error {
+	return c.list(ctx, url.Values{"prefix": {prefix}}, func(r listResult) error {
 		for _, b := range r.Blobs.Blob {
 			modified, _ := http.ParseTime(b.Properties.LastModified)
 			sum, _ := base64.StdEncoding.DecodeString(b.Properties.ContentMD5)
-			out = append(out, store.Object{Key: b.Name, ETag: b.Properties.ETag, MD5: hex.EncodeToString(sum), Size: b.Properties.ContentLength, LastModified: modified.UTC()})
+			if err := each(store.Object{Key: b.Name, ETag: b.Properties.ETag, MD5: hex.EncodeToString(sum), Size: b.Properties.ContentLength, LastModified: modified.UTC()}); err != nil {
+				return err
+			}
 		}
+		return nil
 	})
-	return out, err
 }
 
 // ListVersions returns every version under prefix; Azure keeps no delete markers, so a blob whose current version was
 // deleted has versions none of which is the latest.
 func (c *Container) ListVersions(ctx context.Context, prefix string) ([]store.Version, error) {
 	var out []store.Version
-	err := c.list(ctx, url.Values{"prefix": {prefix}, "include": {"versions"}}, func(r listResult) {
+	err := c.list(ctx, url.Values{"prefix": {prefix}, "include": {"versions"}}, func(r listResult) error {
 		for _, b := range r.Blobs.Blob {
 			modified, _ := http.ParseTime(b.Properties.LastModified)
 			latest := b.IsCurrentVersion != nil && *b.IsCurrentVersion
 			out = append(out, store.Version{Key: b.Name, VersionID: b.VersionID, Latest: latest, Size: b.Properties.ContentLength, LastModified: modified.UTC()})
 		}
+		return nil
 	})
 	return out, err
 }

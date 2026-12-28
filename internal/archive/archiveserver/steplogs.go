@@ -58,6 +58,7 @@ func (r *StepLogREST) Create(ctx context.Context, obj runtime.Object, validate r
 		return nil, apierrors.NewBadRequest(fmt.Sprintf("the step log names namespace %s, the request %s", log.Namespace, ns))
 	}
 	log.Namespace = ns
+	log.ManagedFields = nil // a kept log never changes, so nobody's ownership of its fields matters
 	if problems := check(log); problems != "" {
 		return nil, apierrors.NewBadRequest(problems)
 	}

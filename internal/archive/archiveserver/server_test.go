@@ -71,6 +71,7 @@ func testServerWithPoints(t *testing.T) (*httptest.Server, *s3test.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	server.PrepareRun() // installs the schemas, as running it does
 	srv := httptest.NewServer(server.Handler)
 	t.Cleanup(srv.Close)
 	return srv, repos
@@ -218,5 +219,40 @@ func TestTheServerServesRecoveryPointsReadOnly(t *testing.T) {
 	}
 	if resp, body := call(t, srv, "alice", http.MethodGet, base+"/namespaces/shop/recoverypoints?watch=true", "", ""); resp.StatusCode == http.StatusOK {
 		t.Fatalf("a watch: %d %s", resp.StatusCode, body)
+	}
+}
+
+// Each kind's schema says which kind it is: the server's field management and kubectl explain find it by that, and
+// without it every write of a StepLog is logged as an error. A kept log never changes, so it keeps no field ownership.
+func TestTheSchemasNameTheirKindsAndAStepLogKeepsNoManagedFields(t *testing.T) {
+	srv := testServer(t)
+	resp, body := call(t, srv, "alice", http.MethodGet, "/openapi/v3/apis/"+archive.Group+"/"+archive.Version, "", "application/json")
+	var document struct {
+		Components struct {
+			Schemas map[string]struct {
+				Kinds []metav1.GroupVersionKind `json:"x-kubernetes-group-version-kind"`
+			}
+		}
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &document) != nil {
+		t.Fatalf("openapi: %d %s", resp.StatusCode, body)
+	}
+	named := map[string]bool{}
+	for _, schema := range document.Components.Schemas {
+		for _, k := range schema.Kinds {
+			if k.Group == archive.Group {
+				named[k.Kind] = true
+			}
+		}
+	}
+	for _, kind := range []string{"StepLog", "StepLogList", "RecoveryPoint", "RecoveryPointList"} {
+		if !named[kind] {
+			t.Errorf("no schema names the kind %s", kind)
+		}
+	}
+	log, _ := json.Marshal(archivetest.StepLog("", "uid-1", "capture-1", "yk-uid-1-c1-a1-x", "FATAL"))
+	resp, body = call(t, srv, "system:serviceaccount:backup:yoink-coordinator", http.MethodPost, "/apis/"+archive.Group+"/"+archive.Version+"/namespaces/shop/steplogs", string(log), "")
+	if resp.StatusCode != http.StatusCreated || strings.Contains(body, "managedFields") {
+		t.Fatalf("created: %d %s", resp.StatusCode, body)
 	}
 }

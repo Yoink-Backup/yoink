@@ -2,6 +2,9 @@ package report
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +28,7 @@ type Facts struct {
 	Declared           Declarations
 	Points             []archive.RecoveryPoint
 	PointsErr          error
+	Unread             map[string]bool // the namespaces whose points PointsErr left unread; nil with it: every one
 	Findings           api.Findings
 	FindingsErr        error
 	CopyBudget         time.Duration // the caller's, 0 when not said
@@ -72,9 +76,37 @@ func Gather(ctx context.Context, dyn dynamic.Interface, findings func(context.Co
 	}
 	f := Facts{Cluster: cluster, Namespace: namespace, DataSets: status.DataSets, Restores: status.Restores}
 	f.Declared = declarations(ctx, dyn)
-	f.Points, f.PointsErr = statusview.ReadRecoveryPoints(ctx, dyn, namespace, "")
+	f.readPoints(ctx, dyn)
 	f.Findings, f.FindingsErr = findings(ctx)
 	return f, nil
+}
+
+// readPoints lists the points of one namespace at a time, only where a data set is judged: the archive API reads the
+// repositories to answer, and a list of every namespace asks it for all of them at once. After a list it could not
+// answer it is asked no more, and the namespaces left are unread.
+func (f *Facts) readPoints(ctx context.Context, dyn dynamic.Interface) {
+	judged := map[string]bool{}
+	for _, d := range f.DataSets {
+		if !d.External {
+			judged[d.Namespace] = true
+		}
+	}
+	for _, namespace := range slices.Sorted(maps.Keys(judged)) {
+		if f.PointsErr == nil {
+			points, err := statusview.ReadRecoveryPoints(ctx, dyn, namespace, "")
+			if err == nil {
+				f.Points = append(f.Points, points...)
+				continue
+			}
+			f.PointsErr, f.Unread = fmt.Errorf("namespace %s: %w", namespace, err), map[string]bool{}
+		}
+		f.Unread[namespace] = true
+	}
+}
+
+// pointsUnread says whether the points of a namespace could not be read.
+func (f Facts) pointsUnread(namespace string) bool {
+	return f.PointsErr != nil && (f.Unread == nil || f.Unread[namespace])
 }
 
 func declarations(ctx context.Context, dyn dynamic.Interface) Declarations {
