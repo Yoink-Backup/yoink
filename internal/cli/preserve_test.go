@@ -3,6 +3,9 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"maps"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
@@ -131,5 +135,79 @@ func TestPreserveNeedsAReasonAPointAndADeclaredClass(t *testing.T) {
 	}
 	if len(made(t, client)) != 0 {
 		t.Fatalf("%v", made(t, client))
+	}
+}
+
+// preserverRights are the rights ClusterRole yoink-point-preserver grants, as the chart renders it.
+func preserverRights(t *testing.T) map[string]bool {
+	t.Helper()
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is not installed")
+	}
+	const chart = "../../deploy/charts/yoink"
+	out, err := exec.Command(helm, "template", "yoink", chart, "--kube-version", "1.37.0", "-f", chart+"/ci/example-values.yaml",
+		"--show-only", "templates/preservations.yaml",
+		"--set", "storageCatalog.plans.two-sites.preservation[0].name=long",
+		"--set", "storageCatalog.plans.two-sites.preservation[0].siteRef=site-b",
+		"--set", "storageCatalog.plans.two-sites.preservation[0].storeClass=records").Output()
+	if err != nil {
+		t.Fatalf("helm template: %v", err)
+	}
+	rights := map[string]bool{}
+	for _, doc := range strings.Split(string(out), "\n---") {
+		var role struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Rules []struct {
+				APIGroups []string `json:"apiGroups"`
+				Resources []string `json:"resources"`
+				Verbs     []string `json:"verbs"`
+			} `json:"rules"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &role); err != nil {
+			t.Fatal(err)
+		}
+		if role.Kind != "ClusterRole" || role.Metadata.Name != "yoink-point-preserver" {
+			continue
+		}
+		for _, rule := range role.Rules {
+			for _, group := range rule.APIGroups {
+				for _, resource := range rule.Resources {
+					for _, verb := range rule.Verbs {
+						rights[verb+" "+resource+"."+group] = true
+					}
+				}
+			}
+		}
+	}
+	return rights
+}
+
+// The chart's preserver role grants what the command asks the API server for, so that it prints the class and the end
+// date, and beyond that only what a person reads with kubectl (docs/how-to/preserve-a-point.md).
+func TestThePreserverRoleGrantsWhatPreserveReads(t *testing.T) {
+	rights := preserverRights(t)
+	client := cluster(t)
+	code, out := preserve(t, client, "--point", point, "--reason", "incident 7", "--confirm", "shop/orders")
+	if code != cli.ExitOK || !strings.Contains(out, "until about") {
+		t.Fatalf("%d %s", code, out)
+	}
+	want := map[string]bool{}
+	for _, a := range client.Actions() {
+		want[a.GetVerb()+" "+a.GetResource().Resource+"."+a.GetResource().Group] = true
+	}
+	for _, kubectl := range []string{
+		"get preservations", "list preservations", "watch preservations", "get datasets", "list datasets",
+	} {
+		want[kubectl+"."+api.Group] = true
+	}
+	for _, kubectl := range []string{"get recoverypoints", "list recoverypoints"} {
+		want[kubectl+"."+archive.GroupVersion.Group] = true
+	}
+	if !maps.Equal(rights, want) {
+		t.Errorf("the role grants %q, want %q", slices.Sorted(maps.Keys(rights)), slices.Sorted(maps.Keys(want)))
 	}
 }
