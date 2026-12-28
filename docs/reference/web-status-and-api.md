@@ -58,8 +58,8 @@ The chart renders the inventory from `web.fleet.clusters` (`web.fleet.enabled`).
 - An inaccessible cluster is identified independently of the results from its peers.
 - Each DataSet links to the cluster that owns it under `/clusters/<name>/`. The cluster path also scopes watches,
   recovery points, exports and action forms.
-- With actions enabled, a submission goes only to that cluster's API and must pass its usual authorization and
-  admission checks. The fleet root accepts no job submissions.
+- With actions enabled, a submission, from a form, the API or an MCP tool, goes only to that cluster's API and must
+  pass its usual authorization and admission checks. The fleet root accepts no job submissions.
 
 **Log links.** With `logExplore` set, the Runs page links to archived worker outcomes in that cluster and namespace,
 and each run links to its pod logs over its execution window. Grafana applies the operator's sign-in and its own log
@@ -241,10 +241,10 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 | `backup_status` | Optionally `namespace` | A cluster's console and the fleet |
 | `list_point_files` | A point: its files, with whether the caller may download them | A cluster's console and the fleet |
 | `read_point_file` | A range of one file of at most 1 MiB, as text or a base64 blob | A cluster's console and the fleet |
-| `start_backup`, `start_restore_test` | `namespace`, `dataSet`, `reason` | Only a cluster's own console |
-| `request_point_drill` | `namespace`, `dataSet`, `requestName`, optionally `point` (the newest sealed one without it) | Only a cluster's own console |
-| `request_point_beside` | The same, with `point` and `reason` required | Only a cluster's own console |
-| `stop_run` | `namespace`, `run`, `reason` | Only a cluster's own console |
+| `start_backup`, `start_restore_test` | `namespace`, `dataSet`, `reason` | A cluster's console and the fleet, with `--enable-jobs` |
+| `request_point_drill` | `namespace`, `dataSet`, `requestName`, optionally `point` (the newest sealed one without it) | A cluster's console and the fleet, with `--enable-jobs` |
+| `request_point_beside` | The same, with `point` and `reason` required | A cluster's console and the fleet, with `--enable-jobs` |
+| `stop_run` | `namespace`, `run`, `reason` | A cluster's console and the fleet, with `--enable-jobs` |
 
 ## The status JSON
 

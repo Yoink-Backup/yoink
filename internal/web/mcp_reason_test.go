@@ -130,3 +130,16 @@ func TestTheLongestReasonFitsARequest(t *testing.T) {
 		t.Fatalf("a reason of 1025 characters: %d", code)
 	}
 }
+
+// The tool calls a form offers to copy name no cluster, so each says at which path its MCP server takes them.
+func TestAFormNamesTheMCPServerThatTakesItsToolCall(t *testing.T) {
+	for path, at := range map[string]place{"MCP (/mcp)": {Cluster: "alpha"}, "MCP (/clusters/alpha/mcp)": {Fleet: true, Cluster: "alpha"}} {
+		v := &dataSetPage{Record: dataSetRecord{DataSet: statusview.DataSet{Namespace: "shop", Name: "orders"}, Place: at}}
+		for _, kind := range []string{doBackup, doTest, doBeside} {
+			f := v.dataSetAction(kind, "", map[string]actionRight{}, "", nil, nil)
+			if !slices.ContainsFunc(f.Equivalents, func(e equivalent) bool { return e.Tool == path }) {
+				t.Errorf("%s of %+v: %+v", kind, at, f.Equivalents)
+			}
+		}
+	}
+}

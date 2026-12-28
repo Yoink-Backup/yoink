@@ -353,7 +353,8 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 	d := v.Record
 	where := d.Namespace + "/" + d.Name
 	f := &actionForm{Kind: kind, Right: rights[kind], Cancel: v.TabHref(v.Tab), Post: prefix + "/jobs?" + url.Values{"namespace": {d.Namespace}}.Encode()}
-	mcpNote := "on a cluster's own console"
+	// the tool call names no cluster: the MCP server's path does
+	mcpNote := d.Place.Prefix() + "/mcp"
 	switch kind {
 	case doBackup:
 		f.Title, f.Button = "Back up "+d.Name+" now", "Start backup"
@@ -456,7 +457,7 @@ func runStop(v runPage, right actionRight, prefix, cancel string) *actionForm {
 	f.Equivalents = []equivalent{
 		{Tool: "Command line", Text: "yoink stop " + r.Namespace + "/" + r.Name + " --cluster " + r.Cluster + " --reason '<why>'"},
 		{Tool: "kubectl", Text: v.Run.Place.kubectl(r.Namespace) + " patch " + resource + " " + r.Name + ` --type merge -p '{"spec":{"stop":{"reason":"<why>"}}}'`},
-		{Tool: "MCP (on a cluster's own console)", Text: mcpCall("stop_run", map[string]string{"namespace": r.Namespace, "run": r.Name, "reason": "<why>"})},
+		{Tool: "MCP (" + v.Run.Place.Prefix() + "/mcp)", Text: mcpCall("stop_run", map[string]string{"namespace": r.Namespace, "run": r.Name, "reason": "<why>"})},
 	}
 	return f
 }
