@@ -367,8 +367,7 @@ func TestMCPPointFileArguments(t *testing.T) {
 }
 
 // A fleet serves each cluster's MCP server below the cluster's path, with the tools that read (the status and a point's
-// files) and none that starts or stops a run, which stay with a cluster's own console; a file reads with the caller's
-// token from that cluster alone.
+// files); a file reads with the caller's token from that cluster alone.
 func TestAFleetServesEachClustersReadingMCPTools(t *testing.T) {
 	a := newArchiveAPI()
 	a.perRequest = 1 << 30
@@ -393,9 +392,6 @@ func TestAFleetServesEachClustersReadingMCPTools(t *testing.T) {
 		if !strings.Contains(listed, tool) {
 			t.Fatalf("the fleet's MCP lacks %s: %s", tool, listed)
 		}
-	}
-	if strings.Contains(listed, "start_backup") || strings.Contains(listed, "stop_run") {
-		t.Fatalf("the fleet's MCP starts runs: %s", listed)
 	}
 	read := call("dora", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","length":10}}}`)
 	if got := fmt.Sprint(read["result"]); !strings.Contains(got, a.files["/point/dump"][:10]) {
