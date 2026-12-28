@@ -72,6 +72,7 @@ RESOURCES = [
     ("argoproj.io", "v1alpha1", "applications", "Application", True, []),
     ("backup.yoink-backup.org", "v1alpha2", "backups", "Backup", True, []),
     ("backup.yoink-backup.org", "v1alpha2", "restores", "Restore", True, []),
+    ("backup.yoink-backup.org", "v1alpha2", "preservations", "Preservation", True, []),
 ]
 
 
@@ -487,6 +488,8 @@ def seed(store: Store) -> None:
     # Yoink!'s own runs, whose history lies in the repositories and which would run again if restored
     a("backup.yoink-backup.org", "backups", {"metadata": meta("run-1", "app"), "spec": {"trigger": "request"}})
     a("backup.yoink-backup.org", "restores", {"metadata": meta("drill-1", "app"), "spec": {"mode": "drill"}})
+    # a person's request for a locked copy, which the copier would make once more if restored without its status
+    a("backup.yoink-backup.org", "preservations", {"metadata": meta("kept-1", "app"), "spec": {"class": "preserved"}})
 
 
 def capture(url: str, *extra: str) -> bytes:

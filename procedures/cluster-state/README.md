@@ -245,7 +245,7 @@ The capture leaves out:
 
 | Left out | Which |
 | --- | --- |
-| Resources that hold no state of their own (`DEFAULT_EXCLUDE` in `cluster_state.py`) | Events, Leases, Pods, Jobs, ControllerRevisions, Nodes, CSINodes, VolumeAttachments, CertificateSigningRequests, ComponentStatuses and Bindings; cert-manager's CertificateRequests, Orders and Challenges; the API server's IPAddresses of Services' cluster IPs; Yoink!'s own Backups and Restores, whose history lies in the repositories and which would run again |
+| Resources that hold no state of their own (`DEFAULT_EXCLUDE` in `cluster_state.py`) | Events, Leases, Pods, Jobs, ControllerRevisions, Nodes, CSINodes, VolumeAttachments, CertificateSigningRequests, ComponentStatuses and Bindings; cert-manager's CertificateRequests, Orders and Challenges; the API server's IPAddresses of Services' cluster IPs; Yoink!'s own Backups and Restores, whose history lies in the repositories and which would run again; Yoink!'s Preservations, each of which would have the copier write another locked copy |
 | What controllers make again | Endpoints and EndpointSlices of Services with a selector, ReplicaSets a Deployment owns, service account token Secrets, the Secrets Yoink! makes for one of its runs (label `yoink-backup.org/run`), the `kube-root-ca.crt` ConfigMaps and the IPAddresses the API server allocates (label `ipaddress.kubernetes.io/managed-by: ipallocator.k8s.io`), which stay out with `--include` too. A restore also leaves these out of a point that an older capture made, so no policy needs to class them, and says how many of each |
 | Objects being deleted | |
 | Aggregated APIs | The API server does not store them |
