@@ -81,7 +81,7 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	key := "local\x00" + s.Config.BackupBucket + "\x00" + d.Cluster + "\x00" + d.String() + "\x00" + in.Point
 	refs := s.points.get(key, s.Now())
 	if refs == nil {
-		_, _, m, err := s.findPoint(ctx, c, d, in.Point)
+		_, _, m, err := s.findPoint(ctx, c, d, in.Point, repository.ReadManifest)
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}

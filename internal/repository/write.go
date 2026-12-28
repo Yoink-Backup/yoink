@@ -68,6 +68,30 @@ func Commit(ctx context.Context, m *Manifest, upload Uploader) error {
 	return upload(ctx, ManifestName, data)
 }
 
+// skipped takes a JSON value and keeps nothing of it.
+type skipped struct{}
+
+func (*skipped) UnmarshalJSON([]byte) error { return nil }
+
+// ReadManifestHeader is ReadManifest without the references: References and ReferencePartCounts stay empty, so it holds
+// nothing that grows with the objects a point references, and it checks neither. Only for a caller that neither grants
+// nor decides anything from them and hands the manifest on to a reader that checks it whole.
+func ReadManifestHeader(data []byte) (*Manifest, error) {
+	var j struct {
+		manifestJSON
+		References          skipped `json:"references"`
+		ReferencePartCounts skipped `json:"referencePartCounts"`
+	}
+	if err := json.Unmarshal(data, &j); err != nil {
+		return nil, err
+	}
+	m := j.manifest()
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
 // ReadManifest parses and validates a manifest.
 func ReadManifest(data []byte) (*Manifest, error) {
 	var m Manifest

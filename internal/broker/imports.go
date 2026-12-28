@@ -123,7 +123,7 @@ func (s *Server) importedPoint(ctx context.Context, place ImportPlace, from, poi
 		if err != nil {
 			return importedPoint{}, err
 		}
-		b, data, m, err := s.findPoint(ctx, c, d, point)
+		b, data, m, err := s.findPoint(ctx, c, d, point, repository.ReadManifest)
 		var ref *refusal
 		if errors.As(err, &ref) && ref.status == http.StatusNotFound {
 			continue
@@ -178,7 +178,7 @@ func (s *Server) readImported(ctx context.Context, src Source, point string) (Re
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	answer := ReadAnswer{Run: p.backup.Run, Manifest: p.manifest, PointManifest: p.manifest, Parts: map[string]store.Grant{}, Identity: id}
+	answer := ReadAnswer{Run: p.backup.Run, PointManifest: p.manifest, Parts: map[string]store.Grant{}, Identity: id}
 	for _, part := range p.m.Payload.Parts {
 		g, err := p.backups.GrantGet(p.backup.Dir+part.Name, "", s.Config.ReadFor)
 		if err != nil {

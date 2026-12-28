@@ -54,8 +54,10 @@ type CatalogAnswer struct {
 }
 
 // findPoint finds the run of a data set whose manifest has the point's SHA-256, newest first: a scheduled test asks for
-// the newest point, which it then finds with one read.
-func (s *Server) findPoint(ctx context.Context, c store.Store, d repository.DataSet, point string) (repository.Backup, []byte, *repository.Manifest, error) {
+// the newest point, which it then finds with one read. read is repository.ReadManifest where the broker uses the point's
+// references, and repository.ReadManifestHeader where it only answers with the manifest.
+func (s *Server) findPoint(ctx context.Context, c store.Store, d repository.DataSet, point string,
+	read func([]byte) (*repository.Manifest, error)) (repository.Backup, []byte, *repository.Manifest, error) {
 	if !strings.HasPrefix(point, "sha256:") || len(point) != len("sha256:")+64 {
 		return repository.Backup{}, nil, nil, refuse(http.StatusBadRequest, "point", "a point is named by its manifest's sha256:<hex>")
 	}
@@ -73,7 +75,7 @@ func (s *Server) findPoint(ctx context.Context, c store.Store, d repository.Data
 		if repository.PointID(data) != point {
 			continue
 		}
-		m, err := repository.ReadManifest(data)
+		m, err := read(data)
 		if err != nil {
 			return repository.Backup{}, nil, nil, fmt.Errorf("the manifest of %s: %w", b.Dir, err)
 		}
@@ -106,13 +108,11 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	b, data, m, err := s.findPoint(ctx, c, d, in.Point)
+	b, data, m, err := s.findPoint(ctx, c, d, in.Point, repository.ReadManifestHeader)
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	answer, err := s.readAnswer(c, namespace, d, b, data, m)
-	answer.PointManifest = data
-	return answer, err
+	return s.readAnswer(c, namespace, d, b, data, m)
 }
 
 // catalog serves a procedure point's frozen catalog to the coordinator's ServiceAccount (Config.Coordinator) only: the
@@ -203,7 +203,8 @@ func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer
 		if err != nil {
 			return ChainAnswer{}, err
 		}
-		m, err := repository.ReadManifest(data)
+		// checked whole: deltas are built on these bounds, and the manifest goes to nobody who would check it
+		m, _, err := repository.ReadManifestCompact(data)
 		if err != nil {
 			return ChainAnswer{}, fmt.Errorf("the manifest of %s: %w", b.Dir, err)
 		}
@@ -253,7 +254,7 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 		if c, err = s.writer(s.Config.BackupBucket); err != nil {
 			return CatalogAnswer{}, err
 		}
-		if b, data, m, err = s.findPoint(ctx, c, d, in.Point); err != nil {
+		if b, data, m, err = s.findPoint(ctx, c, d, in.Point, repository.ReadManifestHeader); err != nil {
 			return CatalogAnswer{}, err
 		}
 	}
@@ -300,16 +301,14 @@ func (s *Server) readNewestPoint(ctx context.Context, namespace string, in Read)
 		if err != nil {
 			return ReadAnswer{}, err
 		}
-		m, err := repository.ReadManifest(data)
+		m, err := repository.ReadManifestHeader(data)
 		if err != nil {
 			return ReadAnswer{}, fmt.Errorf("the manifest of %s: %w", b.Dir, err)
 		}
 		if m.Kind != repository.KindProcedure || m.Payload.Format != repository.PointArchive {
 			continue
 		}
-		answer, err := s.readAnswer(c, namespace, d, b, data, m)
-		answer.PointManifest = data
-		return answer, err
+		return s.readAnswer(c, namespace, d, b, data, m)
 	}
 	return ReadAnswer{}, refuse(http.StatusNotFound, "no-backup", "%s has no point", d)
 }

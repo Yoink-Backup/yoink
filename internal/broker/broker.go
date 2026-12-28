@@ -190,10 +190,9 @@ type Read struct {
 // ReadAnswer holds the backup's manifest, a read grant per part and the namespace's key. A checkpoint's answer names
 // its run and grants each segment's read by its name, and holds no manifest.
 type ReadAnswer struct {
-	Run      string          `json:"run"`
-	Manifest json.RawMessage `json:"manifest"`
-	// PointManifest holds a procedure point's manifest exactly as stored, whose SHA-256 is the point's ID (JSON
-	// encoding would compact Manifest).
+	Run string `json:"run"`
+	// PointManifest holds a procedure point's manifest exactly as stored, whose SHA-256 is the point's ID (as bytes:
+	// JSON encoding would compact it as JSON). It is the answer's one copy: a manifest can take most of a request's memory.
 	PointManifest []byte                 `json:"pointManifest,omitempty"`
 	Parts         map[string]store.Grant `json:"parts"`
 	Identity      string                 `json:"identity"`
@@ -510,7 +509,7 @@ func (s *Server) readAnswer(c store.Store, namespace string, d repository.DataSe
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	answer.Manifest = data
+	answer.PointManifest = data
 	s.Log.Info("read", "dataSet", d.String(), "run", backup.Run, "parts", len(answer.Parts))
 	return answer, nil
 }
