@@ -35,8 +35,8 @@ A quota counts stored bytes:
   reader measures them (`yoink_stored_bytes`);
 - every object of the scope's data sets, also those of a data set whose DataSet is deleted, since they stay locked.
 
-Preserved copies ([preserve a recovery point](../how-to/preserve-a-point.md)) are not counted: the reader does not
-measure preservation buckets. A `ResourceQuota` on `count/preservations.backup.yoink-backup.org` limits their number.
+Preserved copies ([preserve a recovery point](../how-to/preserve-a-point.md)) are not counted: the reader measures them
+apart from the repositories. A `ResourceQuota` on `count/preservations.backup.yoink-backup.org` limits their number.
 
 A quota never counts points the platform did not make. Where an `External` data set's lister reports a size,
 `status.external` shows it (`storedBytes`, `resource.location`) as a place of class `External`. The points count

@@ -3,7 +3,9 @@ Preservations (the kind Preservation) exist only where a plan of storageCatalog.
 person keeps one recovery point beyond its retention, and the copier writes a second copy of it into the class's store,
 with the Preservations' own ClusterRole besides what it has. Admission records who asked as the API server authenticated
 them. ClusterRole yoink-point-preserver is bound by the hosting to who may preserve, per namespace; it is aggregated
-into no built-in role, since a preservation cannot be undone and keeps storage occupied for the class's days.
+into no built-in role, since a preservation cannot be undone and keeps storage occupied for the class's days. ClusterRole
+yoink-preservation-remover, bound likewise, deletes Preservations, which ends their alerts and the measuring of their
+copies, never the copies.
 */ -}}
 {{- if include "yoink.preserves" . }}
 {{- if .Values.copier.enabled }}
@@ -34,6 +36,32 @@ rules:
   - { apiGroups: [backup.yoink-backup.org], resources: [preservations], verbs: [get, list, watch, create] }
   - { apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list] }
   - { apiGroups: [archive.yoink-backup.org], resources: [recoverypoints], verbs: [get, list] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-preservation-remover
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+rules:
+  - { apiGroups: [backup.yoink-backup.org], resources: [preservations], verbs: [get, list, delete] }
+{{- if .Values.reader.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-preservation-reader
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+rules: {{- include "yoink.rules.yoink-preservation-reader.cluster" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-preservation-reader
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-preservation-reader }
+subjects:
+  - { kind: ServiceAccount, name: backup-reader, namespace: {{ .Release.Namespace }} }
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy

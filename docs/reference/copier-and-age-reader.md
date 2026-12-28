@@ -129,8 +129,8 @@ from then; a later one waits for the next pass.
 
 **Memory.** A pass keeps sizes with its listings only while a preservation is unfinished.
 
-The copier sends no lock headers here either, and it deletes nothing. The reader does not measure preservation
-buckets, so their bytes count toward no quota.
+The copier sends no lock headers here either, and it deletes nothing. Preserved bytes count toward no quota: the reader
+measures [preserved copies](#preserved-copies) apart from the repositories.
 
 ### Buckets of other writers
 
@@ -181,6 +181,32 @@ and for every counted shared-object part. Per site it reports the newest point w
 
 !!! note
     A complete listing establishes presence. Only a restore test decrypts the point and checks the recovered data.
+
+### Preserved copies
+
+Where a plan declares a preservation class, each poll also lists the `Preservation` objects. Nothing of a preserved copy
+reaches another series or the findings. Without a declared class the reader lists none and serves no series of them.
+
+| Series | Says |
+| --- | --- |
+| `yoink_preservation_failed{namespace, preservation, dataset, phase}` | A preservation ended `Refused` or `NotPreserved` |
+| `yoink_preservation_copying_since_timestamp_seconds` | When an unfinished preservation was requested |
+| `yoink_preservation_complete` | 1 while the copy's prefix holds at least `status.objects` objects of `status.bytes` |
+| `yoink_preservation_lock_wrong` | The objects not in compliance mode until `status.until`, within `--tolerance` |
+| `yoink_preservation_measured_timestamp_seconds` | When the copy was last listed with every lock known; the reader's first sight of it before that |
+| `yoink_preservations_listed_timestamp_seconds` | When the `Preservation` objects were last listed |
+
+- A poll reads preserved copies last, after it has served everything of the repositories, and for at most half of
+  `--every`. What it read by then is kept, and the next poll goes on with the copy tried longest ago.
+- A copy is measured while it is `Preserved` and `status.until` is not reached. Then its series end, so its expiry is no
+  finding.
+- The lock is judged against `status.until`, not against the class's current days, so a class that is changed later
+  leaves older copies as they were promised.
+- A list of the `Preservation` objects that fails keeps the series as they were, and their times age.
+- A lock that cannot be read, or an answer without one, is not a wrong lock: the copy counts as not measured. An object
+  that carries no lock at all answers like a key without `GetObjectRetention`.
+- A poll lists each copy's prefix once and reads the lock of an object once per run of the reader, 16 at a time. A
+  lock it could not read is tried again at every poll. It holds about 40 bytes per preserved object.
 
 ### Restores and restore tests
 

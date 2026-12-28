@@ -13,7 +13,7 @@ hosting must provide, the [resources](resources.md) pages list every field of ev
 | Page | Sections |
 | --- | --- |
 | [Commands](reference/commands.md) | Against a cluster, Offline, In a cluster, The program itself |
-| [Alerts](reference/alerts.md) | What the chart renders, Replacements, Enrollment, Backups, External points, Restore tests, Storage, Storage quotas, Recovery bundle, Transfer workers, Metrics the alerts read, Metrics for alerts of your own |
+| [Alerts](reference/alerts.md) | What the chart renders, Replacements, Enrollment, Backups, External points, Restore tests, Storage, Storage quotas, Recovery bundle, Preservations, Transfer workers, Metrics the alerts read, Metrics for alerts of your own |
 | [The audit report](reference/report.md) | Synopsis, Controls, Rights, Format, Exit codes, Limits |
 | [The CRDs](reference/crds.md) | Where the CRDs come from, Chart values, What the coordinator checks at start, Versions |
 | [The backups' repository](reference/repository.md) | The keys of a repository, Chunks and compression |

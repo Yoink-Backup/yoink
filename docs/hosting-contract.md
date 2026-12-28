@@ -134,7 +134,7 @@ A **site** is a failure domain: a region, a zone or another provider.
 | --- | --- | --- |
 | Broker (writer) | Put objects in the capture site's repositories | Delete objects or change locks |
 | Copier | Read the sources of its copies, put objects at the copies' sites; on preservation buckets also read objects and their locks | Delete objects or change locks |
-| Reader | List, read and HEAD objects and their locks | Write |
+| Reader | List, read and HEAD objects and their locks, on preservation buckets too | Write |
 | Archive API catalog identity | List and read the repositories | Read the log bucket |
 | Archive API log identity | Read and write the log bucket | Read a repository |
 | Restore identity | Read the repositories, from anywhere | Hold a standing key: the hosting issues it short-lived when a person needs it |

@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/client-go/dynamic"
+
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
@@ -88,12 +90,20 @@ type Reader struct {
 	Restored []Restored
 	// RestoreTests are how often each data set's restore test is due, as the scheduler says in the DataSets' status
 	RestoreTests []RestoreTest
+	// PreservationAPI lists the Preservations where the placement declares a preservation class (preservations.go);
+	// their buckets are opened with Open. Nil measures none
+	PreservationAPI dynamic.Interface
+	// PreservationBudget is how long a poll measures preserved copies at most, after everything else; 0 is no bound
+	PreservationBudget time.Duration
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
 	restoreTime, restoreAge, restorePassed, restoreFinished *metrics.Family
 	restoreTestEvery                                        *metrics.Family
 	stored, logical, projected, measured                    *metrics.Family
+
+	preservationSeries preservationSeries
+	preservations      preservationState
 
 	mu sync.Mutex // one poll at a time
 	// cache guards checked, manifests and read, which the locations' polls share while they run side by side
@@ -172,6 +182,7 @@ func (r *Reader) Register(reg *metrics.Registry) {
 	r.projected = reg.New("yoink_projected_stored_bytes", "gauge", "The bytes a repository is expected to hold of a data set once as much expires as is written: its stored bytes plus its recent growth until its oldest objects' lock ends.")
 	r.measured = reg.New("yoink_stored_bytes_measured_timestamp_seconds", "gauge", "When a repository was last listed, which measures its data sets' sizes, by location.")
 	r.restoreTestEvery = reg.New("yoink_restore_test_interval_seconds", "gauge", "How often a data set's restore test is due: the cadence of the tier rule the scheduler runs for it.")
+	r.preservationSeries.register(reg)
 	r.restoreFinished = reg.New("yoink_restore_timestamp_seconds", "gauge", "When the newest restore test or restore ended, from its record.")
 }
 
@@ -426,6 +437,7 @@ func (r *Reader) Poll(ctx context.Context) {
 		r.interval.Replace(intervalValues, intervalLabels)
 		r.wrong.Replace(wrongCounts, wrongLabels)
 	}
+	r.pollPreservations(ctx) // last: see preservations.go
 }
 
 // servePlans serves, for each data set with a newest point, where the plan of its tier keeps copies and how far the

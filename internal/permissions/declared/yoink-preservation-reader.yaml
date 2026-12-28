@@ -1,0 +1,4 @@
+# The age reader's requests where the placement declares a preservation class, and none otherwise: the Preservations,
+# whose copies it measures. It writes nothing. internal/reader's tests of preservations record its requests.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [preservations], verbs: [list]}
