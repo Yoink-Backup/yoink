@@ -86,6 +86,9 @@ commands' contract):
 4. The step's result (its digest, stdout length and SHA-256, and scalar outputs) comes back as the container's
    termination message. The next step's request pins it.
 
+When a Backup or a Restore ends with a step's Job never released, the coordinator removes that Job, and with it the
+step's copies, in a later pass. A released Job stays.
+
 The Job and its Pod carry the label `yoink-backup.org/data-set` with the DataSet's name, so a network policy of the
 namespace can select one DataSet's steps and no other's. A run volume (`--storage-class`, `--run-volume`) keeps
 `/work` and the files the steps write into `/point` themselves from step to step. An artifact is never stored on the

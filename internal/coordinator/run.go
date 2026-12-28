@@ -1442,6 +1442,14 @@ func clip(message string) string {
 func (r *Runner) fail(ctx context.Context, backup *unstructured.Unstructured, status RunStatus, cause error) error {
 	r.Log.Warn("capture run failed", "namespace", backup.GetNamespace(), "backup", backup.GetName(), "reason", cause)
 	r.keepEndingLogs(ctx, backup, status.Steps)
+	// a failed run's unended steps run no further, so their copies end with the run
+	for _, step := range status.Steps {
+		if step.State == StepPrepared || step.State == StepReleased {
+			if err := r.releaseGranted(ctx, backup.GetNamespace(), step.Job); err != nil {
+				return err
+			}
+		}
+	}
 	if err := r.releaseRun(ctx, backup); err != nil {
 		return err
 	}

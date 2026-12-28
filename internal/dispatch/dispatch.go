@@ -406,6 +406,13 @@ func seededInto(seeds []core.Container, step core.Container, frozen procedure.St
 	return nil
 }
 
+// Unreleased says whether job is still as a step's Job is built: suspended, with no release recorded and no sign that
+// it ever started. Such a Job has run nothing.
+func Unreleased(job *batch.Job) bool {
+	return job.Spec.Suspend != nil && *job.Spec.Suspend && job.Annotations[api.Key("dispatch-approval")] == "" &&
+		job.Status.StartTime == nil && job.Status.Active == 0 && job.Status.Failed == 0 && job.Status.Succeeded == 0
+}
+
 // Release issues the ticket of the approved steps and releases their Job.
 func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin string, steps []procedure.Step, resolve func(context.Context, string, string) (enrollment.RestoreSource, error), now func() time.Time) error {
 	jobs := client.BatchV1().Jobs(a.Job.Namespace)
@@ -451,7 +458,7 @@ func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin
 			return errors.New("step ticket already consumed")
 		}
 	}
-	if !suspended || marker != "" || job.Status.StartTime != nil || job.Status.Active != 0 || job.Status.Failed != 0 || job.Status.Succeeded != 0 {
+	if !Unreleased(job) {
 		return errors.New("refusing to authorize an already released or previously started Job")
 	}
 	if !now().Before(a.ExpiresAt) {
