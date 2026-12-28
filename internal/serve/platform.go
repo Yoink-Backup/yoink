@@ -102,7 +102,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 		c.Deadline = time.Now().Add(*budget)
 	}
 	res, err := c.Once(ctx)
-	log.Info("copied", "copied", res.Copied, "present", res.Present, "waiting", res.Waiting, "failed", res.Failed, "deferred", res.Deferred, "unplanned", res.Unplanned)
+	log.Info("copied", "copied", res.Copied, "present", res.Present, "waiting", res.Waiting, "failed", res.Failed, "deferred", res.Deferred, "unplanned", res.Unplanned, "expired", res.Expired)
 	return err
 }
 

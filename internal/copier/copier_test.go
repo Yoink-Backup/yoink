@@ -48,6 +48,8 @@ func stand(t *testing.T) *s3test.Server {
 	srv := s3test.New(map[string]string{"writer": "w", "copier": "c"})
 	t.Cleanup(srv.Close)
 	pairBuckets(srv)
+	// the clock stands a day after the runs these tests write: a point past its stores' days is copied no more
+	srv.Now = func() time.Time { return time.Date(2026, 11, 25, 4, 0, 0, 0, time.UTC) }
 	// no key may change a retention or a legal hold: an attempt fails the pass
 	srv.LockHeadersNeedRights = true
 	return srv
@@ -94,7 +96,7 @@ func TestTheCopyGetsTheClassesLockFromItsBucketWithoutLockHeaders(t *testing.T) 
 	// the copier holds no retention right: once the provider checks lock headers against it, a copy that sent them
 	// would be refused, so the copy's lock must come from the second region's bucket alone
 	srv.LockHeadersNeedRights = true
-	now := time.Now().UTC().Truncate(time.Second)
+	now := time.Date(2026, 11, 25, 4, 0, 0, 0, time.UTC)
 	srv.Now = func() time.Time { return now }
 	backup(t, srv, "20261124t040000z", true)
 	backup(t, srv, "20261124t080000z", false)                                                   // still being written: its parts, no manifest

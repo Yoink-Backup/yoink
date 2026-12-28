@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
@@ -94,6 +95,26 @@ func TestLoadRefusesAnIncompleteOrUnknownPlatform(t *testing.T) {
 		}
 		if name == "good" && p.Options() != (placement.Options{CaptureSite: "region-a", DefaultTier: "t2", ObjectsClass: "r60"}) {
 			t.Errorf("options %+v", p.Options())
+		}
+	}
+}
+
+func TestExpiredIsTheStoresDaysAfterTheTime(t *testing.T) {
+	made := time.Date(2026, 11, 26, 1, 8, 0, 0, time.UTC)
+	for _, c := range []struct {
+		made time.Time
+		days int
+		now  time.Time
+		want bool
+	}{
+		{made, 30, made.AddDate(0, 0, 30).Add(-time.Second), false},
+		{made, 30, made.AddDate(0, 0, 30), true},
+		// what is unknown never ends a copy
+		{time.Time{}, 30, made, false},
+		{made, 0, made.AddDate(10, 0, 0), false},
+	} {
+		if got := config.Expired(c.made, c.days, c.now); got != c.want {
+			t.Errorf("%v, %d days, at %v: %v", c.made, c.days, c.now, got)
 		}
 	}
 }

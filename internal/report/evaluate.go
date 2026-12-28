@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/reader"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -472,6 +473,10 @@ func (j judgement) copies() Control {
 		return c.end(Compliant, "point %s is complete in %d failure domains, %d required", judge.Spec.Run, len(held), plan.RequiredDomains)
 	case len(held)+unsure >= plan.RequiredDomains:
 		return c.end(Insufficient, "point %s is known complete in %d failure domains of %d required; further copies could not be verified or placed", judge.Spec.Run, len(held), plan.RequiredDomains)
+	}
+	// the copier writes a point into no copy past the days a store of the plan locks for (config.Expired)
+	if slices.ContainsFunc(plan.Copies, func(p placement.DeclaredCopy) bool { return config.Expired(judge.taken, p.Days, j.now) }) {
+		return c.end(Insufficient, "point %s is past the days a store of the plan locks it for, and no newer point shows whether the copies work", judge.Spec.Run)
 	}
 	return c.end(NonCompliant, "point %s is complete in %d failure domains, %d required", judge.Spec.Run, len(held), plan.RequiredDomains)
 }

@@ -383,3 +383,16 @@ func TestTheCopyBudgetIsTheReadersUnlessTheCallerSaysOne(t *testing.T) {
 		}
 	}
 }
+
+// The copier writes a point into no copy once it is past the days a store of the plan locks for: a copy a lifecycle
+// rule removed first is no finding.
+func TestACopyGoneOfAPointPastItsRetentionIsNoViolation(t *testing.T) {
+	f := good()
+	f.Points = []archive.RecoveryPoint{point(30*24*time.Hour, "a")}
+	if c := control(t, f, ControlCopies); c.Status != Insufficient || !strings.Contains(c.Reason, "past") {
+		t.Errorf("%s: %q", c.Status, c.Reason)
+	}
+	if c := control(t, f, ControlRetention); c.Status == NonCompliant {
+		t.Errorf("%s: %q", c.Status, c.Reason)
+	}
+}

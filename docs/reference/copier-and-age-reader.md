@@ -58,6 +58,22 @@ capture copy: unchanged, with the copier's own key for the copy's site, the obje
    objects store. The manifest gives the encrypted part count for each opaque object ID.
 5. It writes the manifest last.
 
+### Which points are too old to copy
+
+The copier writes a point into a copy only while the point is younger than the days the copy's store locks for, and
+than the days its source's store locks for. The age counts from the start of the point's run, which the manifest's key
+names, so the copier reads nothing more to judge it. Past that age a lifecycle rule may have removed the point from one
+store and not yet from the other, and a copy written then would be locked for the store's days once more. The pass
+counts such a point as `expired`.
+
+- A record is judged the same way, by the time its source was written.
+- A point copied shortly before that age is locked for almost the store's days once more. No margin is kept: a point
+  inside its retention gets every copy its plan names. This happens only to a point copied late, such as to a copy added
+  to a plan or after the copier could not write for a long time.
+- A [preservation](#preservations) is not bound by the age: it takes any point a source still holds whole.
+- The days are those the `BackupStore` declares now. A bucket whose default retention is lengthened makes the copier
+  write points again that the bucket had already let go, if a source still holds them.
+
 The copier writes the records at the capture site to every record copy of the plans. A copy that fails holds back only
 the copies that read from it alone.
 
@@ -81,7 +97,7 @@ their encrypted indexes.
 
 | Change | Effect |
 | --- | --- |
-| A copy is added to a plan | It gets every point its sources still hold |
+| A copy is added to a plan | It gets the points its sources still hold that are [young enough](#which-points-are-too-old-to-copy), each locked for the store's days from the copier's write, so longer than at its source |
 | A copy is removed | It is no longer written, and what it holds expires under its locks |
 
 ### Workers and the pass's budget
@@ -100,8 +116,8 @@ their encrypted indexes.
   the time a task did not need goes to the backlogs.
 - What a task does not start counts as deferred, not failed, and the next pass takes it.
 
-Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed and deferred,
-and how many seconds it took.
+Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed, deferred and
+found expired, and how many seconds it took.
 
 ### Preservations
 
@@ -171,6 +187,9 @@ and for every counted shared-object part. Per site it reports the newest point w
 | `yoink_copy_delay_budget_seconds` | How much later than its capture a point may reach each site: the number of copier writes between the capture and that site, times `copyBudgetSeconds` of `platform.json` |
 | `yoink_point_domains` | How many failure domains hold a complete copy of the data set's newest point |
 | `yoink_required_domains` | How many failure domains the plan requires. An alert compares the two without naming a site |
+
+The reader serves neither of the two counts for a newest point that is
+[too old to copy](#which-points-are-too-old-to-copy): a lifecycle rule may have removed one of its copies.
 
 - A missing current part can still exist as a retained version.
 - For an older bucket manifest the reader takes counts from another currently listed manifest of the same DataSet at
