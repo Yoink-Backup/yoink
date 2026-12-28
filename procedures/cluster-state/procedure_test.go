@@ -10,6 +10,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,8 +22,12 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
@@ -110,6 +115,33 @@ func TestTheRecipeEmbedsTheScriptAndThePolicies(t *testing.T) {
 		if !want[name] {
 			t.Fatalf("the runtime cluster-state's file %s has no source in this directory", name)
 		}
+	}
+}
+
+// A point restores with the script it froze unless the runtime declares that image replaced, so a fix of the script,
+// such as of what a restore leaves out, reaches the points taken before it only through the recipe's replaces.
+func TestAPointFrozenWithAnEarlierScriptRestoresWithTodays(t *testing.T) {
+	var current *unstructured.Unstructured
+	for _, o := range recipe.Objects(t, "cluster-state") {
+		if o.GetKind() == "ClusterBackupRuntime" && o.GetName() == "cluster-state" {
+			current = o
+		}
+	}
+	// as the cluster's object has them
+	current.SetUID("live")
+	current.SetGeneration(1)
+	earlier := current.DeepCopy()
+	unstructured.RemoveNestedField(earlier.Object, "spec", "replaces")
+	if err := unstructured.SetNestedField(earlier.Object, "an earlier script", "spec", "files", "items", "cluster_state.py"); err != nil {
+		t.Fatal(err)
+	}
+	found, err := procedure.RuntimeReplacements(t.Context(), enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{earlier}},
+		func(context.Context, string, string, string) (*unstructured.Unstructured, error) { return current, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 {
+		t.Fatalf("the earlier script would run again: %v", found)
 	}
 }
 

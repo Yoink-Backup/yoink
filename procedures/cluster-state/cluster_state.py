@@ -129,6 +129,8 @@ DEFAULT_EXCLUDE = frozenset(
 )
 # the label Yoink! sets on what it makes for one of its runs, such as a run's step Secrets
 RUN_LABEL = "yoink-backup.org/run"
+# the label of an IPAddress that says who made it, and its value on those the API server allocates to Services
+IP_MANAGER, IP_ALLOCATOR = "ipaddress.kubernetes.io/managed-by", "ipallocator.k8s.io"
 # the controllers that write Endpoints and EndpointSlices of Services with a selector
 ENDPOINT_CHANGE = "endpoints.kubernetes.io/last-change-trigger-time"
 SLICE_MANAGERS = frozenset({"endpointslice-controller.k8s.io", "endpointslicemirroring-controller.k8s.io"})
@@ -312,8 +314,9 @@ def discover(api: API) -> list[Resource]:
 
 def regenerated(res: Resource, obj: dict[str, Any]) -> bool:
     """Whether a controller makes the object again from another object: managed endpoints, controller-owned replica
-    sets, service account token Secrets, Yoink!'s run Secrets and private restore Services, and the cluster's root
-    certificate in every namespace."""
+    sets, service account token Secrets, Yoink!'s run Secrets and private restore Services, the cluster's root
+    certificate in every namespace and the API server's IPAddresses of Services' cluster IPs, which it removes where it
+    did not make them."""
     meta = obj.get("metadata") or {}
     if res.key == "core/services":
         labels = meta.get("labels") or {}
@@ -327,6 +330,8 @@ def regenerated(res: Resource, obj: dict[str, Any]) -> bool:
                 for ref in meta.get("ownerReferences") or []
             )
         )
+    if res.key == "networking.k8s.io/ipaddresses":
+        return (meta.get("labels") or {}).get(IP_MANAGER) == IP_ALLOCATOR
     if res.key == "core/endpoints":
         return ENDPOINT_CHANGE in (meta.get("annotations") or {})
     if res.key == "discovery.k8s.io/endpointslices":
@@ -556,7 +561,8 @@ class Item:
 
 
 def read_archive(source: IO[bytes]) -> tuple[dict[str, Any], list[Item]]:
-    """The archive's index and its objects, each checked against the index."""
+    """The archive's index and its objects, each checked against the index. The index's leftOut counts per resource the
+    objects of the archive that are not among them."""
     files: dict[str, bytes] = {}
     index: dict[str, Any] | None = None
     with tarfile.open(fileobj=source, mode="r|") as tar:
@@ -577,6 +583,7 @@ def read_archive(source: IO[bytes]) -> tuple[dict[str, Any], list[Item]]:
         raise SystemExit(f"the archive's format is {index.get('format')!r}, not {FORMAT}")
     resources = {r.key: r for r in (Resource(**r) for r in index["resources"])}
     items, problems = [], []
+    left: dict[str, int] = {}
     for e in (Entry(**e) for e in index["objects"]):
         data: bytes | None = files.pop(e.path) if e.path in files else None
         if data is None or len(data) != e.size or hashlib.sha256(data).hexdigest() != e.sha256:
@@ -589,12 +596,15 @@ def read_archive(source: IO[bytes]) -> tuple[dict[str, Any], list[Item]]:
         obj = json.loads(data)
         # what a capture today leaves out as made again, which an older capture may have kept (a run's Secrets): a
         # restore never takes it, so no policy needs to class it
-        if not regenerated(resources[key], obj):
+        if regenerated(resources[key], obj):
+            left[key] = left.get(key, 0) + 1
+        else:
             items.append(Item(resources[key], obj))
     problems += [f"{name} is not indexed" for name in files]
     if problems:
         raise SystemExit("; ".join(problems[:20]))
     mark_covered(items)
+    index["leftOut"] = dict(sorted(left.items()))
     return index, items
 
 
@@ -2328,9 +2338,11 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
     if args.command == "restore":
         # what the point left out, so that a restore shows it
         print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
+        print(f"the restore leaves out of the point, as made again: {json.dumps(index['leftOut'])}", file=sys.stderr)
         selection = select_for_write(items, policy, args, seed=args.seed)
         report = restore(api, items, args.namespace, guards, selection, policy.on_existing(args.mode))
         report["excluded"] = index.get("excluded") or {}
+        report["leftOut"] = index["leftOut"]
         emit(stdout, report)
         print(f"restore: {report['counts']}", file=sys.stderr)
         restored = report["counts"]["created"] + report["counts"]["existing"]
