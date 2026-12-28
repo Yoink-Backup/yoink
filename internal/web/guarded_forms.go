@@ -21,6 +21,8 @@ import (
 // confirmForm is such an action's form on a data set's page.
 type confirmForm struct {
 	Title, Button, Cancel, Post string
+	// Status says where an earlier recover stands.
+	Status []string
 	// Plan are the plan's paragraphs, as the person reads them before they confirm.
 	Plan []string
 	// Gap says why there is nothing to confirm.
@@ -93,25 +95,42 @@ func (v *dataSetPage) preserveForm(ctx context.Context, g *guarded, token, point
 // nothing, and points someone else makes, have none.
 func (v *dataSetPage) guardedActions(ctx context.Context, client kubernetes.Interface, jobs Jobs, g *guarded, token string, here place, do, point string) {
 	if g == nil || jobs.Origin == "" || v.Record.External {
-		if do == doPreserve {
+		if do == doPreserve || do == doRecover {
 			v.UnknownDo = do
 		}
 		return
 	}
 	may := mayAccess(ctx, client, authorizationv1.ResourceAttributes{Namespace: v.Record.Namespace, Verb: "create", Group: api.Group, Resource: "preservations"})
 	v.Actions = append(v.Actions, actionButton{"Preserve a point", v.href(v.Tab, doPreserve, ""), may})
-	if do == doPreserve {
+	// a recover needs what a restore test needs, and what the plan says
+	update, _ := storeRights(ctx, client, jobs.Holders, v.Record.DataSet)
+	restores := mayAccess(ctx, client, authorizationv1.ResourceAttributes{Namespace: v.Record.Namespace, Verb: "create", Group: api.Group, Resource: "restores"})
+	v.Actions = append(v.Actions, actionButton{"Recover", v.href(v.Tab, doRecover, ""), restores && update.Allowed})
+	switch do {
+	case doPreserve:
 		v.Confirm = v.preserveForm(ctx, g, token, point, here.Prefix())
+	case doRecover:
+		v.Confirm = v.recoverForm(ctx, g, token, point, here.Prefix())
 	}
 }
 
 // guardedKind says whether a form's kind is one of the actions of two calls.
-func guardedKind(kind string) bool { return kind == doPreserve }
+func guardedKind(kind string) bool {
+	return kind == doPreserve || kind == doRecover || kind == doRecoverFinish
+}
 
-// sent is the second call a form makes: exactly its fields, each once. The handler has checked its origin and token.
+// sentFields are the fields of each kind's form, each sent once.
+var sentFields = map[string][]string{
+	doPreserve:      {"namespace", "dataSet", "kind", "point", "confirmation", "reason"},
+	doRecover:       {"namespace", "dataSet", "kind", "point", "confirmation", "reason"},
+	doRecoverFinish: {"namespace", "dataSet", "kind"},
+}
+
+// sent is the second call a form makes: exactly its fields. The handler has checked its origin and token.
 func (g *guarded) sent(w http.ResponseWriter, r *http.Request, token string, here place, page *template.Template, who func(context.Context, string) viewer) {
 	form := r.PostForm
-	fields := []string{"namespace", "dataSet", "kind", "point", "confirmation", "reason"}
+	do := form.Get("kind")
+	fields := sentFields[do]
 	for _, field := range fields {
 		if len(form[field]) != 1 {
 			writeError(w, http.StatusBadRequest)
@@ -124,23 +143,80 @@ func (g *guarded) sent(w http.ResponseWriter, r *http.Request, token string, her
 		writeError(w, http.StatusBadRequest)
 		return
 	}
-	do := form.Get("kind")
 	next := here.dataSetHref(here.Cluster, namespace, dataSet)
-	back := withQuery(next, url.Values{"do": {do}, "point": {point}})
-	_, err = g.preserve(r.Context(), token, preserveTarget{Namespace: namespace, DataSet: dataSet, Point: point}, form.Get("confirmation"), form.Get("reason"))
+	action := url.Values{"do": {do}}
+	if point != "" {
+		action.Set("point", point)
+	}
+	back := withQuery(next, action)
+	switch do {
+	case doPreserve:
+		_, err = g.preserve(r.Context(), token, preserveTarget{Namespace: namespace, DataSet: dataSet, Point: point}, form.Get("confirmation"), form.Get("reason"))
+	case doRecover:
+		_, err = g.recover(r.Context(), token, recoverTarget{Namespace: namespace, DataSet: dataSet, Point: point}, form.Get("confirmation"), form.Get("reason"))
+	case doRecoverFinish:
+		back = withQuery(next, url.Values{"do": {doRecover}})
+		_, _, err = g.finish(r.Context(), token, namespace, dataSet)
+	}
 	if err != nil {
 		code, words := answer(err)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(code)
 		_ = page.ExecuteTemplate(w, "confirm-refused", confirmRefused{
-			Frame: here.frameOf("datasets", here.Cluster, namespace, nil, who(r.Context(), token)), Message: words, Back: back, DataSet: namespace + "/" + dataSet})
+			Frame: here.frameOf("datasets", here.Cluster, namespace, nil, who(r.Context(), token)), Message: paragraphs(words), Back: back, DataSet: namespace + "/" + dataSet})
 		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
+// recoverForm shows where the data set's recover stands and, when none runs, the plan of one to a point.
+func (v *dataSetPage) recoverForm(ctx context.Context, g *guarded, token, point, prefix string) *confirmForm {
+	d := v.Record
+	choices, point := v.pointChoices(doRecover, point)
+	f := &confirmForm{Title: "Recover " + d.Name + " to a recovery point", Button: "Overwrite the live store", Cancel: v.TabHref(v.Tab),
+		Post: prefix + "/jobs?" + url.Values{"namespace": {d.Namespace}}.Encode(), Choices: choices, ReasonMax: maxRecoverReason,
+		ReasonNote: "Why you ask, in your words. The run shows it to everyone who may read it."}
+	status, err := g.status(ctx, token, d.Namespace, d.Name)
+	if err != nil {
+		_, f.Gap = answer(err)
+		return f
+	}
+	if status.Restore != nil {
+		f.RunHref, f.RunLabel = v.RunHref(status.Restore.Name), "Restore "+status.Restore.Name
+	}
+	if status.Restore != nil && status.Restore.Unfinished || len(status.Stopped) > 0 {
+		f.Status = paragraphs(status.text())
+	}
+	switch {
+	case status.Restore != nil && status.Restore.Unfinished:
+		f.Button = ""
+		return f
+	case status.Finishable:
+		f.Button, f.NoReason, f.Choices = "Start the stopped workloads", true, nil
+		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", doRecoverFinish}}
+		return f
+	case point == "":
+		f.Gap = "No recovery point of this data set is listed, so there is none to recover to."
+		return f
+	}
+	where := d.Namespace + "/" + d.Name
+	f.Equivalents = []equivalent{
+		{Tool: "Command line", Text: "yoink restore " + where + " --cluster " + d.Cluster + " --mode recover --point " + shell.Word(point) + " --request-name <name> --reason '<why>'"},
+		{Tool: "MCP (" + d.Place.Prefix() + "/mcp)", Text: mcpCall("plan_recover", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": point})},
+	}
+	r, err := g.planRecover(ctx, token, recoverTarget{Namespace: d.Namespace, DataSet: d.Name, Point: point})
+	if err != nil {
+		_, f.Gap = answer(err)
+		return f
+	}
+	f.Plan, f.Expires = paragraphs(r.text()), r.Expires
+	f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", doRecover}, {"point", point}, {"confirmation", r.Confirmation}}
+	return f
+}
+
 // confirmRefused is the page of a second call the console refused.
 type confirmRefused struct {
-	Frame                  frame
-	Message, Back, DataSet string
+	Frame         frame
+	Message       []string
+	Back, DataSet string
 }

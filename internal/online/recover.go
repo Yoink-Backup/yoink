@@ -1,15 +1,18 @@
 package online
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -32,6 +35,7 @@ var (
 type RecoverPlan struct {
 	DataSet    string // <namespace>/<data set>
 	Point      string // the chosen point
+	Run        string // the run that took the point, which says when
 	Overwrites string // the procedure's spec.recover.description with the point's time
 	FinalPoint bool   // whether the coordinator takes a final point of the subject first
 	// Stopped are the workloads the procedure names as stopped while it writes, and Running those of them that run
@@ -48,31 +52,7 @@ var ErrNotConfirmed = errors.New("not confirmed")
 // declare recover, the point's run from the archive API, and the stopped workloads' replicas.
 func PlanRecover(ctx context.Context, core kubernetes.Interface, dyn dynamic.Interface, namespace, dataSet, point string, finalPoint bool) (RecoverPlan, error) {
 	plan := RecoverPlan{DataSet: namespace + "/" + dataSet, Point: point, FinalPoint: finalPoint}
-	ds, err := dyn.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})
-	if err != nil {
-		return plan, fmt.Errorf("the DataSet %s: %w", plan.DataSet, err)
-	}
-	var spec struct {
-		ProcedureRef struct {
-			Kind string `json:"kind"`
-			Name string `json:"name"`
-		} `json:"procedureRef"`
-	}
-	if err := api.Decode(ds.Object, &spec, "spec"); err != nil {
-		return plan, err
-	}
-	var procs dynamic.ResourceInterface = dyn.Resource(clusterProcedures)
-	if spec.ProcedureRef.Kind == "BackupProcedure" {
-		procs = dyn.Resource(namespacedProcedures).Namespace(namespace)
-	}
-	proc, err := procs.Get(ctx, spec.ProcedureRef.Name, metav1.GetOptions{})
-	if err != nil {
-		return plan, fmt.Errorf("the procedure %s %s: %w", spec.ProcedureRef.Kind, spec.ProcedureRef.Name, err)
-	}
-	recovers, err := enrollment.Recover(proc)
-	if err == nil && recovers == nil {
-		err = enrollment.RecoverRefusedError{Procedure: enrollment.Procedure{Kind: proc.GetKind(), Name: proc.GetName()}}
-	}
+	recovers, err := procedureRecover(ctx, dyn, namespace, dataSet)
 	if err != nil {
 		return plan, err
 	}
@@ -80,6 +60,7 @@ func PlanRecover(ctx context.Context, core kubernetes.Interface, dyn dynamic.Int
 	if err != nil {
 		return plan, err
 	}
+	plan.Run = run
 	plan.Overwrites = recovers.Overwrites(run)
 	plan.Stopped = recovers.Stopped
 	for _, w := range recovers.Stopped {
@@ -92,6 +73,86 @@ func PlanRecover(ctx context.Context, core kubernetes.Interface, dyn dynamic.Int
 		}
 	}
 	return plan, nil
+}
+
+// procedureRecover is how the data set's procedure, as it is now, recovers its store; refused when it declares none.
+func procedureRecover(ctx context.Context, dyn dynamic.Interface, namespace, dataSet string) (*enrollment.RecoverSpec, error) {
+	ds, err := dyn.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the DataSet %s/%s: %w", namespace, dataSet, err)
+	}
+	var spec struct {
+		ProcedureRef struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"procedureRef"`
+	}
+	if err := api.Decode(ds.Object, &spec, "spec"); err != nil {
+		return nil, err
+	}
+	var procs dynamic.ResourceInterface = dyn.Resource(clusterProcedures)
+	if spec.ProcedureRef.Kind == "BackupProcedure" {
+		procs = dyn.Resource(namespacedProcedures).Namespace(namespace)
+	}
+	proc, err := procs.Get(ctx, spec.ProcedureRef.Name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the procedure %s %s: %w", spec.ProcedureRef.Kind, spec.ProcedureRef.Name, err)
+	}
+	recovers, err := enrollment.Recover(proc)
+	if err == nil && recovers == nil {
+		err = enrollment.RecoverRefusedError{Procedure: enrollment.Procedure{Kind: proc.GetKind(), Name: proc.GetName()}}
+	}
+	return recovers, err
+}
+
+// StoppedByProcedure are the workloads the data set's procedure names as stopped while a recover writes.
+func StoppedByProcedure(ctx context.Context, dyn dynamic.Interface, namespace, dataSet string) ([]enrollment.Workload, error) {
+	recovers, err := procedureRecover(ctx, dyn, namespace, dataSet)
+	if err != nil {
+		return nil, err
+	}
+	return recovers.Stopped, nil
+}
+
+// RecoverRun is a Restore in mode recover of a data set.
+type RecoverRun struct {
+	Name, UID, Point string
+	Created          metav1.Time
+	// Unfinished says that it has no outcome yet.
+	Unfinished bool
+	RestoreEnd
+}
+
+// Recovers are the data set's Restores in mode recover, the newest first.
+func Recovers(ctx context.Context, dyn dynamic.Interface, namespace, dataSet string) ([]RecoverRun, error) {
+	list, err := dyn.Resource(pointRestores).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list restores: %w", err)
+	}
+	var runs []RecoverRun
+	for _, item := range list.Items {
+		var spec v1alpha2.RestoreSpec
+		if err := api.Decode(item.Object, &spec, "spec"); err != nil {
+			return nil, err
+		}
+		if spec.Mode != api.ModeRecover || spec.DataSetRef.Name != dataSet {
+			continue
+		}
+		end, err := restoreEnd(item.Object, item.GetAnnotations())
+		if err != nil {
+			return nil, err
+		}
+		run := RecoverRun{Name: item.GetName(), UID: string(item.GetUID()), Created: item.GetCreationTimestamp(), RestoreEnd: end,
+			Unfinished: !api.RestoreFinished(end.Phase)}
+		if spec.RecoveryPointRef != nil {
+			run.Point = spec.RecoveryPointRef.ID
+		}
+		runs = append(runs, run)
+	}
+	slices.SortStableFunc(runs, func(a, b RecoverRun) int {
+		return cmp.Or(b.Created.Compare(a.Created.Time), cmp.Compare(b.Name, a.Name))
+	})
+	return runs, nil
 }
 
 // workloadReplicas are a Deployment's or StatefulSet's wanted and running replicas; an absent one runs none.
@@ -145,8 +206,21 @@ var StopPoll = 5 * time.Second
 // StopWorkloads scales each workload to 0 with the caller's identity and waits until each runs no Pod, at most
 // timeout.
 func StopWorkloads(ctx context.Context, core kubernetes.Interface, namespace string, workloads []StoppedWorkload, timeout time.Duration) error {
+	return stopWorkloads(ctx, core, namespace, workloads, timeout, "")
+}
+
+// stopWorkloads is StopWorkloads, which records on each workload the Restore it is stopped for, when one is named.
+func stopWorkloads(ctx context.Context, core kubernetes.Interface, namespace string, workloads []StoppedWorkload, timeout time.Duration, restore string) error {
 	for _, w := range workloads {
-		if err := scale(ctx, core, namespace, w, 0); err != nil {
+		var record any
+		if restore != "" {
+			raw, err := json.Marshal(StopRecord{Restore: restore, Replicas: w.Replicas})
+			if err != nil {
+				return err
+			}
+			record = string(raw)
+		}
+		if err := scale(ctx, core, namespace, w, 0, record); err != nil {
 			return fmt.Errorf("stop %s: %w", w, err)
 		}
 	}
@@ -176,21 +250,80 @@ func StopWorkloads(ctx context.Context, core kubernetes.Interface, namespace str
 	}
 }
 
+// StopRecord is what a console keeps on a workload it stopped for a recover (api.StoppedForRecover).
+type StopRecord struct {
+	Restore  string `json:"restore"`
+	Replicas int32  `json:"replicas"`
+}
+
+// WorkloadState is a workload a recover stops: the replicas it asks for now and what a console recorded on it, nil when
+// none did.
+type WorkloadState struct {
+	Kind, Name string
+	Replicas   int32
+	Record     *StopRecord
+}
+
+// ReadWorkloads reads the state of the workloads a procedure names as stopped; an absent one is left out.
+func ReadWorkloads(ctx context.Context, core kubernetes.Interface, namespace string, workloads []enrollment.Workload) ([]WorkloadState, error) {
+	var states []WorkloadState
+	for _, w := range workloads {
+		var annotations map[string]string
+		var want int32
+		switch w.Kind {
+		case "Deployment":
+			d, err := core.AppsV1().Deployments(namespace).Get(ctx, w.Name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			annotations, want = d.Annotations, replicas(d.Spec.Replicas)
+		case "StatefulSet":
+			s, err := core.AppsV1().StatefulSets(namespace).Get(ctx, w.Name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			annotations, want = s.Annotations, replicas(s.Spec.Replicas)
+		default:
+			return nil, fmt.Errorf("%s is no Deployment or StatefulSet", w)
+		}
+		state := WorkloadState{Kind: w.Kind, Name: w.Name, Replicas: want}
+		var record StopRecord
+		if raw := annotations[api.Key(api.StoppedForRecover)]; raw != "" && json.Unmarshal([]byte(raw), &record) == nil && record.Replicas > 0 {
+			state.Record = &record
+		}
+		states = append(states, state)
+	}
+	return states, nil
+}
+
 // StartWorkloads scales each workload back to the replicas it ran with, with the caller's identity.
 func StartWorkloads(ctx context.Context, core kubernetes.Interface, namespace string, workloads []StoppedWorkload) error {
 	var errs []error
 	for _, w := range workloads {
-		if err := scale(ctx, core, namespace, w, w.Replicas); err != nil {
+		if err := scale(ctx, core, namespace, w, w.Replicas, nil); err != nil {
 			errs = append(errs, fmt.Errorf("start %s: %w", w, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func scale(ctx context.Context, core kubernetes.Interface, namespace string, w StoppedWorkload, to int32) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"replicas":%d}}`, to))
+// scale sets a workload's replicas and, in the same patch, the record of why it is stopped: record is its text, or nil to
+// remove one.
+func scale(ctx context.Context, core kubernetes.Interface, namespace string, w StoppedWorkload, to int32, record any) error {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"annotations": map[string]any{api.Key(api.StoppedForRecover): record}},
+		"spec":     map[string]any{"replicas": to},
+	})
+	if err != nil {
+		return err
+	}
 	options := metav1.PatchOptions{FieldManager: FieldManager}
-	var err error
 	switch w.Kind {
 	case "Deployment":
 		_, err = core.AppsV1().Deployments(namespace).Patch(ctx, w.Name, types.MergePatchType, patch, options)
@@ -292,8 +425,95 @@ func pointRun(ctx context.Context, dyn dynamic.Interface, namespace, dataSet, po
 	return "", fmt.Errorf("%s/%s has no recovery point %s", namespace, dataSet, point)
 }
 
+// RecoverRequest is how Request stops the writers and requests a recover's Restore.
+type RecoverRequest struct {
+	Core    kubernetes.Interface
+	Dyn     dynamic.Interface
+	Running []StoppedWorkload // the workloads to stop, with the replicas they ran with
+	Timeout time.Duration     // for their Pods to end
+	// Console records on each workload why it is stopped, and refuses a Restore name another request took instead of
+	// taking that Restore for its own.
+	Console bool
+	// Stopped runs once the workloads run no Pod; CreateFailed with the error of a create that stored the Restore.
+	Stopped      func()
+	CreateFailed func(error)
+}
+
+// StopError says that the workloads could not be stopped; some of them may be.
+type StopError struct{ Err error }
+
+func (e StopError) Error() string { return e.Err.Error() }
+func (e StopError) Unwrap() error { return e.Err }
+
+// RejectedError says that the API server refused the Restore before it stored it, and the workloads were started again,
+// unless Start says why not.
+type RejectedError struct{ Err, Start error }
+
+func (e RejectedError) Error() string { return e.Err.Error() }
+func (e RejectedError) Unwrap() error { return e.Err }
+
+// UnknownError says that nobody knows whether the Restore exists: the workloads stay stopped.
+type UnknownError struct{ Err, Check error }
+
+func (e UnknownError) Error() string { return e.Err.Error() }
+func (e UnknownError) Unwrap() error { return e.Err }
+
+// ErrNameTaken says that another request made the Restore of this name meanwhile; the workloads stay stopped for it.
+var ErrNameTaken = errors.New("another recover of this data set was requested meanwhile")
+
+// Request stops the workloads, as the caller, and requests the recover's Restore, which keeps them.
+func (r *PointRequest) Request(ctx context.Context, q RecoverRequest) error {
+	if len(q.Running) > 0 {
+		record := ""
+		if q.Console {
+			record = r.Name
+		}
+		if err := stopWorkloads(ctx, q.Core, r.Namespace, q.Running, q.Timeout, record); err != nil {
+			return StopError{err}
+		}
+		if q.Stopped != nil {
+			q.Stopped()
+		}
+	}
+	r.Stopped = q.Running
+	_, createErr := r.Create(ctx, q.Dyn)
+	switch {
+	case createErr == nil:
+		return nil
+	case q.Console && apierrors.IsAlreadyExists(createErr), q.Console && r.takenByAnother(ctx, q.Dyn):
+		return ErrNameTaken
+	case apierrors.IsInvalid(createErr) || apierrors.IsForbidden(createErr) || apierrors.IsUnauthorized(createErr) || apierrors.IsBadRequest(createErr) ||
+		// a console pins the admission's binding, and refuses the create whose source changed
+		(q.Console && apierrors.IsConflict(createErr)):
+		// The API rejected the request before it was stored.
+		return RejectedError{createErr, StartWorkloads(ctx, q.Core, r.Namespace, q.Running)}
+	}
+	// A lost response can leave the coordinator writing into the subject.
+	if _, err := q.Dyn.Resource(pointRestores).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{}); err != nil {
+		return UnknownError{createErr, err}
+	}
+	if q.CreateFailed != nil {
+		q.CreateFailed(createErr)
+	}
+	return nil
+}
+
+// takenByAnother says that a Restore of this name exists that asks for something else: another request made it.
+func (r *PointRequest) takenByAnother(ctx context.Context, dyn dynamic.Interface) bool {
+	stored, err := dyn.Resource(pointRestores).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{})
+	if err != nil {
+		return false
+	}
+	point, _, _ := unstructured.NestedString(stored.Object, "spec", "recoveryPointRef", "id")
+	reason, _, _ := unstructured.NestedString(stored.Object, "spec", "reason")
+	return point != r.Point || reason != r.Reason
+}
+
 // Text is the plan as the person reads it before they confirm.
-func (p RecoverPlan) Text() string {
+func (p RecoverPlan) Text() string { return p.TextFor("this command") }
+
+// TextFor is the plan when actor is what does it.
+func (p RecoverPlan) TextFor(actor string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "A recover of %s overwrites its store with point %s:\n  %s\n", p.DataSet, p.Point, p.Overwrites)
 	if p.FinalPoint {
@@ -307,7 +527,17 @@ func (p RecoverPlan) Text() string {
 		for i, w := range p.Running {
 			names[i] = w.String()
 		}
-		fmt.Fprintf(&b, "Once you confirm, this command stops %s, as you, before the recover writes; it starts them again only when the recover passed. If it fails they stay stopped.\n", strings.Join(names, ", "))
+		fmt.Fprintf(&b, "Once you confirm, %s stops %s, as you, before the recover writes; it starts them again only when the recover passed. If it fails they stay stopped.\n", actor, strings.Join(names, ", "))
 	}
 	return b.String()
+}
+
+// ScaleCommands are the kubectl commands, each begun with kubectl (the program with its cluster and namespace), that start
+// stopped workloads with the replicas they ran with.
+func ScaleCommands(kubectl string, workloads []StoppedWorkload) []string {
+	commands := make([]string, len(workloads))
+	for i, w := range workloads {
+		commands[i] = fmt.Sprintf("%s scale %s/%s --replicas=%d", kubectl, strings.ToLower(w.Kind), w.Name, w.Replicas)
+	}
+	return commands
 }

@@ -418,33 +418,13 @@ func recoverRestore(ctx context.Context, env *Connection, req online.PointReques
 	} else if !apierrors.IsNotFound(err) {
 		return fail(errOut, err)
 	} else {
-		if len(plan.Running) > 0 {
-			if err := online.StopWorkloads(ctx, env.Core, req.Namespace, plan.Running, stopTimeout); err != nil {
-				terminal.Fail(errOut, err)
-				fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
-				return ExitFailed
-			}
-			terminal.Done(out, "stopped", " %s", workloadNames(plan.Running))
-		}
-		req.Stopped = plan.Running
-		if _, createErr := req.Create(ctx, env.Dyn); createErr != nil {
-			terminal.Fail(errOut, createErr)
-			if apierrors.IsInvalid(createErr) || apierrors.IsForbidden(createErr) || apierrors.IsUnauthorized(createErr) || apierrors.IsBadRequest(createErr) {
-				// The API rejected the request before it was stored.
-				if err := online.StartWorkloads(ctx, env.Core, req.Namespace, plan.Running); err != nil {
-					terminal.Fail(errOut, err)
-					fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
-				}
-				return ExitFailed
-			}
-			// A lost response can leave the coordinator writing into the subject.
-			if _, err := restores.Get(ctx, req.Name, metav1.GetOptions{}); err != nil {
-				terminal.Prose(errOut, terminal.Caution, fmt.Sprintf("Could not confirm whether Restore %s/%s was created: %v. Check the Restore and retry with the same --request-name. Keep writers stopped while its outcome is unknown.\n", req.Namespace, req.Name, err))
-				if len(plan.Running) > 0 {
-					fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
-				}
-				return ExitFailed
-			}
+		err := req.Request(ctx, online.RecoverRequest{Core: env.Core, Dyn: env.Dyn, Running: plan.Running, Timeout: stopTimeout,
+			Stopped:      func() { terminal.Done(out, "stopped", " %s", workloadNames(plan.Running)) },
+			CreateFailed: func(err error) { terminal.Fail(errOut, err) },
+		})
+		if err != nil {
+			requestFailed(errOut, env, cluster, req, plan.Running, err)
+			return ExitFailed
 		}
 		terminal.Done(out, "requested", " Restore %s/%s at recovery point %s", req.Namespace, req.Name, req.Point)
 	}
@@ -481,6 +461,32 @@ func recoverRestore(ctx context.Context, env *Connection, req online.PointReques
 	return ExitFailed
 }
 
+// requestFailed says why a recover was not requested and what became of the workloads.
+func requestFailed(errOut io.Writer, env *Connection, cluster string, req online.PointRequest, running []online.StoppedWorkload, err error) {
+	var stopped online.StopError
+	var rejected online.RejectedError
+	var unknown online.UnknownError
+	switch {
+	case errors.As(err, &stopped):
+		terminal.Fail(errOut, stopped.Err)
+		fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, running))
+	case errors.As(err, &rejected):
+		terminal.Fail(errOut, rejected.Err)
+		if rejected.Start != nil {
+			terminal.Fail(errOut, rejected.Start)
+			fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, running))
+		}
+	case errors.As(err, &unknown):
+		terminal.Fail(errOut, unknown.Err)
+		terminal.Prose(errOut, terminal.Caution, fmt.Sprintf("Could not confirm whether Restore %s/%s was created: %v. Check the Restore and retry with the same --request-name. Keep writers stopped while its outcome is unknown.\n", req.Namespace, req.Name, unknown.Check))
+		if len(running) > 0 {
+			fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, running))
+		}
+	default:
+		terminal.Fail(errOut, err)
+	}
+}
+
 // rollbackName is the request name of the recover that rolls back a failed one.
 func rollbackName(name string) string {
 	if len(name) > 244 {
@@ -497,8 +503,8 @@ func startCommands(env *Connection, cluster, namespace string, workloads []onlin
 	}
 	var b strings.Builder
 	b.WriteString("To start them anyway:\n")
-	for _, w := range workloads {
-		fmt.Fprintf(&b, "  kubectl%s -n %s scale %s/%s --replicas=%d\n", flags, namespace, strings.ToLower(w.Kind), w.Name, w.Replicas)
+	for _, command := range online.ScaleCommands("kubectl"+flags+" -n "+namespace, workloads) {
+		fmt.Fprintf(&b, "  %s\n", command)
 	}
 	return b.String()
 }

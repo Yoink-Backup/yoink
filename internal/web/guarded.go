@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -32,6 +33,16 @@ type guarded struct {
 	cluster string
 	clients func(token string) (kubernetes.Interface, dynamic.Interface, error)
 	confirm *confirmer
+	// expected is the cluster admission must name for a Restore, on a fleet's console.
+	expected string
+	// kubeContext names the cluster in the commands a person finishes by hand with; the cluster's name when empty.
+	kubeContext string
+	// stopTimeout is how long a recover waits for the workloads it stopped to run no Pod.
+	stopTimeout time.Duration
+	// resourceOf discovers the resource of a store's kind with the caller's clients.
+	resourceOf func(ctx context.Context, core kubernetes.Interface, apiVersion, kind string) metav1.APIResource
+	// working holds the data sets this console recovers right now.
+	working sync.Map
 }
 
 // caller is the clients of one request and who the API server says the caller is.

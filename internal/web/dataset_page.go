@@ -290,7 +290,7 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 		namespace, name := r.PathValue("namespace"), r.PathValue("name")
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 ||
-			!onlyOnce(query, "tab", "do", "point", "show") || (query.Has("show") && query.Get("show") != "all") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside, doPreserve}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
+			!onlyOnce(query, "tab", "do", "point", "show") || (query.Has("show") && query.Get("show") != "all") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside, doPreserve, doRecover}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
 			writeError(w, http.StatusBadRequest)
 			return
 		}
@@ -318,7 +318,7 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 					return
 				}
 				// the points tab lists them, and a restore's form offers them
-				if do := query.Get("do"); v.Tab == "points" || do == doTest || do == doBeside || do == doPreserve {
+				if do := query.Get("do"); v.Tab == "points" || do == doTest || do == doBeside || do == doPreserve || do == doRecover {
 					index := readPoints(ctx, dyn, here, here.Cluster, namespace, name)
 					v.Points, v.PointsNote = index.Points, index.Notice
 				}
@@ -420,7 +420,7 @@ func (v *dataSetPage) actions(ctx context.Context, client kubernetes.Interface, 
 			points[i] = p.RecoveryPoint
 		}
 		v.Action = v.dataSetAction(do, point, rights, here.Prefix(), backups, points)
-	case doPreserve:
+	case doPreserve, doRecover:
 		// guardedActions opens it
 	default:
 		v.UnknownDo = do

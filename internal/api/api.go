@@ -249,6 +249,10 @@ func FrozenAPIVersion(apiVersion string) bool {
 // or a recover's Restore, the workloads it stopped and their replicas, so that a resume or an abort starts them again.
 const StoppedWorkloads = "stopped-workloads"
 
+// StoppedForRecover is the annotation (Key) a console puts on a workload in the patch that stops it for a recover: the
+// Restore it is stopped for and the replicas it ran with, so that the recover can be taken up again from the cluster.
+const StoppedForRecover = "stopped-for-recover"
+
 // RestoreSpec is one restore request; nobody changes it once it is made.
 type RestoreSpec struct {
 	DataSetRef *struct {

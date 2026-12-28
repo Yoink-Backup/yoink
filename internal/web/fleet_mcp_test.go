@@ -17,7 +17,8 @@ import (
 )
 
 var runTools = []string{"request_point_drill", "request_point_beside", "start_backup", "start_restore_test", "stop_run",
-	"plan_preserve", "preserve"}
+	"plan_preserve", "preserve",
+	"plan_recover", "recover", "recover_status", "finish_recover"}
 
 // mcpCluster is one cluster's API as the run tools use it: it records each write with the credential it came with, and
 // refuses every write when forbid is set, as the API server does for a caller without the right.
