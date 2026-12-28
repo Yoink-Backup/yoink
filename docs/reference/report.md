@@ -44,6 +44,9 @@ Without any recorded restore test, `restoreTest` is `nonCompliant` once the Data
 `insufficientData` before. It is also `insufficientData` where the status may leave out a test that ran: it holds only
 stopped ones, or a retained Restore shows a success it does not list.
 
+A restore test a person asked for of an older point
+([reader](copier-and-age-reader.md#restores-and-restore-tests)) does not count for `restoreTest`.
+
 `restoreTest` is as bad as the worst of the selections (`latest`, `oldest`, `random`), and a selection listed in the
 DataSet's `status.unavailableRestoreTests` is never compliant: its message is in the reason. Where the tier tests more
 than the newest point, `restoreTestSelections` holds the status, reason, limit and test of each.

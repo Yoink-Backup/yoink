@@ -137,6 +137,7 @@ What the coordinator records of the restore: its phase and conditions, its steps
 | `status.isolation.message` | string | What reached what, when the target is not isolated. |
 | `status.isolation.result` | string | Isolated, or NotIsolated. One of `Isolated`, `NotIsolated`. |
 | `status.observedGeneration` | integer (int64) | The Restore's generation the status is of. |
+| `status.olderPoint` | boolean | Set on a restore test a person asked for whose point was not the data set's newest one at the request: it feeds no series of the newest point's restore tests. |
 | `status.overwrites` | string | a recover's: what it overwrites and loses, as its procedure says it (spec.recover.description), with the chosen point's time, recorded before it writes anything |
 | `status.phase` | string | Running, then Succeeded, Failed or Stopped. |
 | `status.pointDataSetUID` | string | the registration (DataSet UID) the restored point came from |

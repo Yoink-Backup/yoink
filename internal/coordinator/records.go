@@ -37,8 +37,9 @@ type RestoreRecord struct {
 	Namespace string `json:"namespace"`
 	DataSet   string `json:"dataSet"`
 	Mode      string `json:"mode"`
-	// Check is "replacement" for a replacement check (spec.replacementCheck): a restore test of an older point with the
-	// procedure that replaces its frozen one, which is no restore test of the data set's newest point.
+	// Check is api.CheckReplacement for a replacement check (spec.replacementCheck), a restore test of an older point with
+	// the procedure that replaces its frozen one, and api.CheckOlderPoint for a person's restore test of an older point;
+	// neither is a restore test of the data set's newest point.
 	Check string `json:"check,omitempty"`
 	// RequestedBy is the person admission recorded; Schedule the tier rule of a scheduled restore test.
 	RequestedBy string         `json:"requestedBy,omitempty"`
@@ -207,7 +208,9 @@ func recordOf(restore *unstructured.Unstructured, spec restoreSpec, status resto
 		Point: spec.RecoveryPointRef.ID, Backup: status.Backup, Target: status.Target}
 	record.Schedule, _, _ = unstructured.NestedMap(restore.Object, "spec", "schedule")
 	if _, found, _ := unstructured.NestedMap(restore.Object, "spec", "replacementCheck"); found {
-		record.Check = checkReplacement
+		record.Check = api.CheckReplacement
+	} else if status.OlderPoint {
+		record.Check = api.CheckOlderPoint
 	}
 	if c := meta.FindStatusCondition(status.Conditions, Succeeded); c != nil {
 		record.Class, record.Message = c.Reason, c.Message
@@ -321,9 +324,6 @@ type restoreSummary struct {
 	Selects []string `json:"selects,omitempty"`
 }
 
-// checkReplacement is the Check of a replacement check's record.
-const checkReplacement = "replacement"
-
 // shownRecords are the records a DataSet's status shows, oldest first: the newest shownRestores and, when they are
 // older than those, the newest restore test, the newest restore a person asked for and the newest replacement check,
 // so the status always says how each of the three last went; a restore test of each other selection than the newest
@@ -331,7 +331,7 @@ const checkReplacement = "replacement"
 func shownRecords(records []RestoreRecord) []RestoreRecord {
 	from := max(0, len(records)-shownRestores)
 	var kept []int // of the records older than the newest
-	for _, kind := range []string{"restore", "drill", checkReplacement, "drill/" + api.SelectOldest, "drill/" + api.SelectRandom} {
+	for _, kind := range []string{"restore", "drill", api.CheckReplacement, "drill/" + api.SelectOldest, "drill/" + api.SelectRandom} {
 		is := func(rec RestoreRecord) bool {
 			selections := recordSelections(rec)
 			if selection, ok := strings.CutPrefix(kind, "drill/"); ok {
@@ -358,8 +358,8 @@ func shownRecords(records []RestoreRecord) []RestoreRecord {
 }
 
 // recordSelections are what a scheduled restore test selected, itself and what it covers, where that is more than the
-// newest point; nil otherwise: a test of the newest point, a person's, a change test and a replacement check are all of
-// the plain series. Only the scheduler records a select, so covers without one say nothing.
+// newest point; nil otherwise: a test of the newest point, a person's, a change test and a replacement check select
+// nothing. Only the scheduler records a select, so covers without one say nothing.
 func recordSelections(rec RestoreRecord) []string {
 	selection, _ := rec.Schedule["select"].(string)
 	if selection == "" || recordKind(rec) != "drill" {
@@ -379,12 +379,12 @@ func recordSelections(rec RestoreRecord) []string {
 	return out
 }
 
-// recordKind is what the reader's restore series call a record: a replacement check, a restore test (`drill`) or a
-// restore a person asked for.
+// recordKind is what a record is: its Check where it has one, else a restore test (`drill`) or a restore a person
+// asked for.
 func recordKind(rec RestoreRecord) string {
 	switch {
-	case rec.Check == checkReplacement:
-		return checkReplacement
+	case rec.Check != "":
+		return rec.Check
 	case rec.Mode == api.ModeDrill:
 		return "drill"
 	}

@@ -122,7 +122,8 @@ type FinishedRestore struct {
 	Finished    *metav1.Time `json:"finished,omitempty"`
 	Phase       string       `json:"phase"`
 	Point       string       `json:"point,omitempty"`
-	// Check is "replacement" for a replacement check, which is no restore test; Class is its outcome's class, such as
+	// Check is "replacement" for a replacement check and "olderPoint" for a person's restore test of an older point,
+	// neither a restore test of the newest point; Class is its outcome's class, such as
 	// Verified or RestoredNothing, unset for a restore shown before the platform wrote it here.
 	Check string `json:"check,omitempty"`
 	Class string `json:"class,omitempty"`
@@ -215,6 +216,7 @@ type Restore struct {
 	ExportUID        string      `json:"-"`
 	RequestedPoint   string      `json:"requestedPoint,omitempty"`
 	ReplacementCheck bool        `json:"-"`
+	OlderPoint       bool        `json:"-"`
 	Namespace        string      `json:"namespace"`
 	Name             string      `json:"name"`
 	DataSet          string      `json:"dataSet"`
@@ -464,6 +466,7 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 	// the tier rule the scheduler records, which only it may write
 	r.Schedule, r.ChangeTest = who.Schedule, who.ChangeTest
 	r.ReplacementCheck = who.ReplacementCheck != nil
+	r.OlderPoint, _, _ = unstructured.NestedBool(o.Object, "status", "olderPoint")
 	r.Outcome.Status = metav1.ConditionUnknown
 	if c := meta.FindStatusCondition(st.Conditions, "Succeeded"); c != nil {
 		r.Outcome = Condition{Status: c.Status, Reason: c.Reason, Message: c.Message}

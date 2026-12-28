@@ -743,8 +743,9 @@ type DataSetExternalCopy struct {
 // replacement check.
 type DataSetRestore struct {
 	// "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen
-	// one, whose series carry type="replacement", apart from the restore tests'.
-	// +kubebuilder:validation:Enum="replacement"
+	// one, whose series carry type="replacement", apart from the restore tests'. "olderPoint" for a restore test a person
+	// asked for whose point was not the newest one at the request, which has no series.
+	// +kubebuilder:validation:Enum="replacement";"olderPoint"
 	// +optional
 	Check string `json:"check,omitempty"`
 	// Its outcome's class: Verified or RestoredNothing for a restore test that succeeded, Stopped, or the failure's

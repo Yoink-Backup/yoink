@@ -132,3 +132,13 @@ func TestATierWithoutTheNewestPointStillShowsItsFailedTest(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// A person's restore test of an older point is none of the newest point's: failing, it breaks no control.
+func TestAPersonsFailedTestOfAnOlderPointIsNotTheNewestPoints(t *testing.T) {
+	f := selecting()
+	f.Restores = []statusview.Restore{{Namespace: "shop", Name: "by-hand", DataSet: "orders", Mode: "drill", OlderPoint: true, Created: *ago(time.Minute),
+		Outcome: statusview.Condition{Status: metav1.ConditionFalse, Reason: "VerifyFailed"}}}
+	if c := control(t, f, ControlRestoreTest); c.Status != Compliant {
+		t.Fatalf("%+v", c)
+	}
+}

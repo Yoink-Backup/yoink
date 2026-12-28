@@ -459,6 +459,7 @@ coordinator writes the record into the journal and only then reports the end in 
 | --- | --- |
 | `restore`, `uid`, `namespace`, `dataSet`, `mode` | Which Restore |
 | `requestedBy` or `schedule`, `reason` | Who asked, or the tier rule, and why |
+| `check` | `replacement` for a replacement check, `olderPoint` for a person's restore test of a point that was not the newest one at the request ([reader](copier-and-age-reader.md#restores-and-restore-tests)) |
 | `tier` | The tier its times are held to: the rule's, else the data set's |
 | `started`, `finished`, `seconds` | The request, the end and the seconds between them |
 | `dataAgeSeconds` | From the point's time to the request, which is what a restore at that moment loses |

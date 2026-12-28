@@ -206,3 +206,13 @@ func TestAFirstSlotThatWaitedForItsSubjectSaysSo(t *testing.T) {
 		t.Fatalf("a waiting first slot: %+v", waiting)
 	}
 }
+
+func TestARestoreTestOfAnOlderPointSaysSo(t *testing.T) {
+	r, _, err := statusview.RestoreOf(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Restore",
+		"metadata":{"name":"old","namespace":"shop"},
+		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"drill"},
+		"status":{"phase":"Running","olderPoint":true}}`), "inner")
+	if err != nil || !r.OlderPoint {
+		t.Fatalf("%+v, %v", r, err)
+	}
+}

@@ -1,0 +1,1 @@
+- A person's restore test of a point that was not the newest one at the request no longer counts as the newest point's: it feeds no `yoink_restore_*` series and no `restoreTest` control, and its record and `status.restores` carry `check: olderPoint`.

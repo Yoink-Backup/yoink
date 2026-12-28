@@ -107,6 +107,8 @@ type restoreStatus struct {
 	// PointDataSetUID is the registration the point came from: the UID of the DataSet that took it, which is an
 	// earlier one than the Restore's when the store and its DataSet were deleted and recreated.
 	PointDataSetUID string `json:"pointDataSetUID,omitempty"`
+	// OlderPoint is set on a person's restore test of a point that was not the data set's newest one at the request.
+	OlderPoint bool `json:"olderPoint,omitempty"`
 	// FinalBackup and FinalPoint are an into's: the Backup it took of its data set and the point it sealed.
 	FinalBackup string `json:"finalBackup,omitempty"`
 	FinalPoint  string `json:"finalPoint,omitempty"`
@@ -289,10 +291,18 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	if spec.DataSetRef.Name == "" || (spec.RecoveryPointRef.ID == "") != (spec.Mode == api.ModeInto) || api.RestoreFinished(status.Phase) || restore.GetDeletionTimestamp() != nil {
 		return nil
 	}
-	// a point someone else made restores as a copy at its maker, by its procedure's own actions
-	if ds, external, err := r.externalSet(ctx, restore.GetNamespace(), spec.DataSetRef.Name); err != nil {
+	ds, external, err := r.externalSet(ctx, restore.GetNamespace(), spec.DataSetRef.Name)
+	if err != nil {
 		return err
-	} else if external {
+	}
+	// decided before anything ends the restore test, so that its record says it
+	if status.Phase == "" && personsDrill(restore, spec) {
+		if status.OlderPoint, err = r.olderPoint(ctx, restore, spec, ds, external); err != nil {
+			return err
+		}
+	}
+	// a point someone else made restores as a copy at its maker, by its procedure's own actions
+	if external {
 		return r.reconcileExternal(ctx, restore, ds, spec, status)
 	}
 	// a stop ends a restore that has no outcome yet; one whose outcome is recorded only finishes its removal below, so a

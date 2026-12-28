@@ -114,7 +114,7 @@ func recorded(r statusview.FinishedRestore, selection string) bool {
 // retained says whether a retained Restore is a restore test of the data set and the selection: what the scheduler
 // started it for and what it covers, else the newest point.
 func (j judgement) retained(r statusview.Restore, selection string) bool {
-	if r.Namespace != j.d.Namespace || r.DataSet != j.d.Name || r.Mode != api.ModeDrill || r.ReplacementCheck {
+	if r.Namespace != j.d.Namespace || r.DataSet != j.d.Name || r.Mode != api.ModeDrill || r.ReplacementCheck || r.OlderPoint {
 		return false
 	}
 	if r.Schedule == nil || r.Schedule.Select == "" {
