@@ -74,6 +74,28 @@ yoink --offline restore <namespace>/<data set> --preserved <uid> \
 The restore needs what every [restore without the cluster](restore-without-the-cluster.md) needs: a key that reads the
 bucket, the escrowed key or the restore master, and the runtime images for a replay.
 
+The first command prints each preservation's UID in the column `PRESERVATION`. The second writes the point as
+`<cluster>-<namespace>-<data set>-<run>.tar` into `<dir>`. To get a running target from it, [replay](replay-a-point.md)
+it:
+
+```shell
+yoink --offline replay <dir>/<cluster>-<namespace>-<data set>-<run>.tar --in <private dir> \
+  --catalog declarations.json --bundle <recovery bundle> --keep
+```
+
+!!! warning
+    A replay needs the binding formats, which neither the point nor its preservation holds. Keep the current
+    declarations with your recovery material, and renew them when they change:
+    `kubectl get clusterbindingformats,clusterbackupprocedures,clusterbackupruntimes -o json > declarations.json`.
+
+The age reader checks that a preserved copy is whole and locked, not that it decrypts. Prove that from time to time,
+with the escrowed key piped in from its escrow; `--verify-only` writes no plaintext:
+
+```shell
+<print the escrowed key of the zone> | yoink --offline restore <namespace>/<data set> --preserved <uid> \
+  --bucket <region>/<bucket> --region-endpoint <region>=<base URL> --identity /dev/stdin --verify-only
+```
+
 ## Declare a preservation class
 
 A platform admin declares the classes on a plan, each with a site and a store class of that site:
