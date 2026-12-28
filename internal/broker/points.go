@@ -54,7 +54,7 @@ type CatalogAnswer struct {
 }
 
 // findPoint finds the run of a data set whose manifest has the point's SHA-256, newest first: a scheduled test asks for
-// the newest point, which it then finds with one read. read is repository.ReadManifest where the broker uses the point's
+// the newest point, which it then finds with one read. read is readCompact where the broker uses the point's
 // references, and repository.ReadManifestHeader where it only answers with the manifest.
 func (s *Server) findPoint(ctx context.Context, c store.Store, d repository.DataSet, point string,
 	read func([]byte) (*repository.Manifest, error)) (repository.Backup, []byte, *repository.Manifest, error) {

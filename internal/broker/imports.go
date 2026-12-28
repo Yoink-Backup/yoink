@@ -123,7 +123,8 @@ func (s *Server) importedPoint(ctx context.Context, place ImportPlace, from, poi
 		if err != nil {
 			return importedPoint{}, err
 		}
-		b, data, m, err := s.findPoint(ctx, c, d, point, repository.ReadManifest)
+		var references []repository.Reference
+		b, data, m, err := s.findPoint(ctx, c, d, point, readCompact(&references))
 		var ref *refusal
 		if errors.As(err, &ref) && ref.status == http.StatusNotFound {
 			continue
@@ -132,7 +133,7 @@ func (s *Server) importedPoint(ctx context.Context, place ImportPlace, from, poi
 			last = err
 			continue
 		}
-		return importedPoint{dataSet: d, repo: repo, backups: c, backup: b, manifest: data, m: m}, nil
+		return importedPoint{dataSet: d, repo: repo, backups: c, backup: b, manifest: data, m: m, references: references}, nil
 	}
 	return importedPoint{}, last
 }
@@ -143,7 +144,9 @@ type importedPoint struct {
 	backups  store.Store
 	backup   repository.Backup
 	manifest []byte
-	m        *repository.Manifest
+	m        *repository.Manifest // without its References
+	// the manifest's references, compact
+	references []repository.Reference
 }
 
 // openImport opens a bucket of an import's repository with its credential: OpenImport, or the S3 endpoint the import

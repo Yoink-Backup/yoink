@@ -1,0 +1,1 @@
+- The broker needs about a third of the memory for the points it keeps to grant object reads, and allocates about half as much to read such a point in.
