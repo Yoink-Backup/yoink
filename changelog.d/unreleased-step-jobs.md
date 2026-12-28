@@ -1,0 +1,1 @@
+- Jobs that a failed Backup or Restore prepared but never released, and their per-step copies, are now removed, including those left by earlier failures.

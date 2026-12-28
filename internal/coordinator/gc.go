@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/dispatch"
 
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,7 +23,8 @@ import (
 const History = 3
 
 // CollectJournal deletes the journal's catalogs, approvals and tickets whose Backup or Restore no longer exists, and the
-// run secrets and recovery holds that are no longer in use. Kubernetes cannot garbage-collect them by owner,
+// run secrets and recovery holds that are no longer in use, and the never released step Jobs of finished runs
+// (collectUnreleased). Kubernetes cannot garbage-collect them by owner,
 // since a Backup or Restore lives in another namespace. A finished run's catalog and approvals, and the plans of its
 // steps, go as soon as it ended (collectFinished): a kept run must not keep them in the cluster's store.
 func (r *Runner) CollectJournal(ctx context.Context) error {
@@ -69,6 +71,7 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 	for _, run := range finished {
 		errs = append(errs, r.collectFinished(ctx, run))
 	}
+	errs = append(errs, r.collectUnreleased(ctx, finished))
 	leases, err := r.Kube.CoordinationV1().Leases(r.Journal).List(ctx, selector)
 	if err != nil {
 		return err
@@ -123,6 +126,36 @@ func (r *Runner) collectFinished(ctx context.Context, run finishedRun) error {
 	}
 	for _, name := range run.records {
 		errs = append(errs, ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, name, metav1.DeleteOptions{})))
+	}
+	return errors.Join(errs...)
+}
+
+// collectUnreleased removes the step Jobs of finished runs that were never released, and with each the copies it was
+// given: a run that fails between preparing a Job and releasing it leaves them suspended, and nothing releases them
+// afterwards. It goes by the Jobs rather than the runs' recorded steps, since a failed Restore records none for a
+// group it could not release. A Job that was released stays with its run.
+func (r *Runner) collectUnreleased(ctx context.Context, finished map[string]finishedRun) error {
+	jobs, err := r.Kube.BatchV1().Jobs("").List(ctx, metav1.ListOptions{LabelSelector: api.Key("run") + "," + api.Key("step")})
+	if err != nil {
+		return err
+	}
+	background := metav1.DeletePropagationBackground
+	var errs []error
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		uid := job.Labels[api.Key("run")]
+		run, ended := finished[uid]
+		owner := metav1.GetControllerOf(job)
+		if !ended || job.Namespace != run.namespace || owner == nil || string(owner.UID) != uid || !dispatch.Unreleased(job) {
+			continue
+		}
+		// the preconditions keep a Job that changed since the listing
+		err := r.Kube.BatchV1().Jobs(job.Namespace).Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &background,
+			Preconditions: &metav1.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}})
+		if err == nil {
+			err = r.releaseGranted(ctx, job.Namespace, job.Name)
+		}
+		errs = append(errs, ignoreGone(err))
 	}
 	return errors.Join(errs...)
 }
