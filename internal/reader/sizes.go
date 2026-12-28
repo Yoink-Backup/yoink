@@ -29,33 +29,29 @@ type repositorySize struct {
 
 // measure sums a repository's listing per data set: what it holds, since when, and what was written after the data
 // set's first day there, in all and within the growth window. project turns the sums into a projection.
-func measure(objects []store.Object, window time.Duration, now time.Time) map[string]repositorySize {
+func measure(written map[string]*writes, window time.Duration, now time.Time) map[string]repositorySize {
 	out := map[string]repositorySize{}
-	for _, o := range objects {
-		ds := dataSetOf(o.Key)
-		if ds == "" {
-			continue
+	for ds, w := range written {
+		var s repositorySize
+		for _, block := range w.blocks {
+			for _, o := range block {
+				s.stored = store.AddBytes(s.stored, o.size)
+				if at := o.time(); s.oldest.IsZero() || at.Before(s.oldest) {
+					s.oldest = at
+				}
+			}
 		}
-		s := out[ds]
-		s.stored = store.AddBytes(s.stored, o.Size)
-		if s.oldest.IsZero() || o.LastModified.Before(s.oldest) {
-			s.oldest = o.LastModified
+		for _, block := range w.blocks {
+			for _, o := range block {
+				if at := o.time(); !at.Before(s.oldest.Add(settle)) {
+					s.later = store.AddBytes(s.later, o.size)
+					if at.After(now.Add(-window)) {
+						s.recent = store.AddBytes(s.recent, o.size)
+					}
+				}
+			}
 		}
 		out[ds] = s
-	}
-	for _, o := range objects {
-		ds := dataSetOf(o.Key)
-		if ds == "" {
-			continue
-		}
-		s := out[ds]
-		if at := o.LastModified; !at.Before(s.oldest.Add(settle)) {
-			s.later = store.AddBytes(s.later, o.Size)
-			if at.After(now.Add(-window)) {
-				s.recent = store.AddBytes(s.recent, o.Size)
-			}
-			out[ds] = s
-		}
 	}
 	return out
 }

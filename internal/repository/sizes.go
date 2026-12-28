@@ -2,7 +2,6 @@ package repository
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
@@ -42,89 +41,5 @@ func checkBytes(check string) int64 {
 	return int64(n)
 }
 
-// Sizes are a listing's objects' sizes by key: what a point's references are looked up in. An objects repository holds
-// the most objects of any, so its listing is kept as no more than this.
+// Sizes are objects' sizes by key: what CopyState looks a point's references up in.
 type Sizes map[string]int64
-
-// SizesOf indexes a listing by key.
-func SizesOf(objects []store.Object) Sizes {
-	out := make(Sizes, len(objects))
-	for _, o := range objects {
-		out[o.Key] = o.Size
-	}
-	return out
-}
-
-// SizeIndex measures the copies of one site's points from its two listings: the points repository's and the objects
-// repository's.
-type SizeIndex struct {
-	runs    map[string]int64 // a run's directory => the bytes of its objects
-	objects map[string]int64 // <data set's prefix>objects/<id>/ => the bytes of the object's parts and record
-	listed  bool             // whether the objects repository was listed
-}
-
-// NewSizeIndex indexes a points repository's listing and its site's objects repository's (stored; nil when it was not
-// listed, which leaves a copy that references objects without a size).
-func NewSizeIndex(objects map[string]store.Object, stored Sizes) *SizeIndex {
-	x := &SizeIndex{runs: map[string]int64{}, objects: map[string]int64{}, listed: stored != nil}
-	for key, o := range objects {
-		if dir, ok := runDir(key); ok {
-			x.runs[dir] = store.AddBytes(x.runs[dir], o.Size)
-		}
-	}
-	for key, size := range stored {
-		if dir, ok := objectDir(key); ok {
-			x.objects[dir] = store.AddBytes(x.objects[dir], size)
-		}
-	}
-	return x
-}
-
-// runDir is the directory of the run a key of a points repository belongs to:
-// <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/.
-func runDir(key string) (string, bool) {
-	return cutSegments(key, 8, 3, "backups")
-}
-
-// objectDir is the directory of the stored object a key of an objects repository belongs to:
-// <cluster>/<namespace>/<data set>/objects/<id>/.
-func objectDir(key string) (string, bool) {
-	return cutSegments(key, 5, 3, "objects")
-}
-
-// cutSegments returns the first n segments of a key with their trailing slash, when the key is longer and its segment
-// at names the kind of place.
-func cutSegments(key string, n, at int, kind string) (string, bool) {
-	end, seen := 0, 0
-	for seen < n {
-		i := strings.IndexByte(key[end:], '/')
-		if i < 0 {
-			return "", false
-		}
-		if seen == at && key[end:end+i] != kind {
-			return "", false
-		}
-		end += i + 1
-		seen++
-	}
-	return key[:end], true
-}
-
-// Copy measures the copy of the manifest m in dir. ok is false when the point references objects and the site's
-// objects repository was not listed: the copy's size is then unknown, never smaller.
-func (x *SizeIndex) Copy(m *Manifest, dir string) (size CopySize, ok bool) {
-	size.Own = x.runs[dir]
-	if len(m.References) > 0 && !x.listed {
-		return CopySize{}, false
-	}
-	// by ID, which the manifest holds: a point references as many objects as the objects repository holds of it
-	seen := make(map[string]bool, len(m.References))
-	for _, id := range m.References {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		size.Referenced = store.AddBytes(size.Referenced, x.objects[m.DataSet.Prefix()+"objects/"+id+"/"])
-	}
-	return size, true
-}

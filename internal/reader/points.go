@@ -14,7 +14,14 @@ import (
 type cachedManifest struct {
 	where string // location/bucket
 	tag   string
-	value *repository.Manifest
+	value manifest
+}
+
+// manifest is what the reader keeps of a point's manifest: its references as bytes beside it, a large one's being
+// most of it.
+type manifest struct {
+	*repository.Manifest // without its references
+	refs                 []repository.Reference
 }
 
 func visibility(state string) float64 {
@@ -35,8 +42,7 @@ type pointListing struct {
 	client     store.Store
 	bucket     string
 	objects    map[string]store.Object
-	stored     repository.Sizes      // the objects repository's listing in this location; nil when it was not listed
-	sizes      *repository.SizeIndex // of the objects repository's listing, for what a point references
+	stored     map[string]*repository.ObjectIndex // the objects repository's, by data set's prefix; nil when it was not listed
 	runs       []repository.Backup
 	counts     map[string]int
 	witnessErr error
@@ -52,10 +58,10 @@ func serviceReadFailure(err error) bool {
 // manifest reads a point's manifest, from the cache when it holds the listed one. keep caches what it reads and keeps
 // it for the next poll: the manifests of the points the poll looks at, not the witnesses legacyCounts reads, which
 // are many and each as large as its point's references.
-func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheOnly, keep bool) (*repository.Manifest, error) {
+func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheOnly, keep bool) (manifest, error) {
 	key := b.Dir + repository.ManifestName
 	if s.objects[key].Size > repository.MaxManifest {
-		return nil, errors.New("manifest exceeds the supported size")
+		return manifest{}, errors.New("manifest exceeds the supported size")
 	}
 	tag := s.objects[key].ETag
 	where := s.location.Name + "/" + s.bucket
@@ -70,19 +76,20 @@ func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheO
 		return entry.value, nil
 	}
 	if cacheOnly {
-		return nil, errors.New("manifest has no matching cached content")
+		return manifest{}, errors.New("manifest has no matching cached content")
 	}
 	data, err := s.client.Get(ctx, key, "", tag, repository.MaxManifest)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errManifestRead, err)
+		return manifest{}, fmt.Errorf("%w: %w", errManifestRead, err)
 	}
-	m, err := repository.ReadManifest(data)
+	read, refs, err := repository.ReadManifestCompact(data)
 	if err != nil {
-		return nil, err
+		return manifest{}, err
 	}
-	if m.DataSet != b.DataSet || m.Run != b.Run {
-		return nil, errors.New("manifest differs from its storage path")
+	if read.DataSet != b.DataSet || read.Run != b.Run {
+		return manifest{}, errors.New("manifest differs from its storage path")
 	}
+	m := manifest{read, refs}
 	if tag != "" && keep {
 		s.reader.cache.Lock()
 		s.reader.manifests[id] = cachedManifest{where, tag, m}
@@ -111,19 +118,28 @@ func (s *pointListing) legacyCounts(ctx context.Context, cacheOnly bool) (map[st
 			}
 			continue
 		}
-		m.AddReferenceCounts(s.counts)
+		m.WithReferences(m.refs).AddReferenceCounts(s.counts)
 	}
 	return s.counts, s.witnessErr
 }
 
-func (s *pointListing) visibility(ctx context.Context, b repository.Backup, cacheOnly bool) (string, *repository.Manifest, error) {
+// references are m's against the objects repository's index.
+func (s *pointListing) references(m manifest) repository.IndexedReferences {
+	index := s.stored[m.DataSet.Prefix()]
+	if index == nil {
+		index = &repository.ObjectIndex{}
+	}
+	return repository.IndexedReferences{Refs: m.refs, Index: index}
+}
+
+func (s *pointListing) visibility(ctx context.Context, b repository.Backup, cacheOnly bool) (string, manifest, error) {
 	m, err := s.manifest(ctx, b, cacheOnly, true)
 	if err != nil {
-		return repository.CopyUnverified, nil, err
+		return repository.CopyUnverified, manifest{}, err
 	}
-	state, err := repository.CopyState(m, b.Dir, s.objects, s.stored, func() (map[string]int, error) { return s.legacyCounts(ctx, cacheOnly) })
+	state, err := repository.CopyStateOf(m.Manifest, b.Dir, s.objects, s.references(m), s.stored != nil, func() (map[string]int, error) { return s.legacyCounts(ctx, cacheOnly) })
 	if state != repository.CopyVisible {
-		return state, nil, err
+		return state, manifest{}, err
 	}
 	return state, m, nil
 }
@@ -161,8 +177,10 @@ func (s *pointListing) observe(ctx context.Context, p *bucketPoll, previous *buc
 		p.labels[key] = map[string]string{"dataset": b.DataSet.String(), "location": s.location.Name}
 		p.tiers[key] = m.Tier
 		p.logical[key] = m.LogicalBytes()
-		if size, ok := s.sizes.Copy(m, b.Dir); ok {
-			p.live[key] = size.Referenced
+		// unknown, never smaller, where a point references objects that were not listed
+		if len(m.refs) == 0 || s.stored != nil {
+			references := s.references(m)
+			_, p.live[key] = references.Index.Count(references.Refs)
 		}
 		if m.IntervalSeconds > 0 {
 			p.interval[key] = float64(m.IntervalSeconds)

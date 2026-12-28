@@ -1,0 +1,1 @@
+- The age reader no longer holds the listings of objects and records repositories, and keeps its manifests compact, so it needs much less memory on large repositories.

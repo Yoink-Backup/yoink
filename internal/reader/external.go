@@ -16,6 +16,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/placement"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Source is one External data set the reader observes itself (a DataSet's spec.source.objectPrefix): the objects
@@ -331,16 +332,18 @@ func (r *Reader) newestUnder(ctx context.Context, s Source) (time.Time, error) {
 		if err != nil {
 			return time.Time{}, err
 		}
-		objects, err := client.List(ctx, prefix)
-		if err != nil {
-			return time.Time{}, err
-		}
-		for _, o := range objects {
+		found := false
+		err = store.Walk(ctx, client, prefix, func(o store.Object) error {
+			found = true
 			if o.LastModified.After(newest) {
 				newest = o.LastModified
 			}
+			return nil
+		})
+		if err != nil {
+			return time.Time{}, err
 		}
-		if len(objects) > 0 {
+		if found {
 			break
 		}
 	}
