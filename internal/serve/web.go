@@ -24,7 +24,7 @@ func runWeb(ctx context.Context, args []string) error {
 	holders := fs.String("right-holders", "/etc/yoink-rights/holders.json", "the platform's JSON map from a right the actions need to the group that holds it (optional)")
 	listen := fs.String("listen", ":8080", "the web and status API listen address")
 	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

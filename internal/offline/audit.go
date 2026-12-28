@@ -3,7 +3,6 @@ package offline
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/strictjson"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 const auditPurpose = "application/vnd.yoink.version-lock-audit.v1+json"
@@ -117,8 +117,7 @@ func observeVersion(ctx context.Context, b *s3.Bucket, obj versionRef, scope ver
 }
 
 func (e *Env) auditVersions(ctx context.Context, args []string) error {
-	fs := flagset.New("audit-versions", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline audit-versions", flag.ContinueOnError)
 	var stores storeOptions
 	stores.flags(fs)
 	stores.dataSiteFlag(fs)
@@ -127,7 +126,10 @@ func (e *Env) auditVersions(ctx context.Context, args []string) error {
 	statement := fs.String("receipt", "", "signed lock and disposal requirements for one batch")
 	list := fs.String("objects", "", "exact site-local object versions")
 	point := fs.String("point-digest", "", "expected signed recovery point or set payload digest")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *statement == "" || *list == "" || len(keys) == 0 || stores.inventory == "" || stores.dataSite == "" || !kitDigest.MatchString(*point) {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *statement == "" || *list == "" || len(keys) == 0 || stores.inventory == "" || stores.dataSite == "" || !kitDigest.MatchString(*point) {
 		return usageError{errors.New("audit-versions needs a point digest, signed site inventory, selected site, signed audit receipt and exact versions")}
 	}
 	raw, err := dsse.Read(*statement, auditPurpose, keys)
@@ -164,7 +166,7 @@ func (e *Env) auditVersions(ctx context.Context, args []string) error {
 		return err
 	}
 	scopeDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
-	out := json.NewEncoder(e.Out)
+	out := terminal.JSON(e.Out)
 	var findings int
 	for i, obj := range objects {
 		if err := ctx.Err(); err != nil {

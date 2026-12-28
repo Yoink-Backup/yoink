@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,46 +23,19 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/help"
 	"github.com/Yoink-Backup/yoink/internal/online"
 	"github.com/Yoink-Backup/yoink/internal/shell"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
-
-// Usage lists the commands against a cluster, for cmd/yoink's usage text.
-const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   evaluate registration against live resource metadata
-  status --cluster <cluster> [--namespace <namespace>]  registered DataSets and retained Restores as JSON, including procedure enrollment
-  report --cluster <cluster> [--namespace <namespace>] [--format json|markdown]
-                                                   audit report on every registered data set's protection, control by
-                                                   control; it exits 0 when all hold, 3 when one does not, 4 when data
-                                                   is insufficient
-  backup <namespace>/<data set> --cluster <cluster> [--reason <why>]
-                                                   start the data set's backup now: a Backup of the procedure-bound data set
-  test   <namespace>/<data set> --cluster <cluster> [--reason <why>]
-                                                   start the data set's restore test now, of its newest sealed point
-  restore <namespace>/<data set> --cluster <cluster> --mode drill|beside|recover [--point <sealed-id>] --request-name <name> [--reason <why>]
-                                                   submit a named procedure restore at the exact recovery point; mode drill
-                                                   without --point tests the newest sealed point, beside needs --reason;
-                                                   recover overwrites the live store with the point: it prints what it
-                                                   overwrites and loses, and runs only with --confirm <namespace>/<data set>
-                                                   (--skip-final-point takes no final point of the store first)
-  preserve <namespace>/<data set> --cluster <cluster> --point <sealed-id> --reason <why> [--class <name>]
-                                                   keep one recovery point beyond its retention: a second, complete copy,
-                                                   locked for the preservation class's days; it prints the size and the end
-                                                   date and runs only with --confirm <namespace>/<data set>, since it cannot
-                                                   be undone; put no personal data or secrets in the reason (--another
-                                                   makes one more copy of a point preserved in the class already)
-  stop   <namespace>/<run> --cluster <cluster> [--reason <why>]
-                                                   stop a running Backup or procedure Restore: the platform ends its
-                                                   running step, removes what it made and records you as its stopper
-
-  <why> is your reason in your words, which the run shows to everyone who may read it; a restore beside or a recover
-  needs one. Run a
-  command with -h for its options.`
 
 const kubeconfigHelp = "kubeconfig (default: $YOINK_KUBE_DIR/<cluster>.yaml, else $KUBECONFIG or ~/.kube/config with the context $YOINK_KUBE_CONTEXT names with {cluster} replaced, else the context <cluster>)"
 
 // Commands are the names of the commands against a cluster.
 var Commands = []string{"status", "backup", "test", "restore", "preserve", "stop", "preview-enrollment"}
+
+var errNoCluster = errors.New("name the cluster with --cluster")
 
 // Exit codes.
 const (
@@ -92,8 +64,7 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 	if command == "preview-enrollment" {
 		return previewEnrollment(ctx, args[1:], out, errOut, connect)
 	}
-	fs := flagset.New("yoink "+command, flag.ContinueOnError)
-	fs.SetOutput(errOut)
+	fs := flagset.New(command, flag.ContinueOnError)
 	cluster := fs.String("cluster", "", "the cluster")
 	kubeconfig := fs.String("kubeconfig", "", kubeconfigHelp)
 	kubeContext := fs.String("context", "", "kubeconfig context")
@@ -102,7 +73,7 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 	var skipFinalPoint, another bool
 	var class string
 	if command != "status" {
-		fs.StringVar(&reason, "reason", "", "why you ask, in your words (up to 1024 characters); a restore beside needs one")
+		fs.StringVar(&reason, "reason", "", reasonUsage(command))
 	}
 	if command == "restore" {
 		fs.StringVar(&mode, "mode", "", "drill, beside or recover")
@@ -117,7 +88,9 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 		fs.StringVar(&confirm, "confirm", "", "the <namespace>/<data set> preserved, once you read what it costs")
 		fs.BoolVar(&another, "another", false, "make one more full copy of a point preserved in the class already")
 	}
+	var format *string
 	if command == "status" {
+		format = formatFlag(fs, formatText, formatJSON)
 		fs.Func("namespace", "limit the status to one Kubernetes namespace", func(value string) error {
 			if !statusview.ValidNamespace(value) {
 				return errors.New("expected a Kubernetes namespace")
@@ -126,13 +99,9 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 			return nil
 		})
 	}
-	fs.Usage = func() {
-		fmt.Fprintf(errOut, "usage: yoink %s --cluster <cluster> [options]\n\n%s\n\noptions:\n", command, Usage)
-		fs.PrintDefaults()
-	}
 	target, rest := positional(args[1:], "skip-final-point", "another")
-	if err := fs.Parse(rest); err != nil {
-		return ExitUsage
+	if code, done := parse(fs, rest, out, errOut); done {
+		return code
 	}
 	switch command {
 	case "preserve":
@@ -147,47 +116,74 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 		return pointRestore(ctx, fs, req, confirm, *cluster, *kubeconfig, *kubeContext, connect, out, errOut)
 	case "status":
 		if target != "" {
-			fmt.Fprintln(errOut, "yoink status applies to the cluster and takes no data set")
-			return ExitUsage
+			return misuse(errOut, command, errors.New("status applies to the cluster and takes no data set"))
 		}
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(errOut, "yoink %s takes one <namespace>/<data set>, --cluster, --kubeconfig and --context only\n", command)
-		return ExitUsage
+		return misuse(errOut, command, fmt.Errorf("unexpected argument %q", fs.Arg(0)))
 	}
-	return platform(ctx, command, target, reason, *cluster, *kubeconfig, *kubeContext, namespace, out, errOut, connect)
+	if command == "status" {
+		return status(ctx, *cluster, *kubeconfig, *kubeContext, namespace, *format, out, errOut, connect)
+	}
+	return start(ctx, command, target, reason, *cluster, *kubeconfig, *kubeContext, out, errOut, connect)
 }
 
-// platform runs the backup platform's commands against a cluster (internal/online).
-func platform(ctx context.Context, command, target, reason, cluster, kubeconfig, kubeContext, namespace string, out, errOut io.Writer, connect Connect) int {
-	if cluster == "" || (command != "status" && target == "") {
-		fmt.Fprintf(errOut, "usage: yoink %s <namespace>/<data set> --cluster <cluster>\n\n%s\n", command, Usage)
-		return ExitUsage
+// reasonUsage describes a command's --reason.
+func reasonUsage(command string) string {
+	switch command {
+	case "restore":
+		return "why you ask, in your words (up to 1024 characters); a restore beside or a recover needs one"
+	case "preserve":
+		return "why you ask, in your words (up to 256 characters), without personal data or secrets"
+	}
+	return "why you ask, in your words (up to 1024 characters)"
+}
+
+// parse parses a command's flags. The command is done, with its exit code, when the person asked for its help or the
+// arguments are wrong.
+func parse(fs *flag.FlagSet, args []string, out, errOut io.Writer) (code int, done bool) {
+	err := flagset.Parse(fs, args, out)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return ExitOK, true
+	case err != nil:
+		return misuse(errOut, fs.Name(), err), true
+	}
+	return ExitOK, false
+}
+
+// misuse reports a wrong command line.
+func misuse(errOut io.Writer, command string, problem error) int {
+	help.Misuse(errOut, command, problem)
+	return ExitUsage
+}
+
+// fail reports why a command failed.
+func fail(errOut io.Writer, err error) int {
+	terminal.Fail(errOut, err)
+	return ExitFailed
+}
+
+// start starts a data set's backup or restore test now.
+func start(ctx context.Context, command, target, reason, cluster, kubeconfig, kubeContext string, out, errOut io.Writer, connect Connect) int {
+	switch {
+	case target == "":
+		return misuse(errOut, command, errors.New("name the data set as <namespace>/<data set>"))
+	case cluster == "":
+		return misuse(errOut, command, errNoCluster)
 	}
 	env, err := connect(ctx, cluster, kubeconfig, kubeContext)
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
-	if command == "status" {
-		var view statusview.Status
-		view, err = statusview.ReadStatus(ctx, env.Dyn, cluster, namespace)
-		if err == nil {
-			err = json.NewEncoder(out).Encode(view)
-		}
-	} else {
-		kind := map[string]string{"backup": "backup", "test": "restore-test"}[command]
-		o := &online.Env{Dyn: env.Dyn, Now: env.Now}
-		var started online.Started
-		if started, err = o.StartRun(ctx, target, kind, reason); err == nil {
-			ns := strings.SplitN(target, "/", 2)[0]
-			fmt.Fprintf(out, "started %s %s/%s; stop it with yoink stop %s/%s --cluster %s\n", started.Kind, ns, started.Name, ns, started.Name, cluster)
-		}
-	}
+	kind := map[string]string{"backup": "backup", "test": "restore-test"}[command]
+	started, err := (&online.Env{Dyn: env.Dyn, Now: env.Now}).StartRun(ctx, target, kind, reason)
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
+	run := strings.SplitN(target, "/", 2)[0] + "/" + started.Name
+	terminal.Done(out, "started", " %s %s", started.Kind, run)
+	terminal.Next(out, "To stop it:", "yoink stop "+run+" --cluster "+shell.Word(cluster)+env.connectionFlags)
 	return ExitOK
 }
 
@@ -196,37 +192,46 @@ func platform(ctx context.Context, command, target, reason, cluster, kubeconfig,
 func preserveCommand(ctx context.Context, fs *flag.FlagSet, req online.PreserveRequest, confirm, cluster, kubeconfig, kubeContext string, connect Connect, out, errOut io.Writer) int {
 	err := req.Validate()
 	if err == nil && (fs.NArg() != 0 || cluster == "") {
-		err = errors.New("yoink preserve takes one <namespace>/<data set> and --cluster")
+		err = errors.New("preserve takes one <namespace>/<data set> and --cluster")
 	}
 	if err != nil {
-		fmt.Fprintln(errOut, err)
-		return ExitUsage
+		return misuse(errOut, fs.Name(), err)
 	}
 	env, err := connect(ctx, cluster, kubeconfig, kubeContext)
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
 	plan, err := online.PlanPreserve(ctx, env.Dyn, req, env.Now())
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
-	fmt.Fprint(out, plan.Text())
+	printPlan(out, plan.Text())
 	dataSet := req.Namespace + "/" + req.DataSet
 	if confirm != dataSet {
-		fmt.Fprintf(out, "Nothing was requested. To preserve, run the command again with --confirm %s\n", dataSet)
+		notConfirmed(out, "preserve", dataSet)
 		return ExitUsage
 	}
 	name, uid, err := plan.Create(ctx, env.Dyn)
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
-	fmt.Fprintf(out, "Preservation %s/%s requested. It is kept only once its phase is Preserved: kubectl%s -n %s get preservation %s\n",
-		req.Namespace, name, env.connectionFlags, req.Namespace, name)
-	fmt.Fprintf(out, "Without the cluster, it restores with yoink --offline restore %s --preserved %s\n", dataSet, uid)
+	terminal.Done(out, "requested", " Preservation %s/%s; the point is kept only once its phase is Preserved", req.Namespace, name)
+	terminal.Next(out, "To read its phase:", fmt.Sprintf("kubectl%s -n %s get preservation %s", env.connectionFlags, req.Namespace, name))
+	terminal.Next(out, "To restore it without the cluster:", fmt.Sprintf("yoink --offline restore %s --preserved %s", dataSet, uid))
 	return ExitOK
+}
+
+// printPlan shows what a command does once the person confirms it, its first line as the warning it is.
+func printPlan(out io.Writer, text string) {
+	first, rest, _ := strings.Cut(text, "\n")
+	terminal.Prose(out, terminal.Caution, first+"\n")
+	terminal.Prose(out, terminal.Plain, rest)
+}
+
+// notConfirmed says that a plan was only shown, and what confirms it.
+func notConfirmed(out io.Writer, what, dataSet string) {
+	fmt.Fprintf(out, "\n%s To %s, run the command again with %s\n", terminal.For(out).Paint(terminal.Heading, "Nothing was requested."),
+		what, terminal.For(out).Paint(terminal.Command, "--confirm "+dataSet))
 }
 
 // stopCommand stops a running Backup or procedure Restore with the person's sign-in (online.StopRun).
@@ -241,20 +246,17 @@ func stopCommand(ctx context.Context, fs *flag.FlagSet, target, reason, cluster,
 	})
 	namespace, run, ok := strings.Cut(target, "/")
 	if invalid != "" || fs.NArg() != 0 || cluster == "" || !ok || namespace == "" || run == "" {
-		fmt.Fprintln(errOut, "usage: yoink stop <namespace>/<run> --cluster <cluster> [--reason <why>], with optional --kubeconfig and --context")
-		return ExitUsage
+		return misuse(errOut, fs.Name(), errors.New("stop takes one <namespace>/<run> and --cluster"))
 	}
 	env, err := connect(ctx, cluster, kubeconfig, kubeContext)
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
 	kind, err := online.StopRun(ctx, env.Dyn, namespace, run, reason)
 	if err != nil {
-		fmt.Fprintf(errOut, "yoink: %v\n", err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
-	fmt.Fprintf(out, "asked the platform to stop %s %s/%s; it ends the running step at its next pass\n", kind, namespace, run)
+	terminal.Done(out, "asked", " the platform to stop %s %s/%s; it ends the running step at its next pass", kind, namespace, run)
 	return ExitOK
 }
 
@@ -272,32 +274,32 @@ func pointRestore(ctx context.Context, fs *flag.FlagSet, req online.PointRequest
 		}
 	})
 	if invalid != "" || fs.NArg() != 0 || cluster == "" {
-		fmt.Fprintln(errOut, "a point restore takes a DataSet, --cluster, --request-name, --mode drill|beside|recover and --point (a restore test may leave it out for the newest sealed point), with optional --reason, --kubeconfig and --context; a recover also takes --confirm and --skip-final-point")
-		return ExitUsage
+		problem := errors.New("restore takes one <namespace>/<data set>, --cluster, --request-name, --mode drill|beside|recover and --point, which a drill may leave out for the newest sealed point")
+		if invalid != "" {
+			problem = fmt.Errorf("--%s belongs to --mode recover only", invalid)
+		}
+		return misuse(errOut, fs.Name(), problem)
 	}
 	if err := req.Validate(); err != nil {
-		fmt.Fprintln(errOut, err)
-		return ExitUsage
+		return misuse(errOut, fs.Name(), err)
 	}
 	env, err := connect(ctx, cluster, kubeconfig, kubeContext)
 	if err != nil {
-		fmt.Fprintln(errOut, err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
 	if req.Mode == api.ModeRecover {
 		plan, err := online.PlanRecover(ctx, env.Core, env.Dyn, req.Namespace, req.DataSet, req.Point, !req.SkipFinalPoint)
 		if err != nil {
-			fmt.Fprintln(errOut, err)
+			terminal.Fail(errOut, err)
 			return ExitFailed
 		}
 		return recoverRestore(ctx, env, req, plan, confirm, cluster, out, errOut)
 	}
 	name, err := req.Create(ctx, env.Dyn)
 	if err != nil {
-		fmt.Fprintln(errOut, err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
-	fmt.Fprintf(out, "Restore %s/%s requested at recovery point %s\n", req.Namespace, name, req.Point)
+	terminal.Done(out, "requested", " Restore %s/%s at recovery point %s", req.Namespace, name, req.Point)
 	return ExitOK
 }
 
@@ -405,68 +407,66 @@ const stopTimeout = 10 * time.Minute
 // partial restore, and says how to start them anyway or roll back to the final point. Run again with the same request
 // name, it waits for that Restore instead of making another.
 func recoverRestore(ctx context.Context, env *Connection, req online.PointRequest, plan online.RecoverPlan, confirm, cluster string, out, errOut io.Writer) int {
-	fmt.Fprint(out, plan.Text())
+	printPlan(out, plan.Text())
 	if confirm != plan.DataSet {
-		fmt.Fprintf(out, "Nothing was requested. To recover, run the command again with --confirm %s\n", plan.DataSet)
+		notConfirmed(out, "recover", plan.DataSet)
 		return ExitUsage
 	}
 	restores := env.Dyn.Resource(api.Restores).Namespace(req.Namespace)
 	if _, err := restores.Get(ctx, req.Name, metav1.GetOptions{}); err == nil {
 		fmt.Fprintf(out, "Restore %s/%s exists already; waiting for its end\n", req.Namespace, req.Name)
 	} else if !apierrors.IsNotFound(err) {
-		fmt.Fprintln(errOut, err)
-		return ExitFailed
+		return fail(errOut, err)
 	} else {
 		if len(plan.Running) > 0 {
 			if err := online.StopWorkloads(ctx, env.Core, req.Namespace, plan.Running, stopTimeout); err != nil {
-				fmt.Fprintln(errOut, err)
+				terminal.Fail(errOut, err)
 				fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
 				return ExitFailed
 			}
-			fmt.Fprintf(out, "stopped %s\n", workloadNames(plan.Running))
+			terminal.Done(out, "stopped", " %s", workloadNames(plan.Running))
 		}
 		req.Stopped = plan.Running
 		if _, createErr := req.Create(ctx, env.Dyn); createErr != nil {
-			fmt.Fprintln(errOut, createErr)
+			terminal.Fail(errOut, createErr)
 			if apierrors.IsInvalid(createErr) || apierrors.IsForbidden(createErr) || apierrors.IsUnauthorized(createErr) || apierrors.IsBadRequest(createErr) {
 				// The API rejected the request before it was stored.
 				if err := online.StartWorkloads(ctx, env.Core, req.Namespace, plan.Running); err != nil {
-					fmt.Fprintln(errOut, err)
+					terminal.Fail(errOut, err)
 					fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
 				}
 				return ExitFailed
 			}
 			// A lost response can leave the coordinator writing into the subject.
 			if _, err := restores.Get(ctx, req.Name, metav1.GetOptions{}); err != nil {
-				fmt.Fprintf(errOut, "Could not confirm whether Restore %s/%s was created: %v. Check the Restore and retry with the same --request-name. Keep writers stopped while its outcome is unknown.\n", req.Namespace, req.Name, err)
+				terminal.Prose(errOut, terminal.Caution, fmt.Sprintf("Could not confirm whether Restore %s/%s was created: %v. Check the Restore and retry with the same --request-name. Keep writers stopped while its outcome is unknown.\n", req.Namespace, req.Name, err))
 				if len(plan.Running) > 0 {
 					fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
 				}
 				return ExitFailed
 			}
 		}
-		fmt.Fprintf(out, "Restore %s/%s requested at recovery point %s\n", req.Namespace, req.Name, req.Point)
+		terminal.Done(out, "requested", " Restore %s/%s at recovery point %s", req.Namespace, req.Name, req.Point)
 	}
 	end, err := req.WaitRestore(ctx, env.Dyn, func(message string) { fmt.Fprintln(out, "  "+message) })
 	if err != nil {
-		fmt.Fprintln(errOut, err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
 	if end.Phase == api.Succeeded {
 		if err := online.StartWorkloads(ctx, env.Core, req.Namespace, end.Stopped); err != nil {
-			fmt.Fprintln(errOut, err)
+			terminal.Fail(errOut, err)
 			fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, end.Stopped))
 			return ExitFailed
 		}
 		if len(end.Stopped) > 0 {
-			fmt.Fprintf(out, "started %s again\n", workloadNames(end.Stopped))
+			terminal.Done(out, "started", " %s again", workloadNames(end.Stopped))
 		}
-		fmt.Fprintf(out, "Recovered: %s\n", end.Message)
+		terminal.Done(out, "Recovered:", " %s", end.Message)
 		return ExitOK
 	}
-	fmt.Fprintf(errOut, "The recover %s: %s\n", strings.ToLower(end.Phase), end.Message)
+	terminal.Fail(errOut, fmt.Errorf("the recover %s: %s", strings.ToLower(end.Phase), end.Message))
 	if len(end.Stopped) > 0 {
-		fmt.Fprintf(errOut, "%s stay stopped: the store may hold a partial restore, and nothing starts writing onto it by itself.\n", workloadNames(end.Stopped))
+		terminal.Prose(errOut, terminal.Caution, workloadNames(end.Stopped)+" stay stopped: the store may hold a partial restore, and nothing starts writing onto it by itself.\n")
 		fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, end.Stopped))
 	}
 	if end.FinalPoint != "" {

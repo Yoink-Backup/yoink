@@ -100,7 +100,7 @@ func TestStatusListsTheNewestBackupOfEachDataSetPerBucket(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(f.out.String()), "\n")
 	if len(lines) != 3 || !strings.Contains(lines[1], "web-app/web-app-postgresql") || !strings.Contains(lines[1], "region-a") ||
-		!strings.Contains(lines[2], "region-b") || !strings.Contains(lines[1], "2026-11-24T04:00:00Z") || !strings.Contains(lines[1], "6h0m0s") {
+		!strings.Contains(lines[2], "region-b") || !strings.Contains(lines[1], "2026-11-24T04:00:00Z") || !strings.Contains(lines[1], " 6h ") {
 		t.Fatalf("%s", f.out)
 	}
 	if strings.Contains(f.out.String()+f.errOut.String(), "one-day") {

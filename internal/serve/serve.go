@@ -36,6 +36,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 	"github.com/Yoink-Backup/yoink/internal/validate"
 	"github.com/Yoink-Backup/yoink/internal/web"
 	"github.com/Yoink-Backup/yoink/internal/worker"
@@ -82,42 +83,21 @@ func followsPlacement(path, render string) error {
 	return copier.Check(pl, io.Discard)
 }
 
-// Usage lists them.
-const Usage = `  broker     [options]                      the broker: grants for the coordinator's seal and fetch Jobs
-  worker     seal|fetch|stream|serve [options] a seal or fetch Job of the coordinator in the data's namespace, or its
-                                               stream server beside a capture's or a restore's steps
-  freeze-capture [options]                  save the registered source and capture and recovery declarations
-  prepare-step [options]                    prepare a native step from a pinned catalog and request
-  coordinator --cluster <name> --journal <ns> --image <ref> --isolation-probe <name>=<host>:<port>   schedule and run registered capture procedures
-  procedure-dispatch [options]              issue one ticket and release its approved suspended native Job
-  procedure-claim [options]                 claim one authorized Kubernetes step from its trusted init container
-  materialize-runtime [options]             stage the approved runtime from its ordered registry and retained sources
-  bundle --cluster <name> --bucket <region>/<bucket> ... --stage-in <dir>   publish the cluster's recovery bundle: every
-             runtime image its procedures declare and this program, for a restore without registry, forge or cluster
-  procedure-step --digest <sha256>          run a frozen native step inside its isolated tool container
-  procedure-done                            end a step Pod whose init containers ran its steps
-  isolation-check --endpoint <name>=<host:port> [options]   prove from inside a restore test's target that it reaches nothing
-  install    <path>                         copy this program to <path>, for an engine's image
-  seed-path  <from> <to>                    copy a directory of a step's image into its writable directory of that path
-  restore-admission [options]               validate isolated procedure restore requests as the API caller
-  enrollment --cluster <name>               register subjects selected by backup enrollment policies
-  copier     --config <file>                write every copy of each point that its tier's plan names
-  reader     --config <file>                serve each data set's newest backup per site and each object's lock check
-  web        --cluster <name> --region <r> --remote-region <r>   show this cluster's backup status
-  api        --bucket <log bucket> --cluster <name> --points <region>=<bucket> [options]   serve the kept step logs and the
-             recovery points as the aggregated API archive.yoink-backup.org`
-
 type list []string
 
 func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
-// Main runs one in-cluster command and returns its exit code.
+// Main runs one in-cluster command and returns its exit code: 0 also when it was asked for its help.
 func Main(ctx context.Context, args []string, stderr io.Writer, version string) int {
+	// a cluster's log shipper reads JSON, a person at a terminal reads text
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	if terminal.Interactive(stderr) {
+		log = slog.New(slog.NewTextHandler(stderr, nil))
+	}
 	err := run(ctx, args, stderr, log, version)
 	if errors.Is(err, flag.ErrHelp) {
-		return 2
+		return 0
 	}
 	if err != nil {
 		log.Error(args[0]+" failed", "error", err.Error())
@@ -269,7 +249,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	pathStyle := fs.Bool("path-style", false, "s3: address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
 	accountKey := fs.Bool("account-key", false, "azureBlob: the writer's key is the storage account's key, which controls the whole account, instead of a client identity")
 	addresses := s3.AddressFlags(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return c, nil, serving, err
 	}
 	if c.Site == "" {
@@ -400,7 +380,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	records := fs.String("records", "", "a capture's stream server's and its seal's directory of what the streams stored")
 	compression := fs.String("compression", "", "a capture's stream server's compression of the chunks, as JSON (repository.Compression)")
 	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many chunks a seal stores at once")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := flagset.Parse(fs, args[1:], os.Stdout); err != nil {
 		return err
 	}
 	if *dataSet == "" {

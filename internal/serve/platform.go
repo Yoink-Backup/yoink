@@ -67,7 +67,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	copies := fs.Int("copy-workers", copier.DefaultCopyWorkers, "how many stored objects the copier streams into their copies at once; each holds a transfer buffer only")
 	tolerance := fs.Duration("tolerance", config.LockTolerance, "how much earlier than its write time plus the class's days a preserved object's lock may end")
 	check := fs.String("check-placement", "", "a dry run: read the placement from this file of the cluster's rendered manifests instead of the API server, print the planned work per site and write nothing; it fails when a plan cannot be followed")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -168,7 +168,7 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 	every := fs.Duration("every", 5*time.Minute, "how often to poll")
 	tolerance := fs.Duration("tolerance", config.LockTolerance, "how far a lock may lie from its write time plus the store's days")
 	listen := fs.String("listen", ":9090", "the metrics' address")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

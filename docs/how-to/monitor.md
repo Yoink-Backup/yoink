@@ -17,7 +17,7 @@ Look where the question is answered:
 
 | Where | What |
 | --- | --- |
-| `yoink status --cluster <cluster> [--namespace <ns>]` | JSON inventory of DataSets and retained Restores |
+| `yoink status --cluster <cluster> [--namespace <ns>]` | Inventory of DataSets and retained Restores, as JSON in a pipe or with `--format json` |
 | `kubectl get backups,restores -n <namespace>` | Runs with their phase |
 | The console (`yoink web`), **Runs** | Every backup, restore test and restore, why it started, its steps and their logs |
 | The console, **Data sets** and a data set's page | What each data set, namespace and cluster stores per site and repository, and its storage quotas with the one that binds |

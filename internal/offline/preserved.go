@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 // A preservation lies below <cluster>/<namespace>/<uid>/ of its class's bucket, its points and the objects they
@@ -40,7 +41,7 @@ func (e *Env) preservedSites(ctx context.Context, locations []site, cluster, nam
 	for _, l := range locations {
 		prefixes, err := preservationsIn(ctx, l)
 		if err != nil {
-			fmt.Fprintf(e.Err, "warning: could not list %s: %v\n", l, err)
+			terminal.Warn(e.Err, "could not list %s: %v", l, err)
 			unlisted = append(unlisted, err)
 			continue
 		}
@@ -64,33 +65,33 @@ func (e *Env) preservedSites(ctx context.Context, locations []site, cluster, nam
 
 // preservationStatus prints what preservation buckets hold, one line per preservation.
 func (e *Env) preservationStatus(ctx context.Context, locations []site) error {
-	w := tabwriter.NewWriter(e.Out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PRESERVATION\tCLUSTER\tDATA SET\tRUN\tREGION\tBUCKET\tREQUESTED\tBY\tPOINT COMPLETE\tREASON")
+	table := terminal.Table{Header: []string{"PRESERVATION", "CLUSTER", "DATA SET", "RUN", "REGION", "BUCKET", "REQUESTED", "BY", "POINT COMPLETE", "REASON"}}
 	failed := 0
 	for _, l := range locations {
 		prefixes, err := preservationsIn(ctx, l)
 		if err != nil {
-			fmt.Fprintf(e.Err, "yoink: %s: %v\n", l, err)
+			terminal.Fail(e.Err, fmt.Errorf("%s: %v", l, err))
 			failed++
 			continue
 		}
 		for _, prefix := range prefixes {
 			record, complete, err := readPreservation(ctx, store.Below(l.repo, prefix))
 			if err != nil {
-				fmt.Fprintf(e.Err, "yoink: %s: %s: %v\n", l, prefix, err)
+				terminal.Fail(e.Err, fmt.Errorf("%s: %s: %v", l, prefix, err))
 				failed++
 				continue
 			}
-			has := "no"
+			has := terminal.Cell{Text: "no", Tone: terminal.Caution}
 			if complete {
-				has = "yes"
+				has = terminal.Cell{Text: "yes", Tone: terminal.Good}
 			}
 			// the record's words are printed quoted, so that none moves the terminal or forges a line
-			fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%q\t%s\t%q\n", record.UID, record.Cluster, record.Namespace, record.DataSet,
-				record.Run, l.region, l.bucket, record.Created.Format(time.RFC3339), record.RequestedBy, has, record.Reason)
+			row := terminal.Cells(record.UID, record.Cluster, record.Namespace+"/"+record.DataSet, record.Run, l.region, l.bucket,
+				record.Created.Format(time.RFC3339), strconv.Quote(record.RequestedBy))
+			table.Add(append(row, has, terminal.Cell{Text: strconv.Quote(record.Reason)})...)
 		}
 	}
-	if err := w.Flush(); err != nil {
+	if err := table.Write(e.Out); err != nil {
 		return err
 	}
 	if failed > 0 {

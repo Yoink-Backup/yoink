@@ -2,7 +2,10 @@ package replay
 
 import (
 	"context"
+	"io"
 	"net"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,4 +88,21 @@ func answering(t *testing.T) net.Listener {
 		}
 	}()
 	return l
+}
+
+// A wrong option of the gate says so on standard error, which its Pod's log keeps.
+func TestTheIsolationGateNamesAWrongOption(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = write
+	code := EngineIsolated([]string{"--nonsense"})
+	os.Stderr = previous
+	write.Close()
+	said, err := io.ReadAll(read)
+	if err != nil || code != 2 || !strings.Contains(string(said), "not defined: -nonsense") {
+		t.Errorf("exit %d, %q, %v", code, said, err)
+	}
 }

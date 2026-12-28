@@ -17,6 +17,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/retention"
 	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/strictjson"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 type policyResource struct {
@@ -86,8 +87,7 @@ func readPolicyInput(path string, limit int64) ([]byte, error) {
 }
 
 func (e *Env) planRetention(args []string) error {
-	fs := flagset.New("plan-retention", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline plan-retention", flag.ContinueOnError)
 	catalogPath := fs.String("catalog", "", "Kubernetes List of exported tier, plan and strategy resources")
 	tierName := fs.String("tier", "", "administrator's BackupTier name")
 	journalPath := fs.String("journal", "", "one DataSet's sealed-point journal")
@@ -95,7 +95,10 @@ func (e *Env) planRetention(args []string) error {
 	uid := fs.String("dataset-uid", "", "expected DataSet UID")
 	stamp := fs.String("cutoff", "", "policy evaluation cutoff, RFC3339")
 	name, rest := positional(fs, args)
-	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 || name == "" || *catalogPath == "" || *tierName == "" || *journalPath == "" || *uid == "" || *cluster == "" {
+	if err := e.parse(fs, rest); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || name == "" || *catalogPath == "" || *tierName == "" || *journalPath == "" || *uid == "" || *cluster == "" {
 		return usageError{errors.New("plan-retention needs a scoped DataSet, tier, catalog, seal journal and cutoff")}
 	}
 	cutoff, err := time.Parse(time.RFC3339Nano, *stamp)
@@ -181,7 +184,7 @@ func (e *Env) planRetention(args []string) error {
 		JournalDigest string             `json:"journalSHA256"`
 		Placements    []placement        `json:"placements"`
 	}{journal.DataSet, journal.UID, cutoff.UTC(), *tierName, tier.Plan, tier.Strategy, fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), fmt.Sprintf("sha256:%x", sha256.Sum256(ledger)), rows}
-	if err := json.NewEncoder(e.Out).Encode(result); err != nil {
+	if err := terminal.JSON(e.Out).Encode(result); err != nil {
 		return err
 	}
 	if conflicts != 0 {

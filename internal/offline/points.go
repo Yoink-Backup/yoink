@@ -11,6 +11,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/release"
 	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 // pointCopy is a run's copy at a site.
@@ -40,7 +41,7 @@ func (e *Env) selectCopies(ctx context.Context, locations []site, namespace, nam
 		if cluster == "" {
 			return nil, errors.New("partial catalog: name the DataSet's cluster with --cluster")
 		}
-		fmt.Fprintln(e.Err, "warning: partial catalog; freshness and copy coverage cannot be confirmed at every site")
+		terminal.Warn(e.Err, "partial catalog; freshness and copy coverage cannot be confirmed at every site")
 	}
 	var copies []pointCopy
 	var latest time.Time
@@ -77,7 +78,7 @@ func (e *Env) listCopies(ctx context.Context, locations []site, namespace, name,
 			if ctx.Err() != nil {
 				return nil, 0, ctx.Err()
 			}
-			fmt.Fprintf(e.Err, "warning: could not list %s: %v\n", loc, err)
+			terminal.Warn(e.Err, "could not list %s: %v", loc, err)
 			failed++
 			continue
 		}
@@ -116,7 +117,7 @@ func (e *Env) readPoint(ctx context.Context, copies []pointCopy) (selectedPoint,
 				return point, ctx.Err()
 			}
 			lastErr = err
-			fmt.Fprintf(e.Err, "warning: unreadable manifest for %s at %s: %v\n", c.backup.Dir, c.location, err)
+			terminal.Warn(e.Err, "unreadable manifest for %s at %s: %v", c.backup.Dir, c.location, err)
 			continue
 		}
 		if point.manifest != nil && !bytes.Equal(point.data, data) {
@@ -132,7 +133,7 @@ func (e *Env) readPoint(ctx context.Context, copies []pointCopy) (selectedPoint,
 		return point, fmt.Errorf("no readable manifest for %s: %w", copies[0].backup.Dir, lastErr)
 	}
 	if advice := release.FormatAdvice(point.manifest.Format); advice != "" {
-		fmt.Fprintln(e.Err, "warning: "+advice)
+		terminal.Warn(e.Err, "%s", advice)
 	}
 	return point, nil
 }

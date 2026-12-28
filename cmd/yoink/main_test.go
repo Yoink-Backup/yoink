@@ -76,7 +76,7 @@ func TestUsageErrors(t *testing.T) {
 			t.Errorf("%v exits %d, want %d", args, code, exitUsage)
 		}
 	}
-	if code, out, _ := execute(t, "0.1.0", "help"); code != 0 || !strings.Contains(out, "usage:") {
+	if code, out, _ := execute(t, "0.1.0", "help"); code != 0 || !strings.Contains(out, "Usage\n") {
 		t.Errorf("help: %d %q", code, out)
 	}
 }
@@ -102,7 +102,7 @@ func TestTheArchiveAPIServerIsTheCommandAPI(t *testing.T) {
 	if !slices.Contains(serve.Commands, "api") {
 		t.Fatalf("api is no in-cluster command: %v", serve.Commands)
 	}
-	if _, out, _ := execute(t, "0.1.0", "help"); !strings.Contains(out, "\n  api ") {
+	if _, out, _ := execute(t, "0.1.0", "help", "in-cluster"); !strings.Contains(out, "\n  api ") {
 		t.Errorf("the usage names no api: %q", out)
 	}
 	if code, _, errs := execute(t, "0.1.0", "api"); code != exitFailed || !strings.Contains(errs, "needs --bucket") {

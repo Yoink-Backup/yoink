@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"net/http"
+	"os"
 	"time"
 
 	"k8s.io/client-go/dynamic"
@@ -26,7 +27,7 @@ func runRestoreAdmission(ctx context.Context, args []string) error {
 	cert := fs.String("cert", "", "mounted webhook TLS certificate")
 	key := fs.String("key", "", "mounted webhook TLS private key")
 	scheduler := fs.String("scheduler", "", "the coordinator's user name, which may request the tiers' restore tests")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *cluster == "" || *cert == "" || *key == "" {

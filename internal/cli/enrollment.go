@@ -16,6 +16,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 func readEnrollmentProposal(path string) (*unstructured.Unstructured, error) {
@@ -50,21 +51,26 @@ func readEnrollmentProposal(path string) (*unstructured.Unstructured, error) {
 
 func previewEnrollment(ctx context.Context, args []string, out, errOut io.Writer, connect Connect) int {
 	fs := flagset.New("preview-enrollment", flag.ContinueOnError)
-	fs.SetOutput(errOut)
 	cluster := fs.String("cluster", "", "installation identity")
 	kubeconfig := fs.String("kubeconfig", "", "operator kubeconfig")
 	kubeContext := fs.String("context", "", "Kubernetes context")
 	policy := fs.String("policy", "", "optional proposed BackupEnrollmentPolicy YAML or JSON")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *cluster == "" {
-		fmt.Fprintln(errOut, "preview-enrollment requires --cluster and optionally --policy")
-		return ExitUsage
+	format := formatFlag(fs, formatText, formatJSON)
+	if code, done := parse(fs, args, out, errOut); done {
+		return code
+	}
+	switch {
+	case *cluster == "":
+		return misuse(errOut, fs.Name(), errNoCluster)
+	case fs.NArg() != 0:
+		return misuse(errOut, fs.Name(), fmt.Errorf("unexpected argument %q", fs.Arg(0)))
 	}
 	var proposal *unstructured.Unstructured
 	if *policy != "" {
 		var err error
 		proposal, err = readEnrollmentProposal(*policy)
 		if err != nil {
-			fmt.Fprintln(errOut, err)
+			terminal.Fail(errOut, fmt.Errorf("--policy %s: %w", *policy, err))
 			return ExitUsage
 		}
 	}
@@ -73,13 +79,16 @@ func previewEnrollment(ctx context.Context, args []string, out, errOut io.Writer
 		controller := enrollment.Controller{Cluster: *cluster, Discovery: env.Core.Discovery(), Metadata: env.Meta, Platform: env.Dyn}
 		var report enrollment.PreviewReport
 		report, err = controller.Preview(ctx, proposal)
-		if err == nil {
-			err = json.NewEncoder(out).Encode(report)
+		switch {
+		case err != nil:
+		case chosenFormat(*format, out) == formatText:
+			_, err = io.WriteString(out, enrollmentText(report, terminal.For(out)))
+		default:
+			err = terminal.JSON(out).Encode(report)
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(errOut, err)
-		return ExitFailed
+		return fail(errOut, err)
 	}
 	return ExitOK
 }

@@ -28,7 +28,7 @@ func materializeRuntime(ctx context.Context, args []string, out, diagnostics io.
 	timeout := fs.Duration("source-timeout", 10*time.Minute, "maximum time to acquire and verify one source")
 	var media list
 	fs.Var(&media, "bundle", "retained OCI layout (repeatable in fallback order)")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *file == "" || *pin == "" || *parent == "" {

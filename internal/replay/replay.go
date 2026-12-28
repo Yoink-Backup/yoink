@@ -34,6 +34,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/stream"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 // Options are a replay's inputs.
@@ -695,10 +696,10 @@ func (r *run) step(ctx context.Context, phase string, index int, request map[str
 	rec.Outputs = result.Outputs
 	r.report.Steps = append(r.report.Steps, rec)
 	if err != nil {
-		fmt.Fprintf(r.o.Out, "%s failed: %v\n", label, err)
+		fmt.Fprintf(r.o.Out, "%s %s: %v\n", label, terminal.For(r.o.Out).Paint(terminal.Bad, "failed"), err)
 		return result, fmt.Errorf("%s: %w", label, err)
 	}
-	fmt.Fprintf(r.o.Out, "%s succeeded in %s\n", label, finished.Sub(started).Round(time.Millisecond))
+	fmt.Fprintf(r.o.Out, "%s %s in %s\n", label, terminal.For(r.o.Out).Paint(terminal.Good, "succeeded"), finished.Sub(started).Round(time.Millisecond))
 	return result, nil
 }
 
