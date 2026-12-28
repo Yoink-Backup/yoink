@@ -266,6 +266,24 @@ type tierRule struct {
 	Rule   int
 	Every  string
 	Select string
+	Covers coveredTests
+}
+
+// coveredTests are the other selections a restore test stands for (api.RunSchedule's Covers), as JSON: a procedureSpec
+// stays comparable, and an update cannot change them unseen.
+type coveredTests string
+
+func (c *coveredTests) UnmarshalJSON(raw []byte) error {
+	var tests []api.CoveredTest
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&tests); err != nil || len(tests) == 0 {
+		*c = ""
+		return err
+	}
+	canonical, err := json.Marshal(tests)
+	*c = coveredTests(canonical)
+	return err
 }
 
 // maxReason is the longest reason a person gives, as the CRD declares it.
