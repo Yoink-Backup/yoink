@@ -2,6 +2,8 @@ package coordinator
 
 import (
 	"cmp"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,10 +12,15 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 
+	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/client-go/kubernetes/fake"
+	kt "k8s.io/client-go/testing"
 )
 
 // noRoom is the scheduler's word for a Pod that fits no node.
@@ -80,12 +87,111 @@ func avoids(nodes *core.NodeSelector, node string) bool {
 	}
 	for _, term := range nodes.NodeSelectorTerms {
 		if !slices.ContainsFunc(term.MatchFields, func(r core.NodeSelectorRequirement) bool {
-			return r.Key == "metadata.name" && r.Operator == core.NodeSelectorOpNotIn && slices.Contains(r.Values, node)
+			return r.Key == "metadata.name" && r.Operator == core.NodeSelectorOpNotIn && slices.Equal(r.Values, []string{node})
 		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// invalidNodeFields is the API server's rule for a node selector's matchFields, which the fake client does not check: a
+// requirement with In or NotIn names exactly one value.
+func invalidNodeFields(nodes *core.NodeSelector) field.ErrorList {
+	var errs field.ErrorList
+	if nodes == nil {
+		return errs
+	}
+	for i, term := range nodes.NodeSelectorTerms {
+		for j, r := range term.MatchFields {
+			if (r.Operator == core.NodeSelectorOpIn || r.Operator == core.NodeSelectorOpNotIn) && len(r.Values) != 1 {
+				errs = append(errs, field.Required(field.NewPath("spec", "template", "spec", "affinity", "nodeAffinity",
+					"requiredDuringSchedulingIgnoredDuringExecution", "nodeSelectorTerms").Index(i).Child("matchFields").Index(j).Child("values"),
+					"must be only one value when `operator` is 'In' or 'NotIn' for node field selector"))
+			}
+		}
+	}
+	return errs
+}
+
+// refuseInvalidNodeFields makes the fake client refuse a Job whose required node selector the API server refuses.
+func refuseInvalidNodeFields(kube *fake.Clientset) {
+	kube.PrependReactor("create", "jobs", func(a kt.Action) (bool, kruntime.Object, error) {
+		job := a.(kt.CreateAction).GetObject().(*batch.Job)
+		affinity := job.Spec.Template.Spec.Affinity
+		if affinity == nil || affinity.NodeAffinity == nil {
+			return false, nil, nil
+		}
+		if errs := invalidNodeFields(affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution); len(errs) > 0 {
+			return true, nil, apierrors.NewInvalid(batch.SchemeGroupVersion.WithKind("Job").GroupKind(), job.Name, errs)
+		}
+		return false, nil, nil
+	})
+}
+
+// A Pod keeps off every avoided node within every term of its required nodes, in a selector the API server accepts.
+func TestAvoidingSeveralNodesKeepsTheSelectorValid(t *testing.T) {
+	zone := func(name string) []core.NodeSelectorRequirement {
+		return []core.NodeSelectorRequirement{{Key: core.LabelTopologyZone, Operator: core.NodeSelectorOpIn, Values: []string{name}}}
+	}
+	volumes := &core.NodeSelector{NodeSelectorTerms: []core.NodeSelectorTerm{
+		{MatchExpressions: zone("zone-1")},
+		{MatchExpressions: zone("zone-2"), MatchFields: []core.NodeSelectorRequirement{{Key: "metadata.name", Operator: core.NodeSelectorOpNotIn, Values: []string{"node-z"}}}},
+		{MatchExpressions: zone("zone-3")},
+	}}
+	for name, required := range map[string]*core.NodeSelector{"no selector": nil, "several terms": volumes} {
+		for _, avoid := range [][]string{{"node-a", "node-b"}, {"node-a", "node-b", "node-c"}} {
+			t.Run(fmt.Sprintf("%s, %d nodes", name, len(avoid)), func(t *testing.T) {
+				before := required.DeepCopy()
+				got := avoidNodes(required, avoid)
+				if errs := invalidNodeFields(got); len(errs) > 0 {
+					t.Fatal(errs.ToAggregate())
+				}
+				for _, node := range avoid {
+					if !avoids(got, node) {
+						t.Fatalf("a term does not exclude %s: %+v", node, got)
+					}
+				}
+				if !reflect.DeepEqual(required, before) {
+					t.Fatalf("the required nodes were changed in place: %+v", required)
+				}
+				if required == nil {
+					return
+				}
+				if len(got.NodeSelectorTerms) != len(required.NodeSelectorTerms) {
+					t.Fatalf("the terms changed: %+v", got)
+				}
+				for i, term := range required.NodeSelectorTerms {
+					kept := got.NodeSelectorTerms[i]
+					if !reflect.DeepEqual(kept.MatchExpressions, term.MatchExpressions) || !reflect.DeepEqual(kept.MatchFields[:len(term.MatchFields)], append([]core.NodeSelectorRequirement{}, term.MatchFields...)) {
+						t.Fatalf("term %d lost a requirement: %+v", i, kept)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A run goes on when its stream server moves a second time: the server's new Job keeps off both nodes.
+func TestARunWhoseServerMovesTwiceGoesOn(t *testing.T) {
+	e, step := streamingCapture(t)
+	placed(t, e, step, "", e.now)
+	for _, next := range []string{"node-b", "node-c"} {
+		e.now = e.now.Add(DefaultPlacementDeadline + time.Second)
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+		if s := e.status(); s.Phase != PhaseRunning {
+			t.Fatalf("the run ended: %+v", s)
+		}
+		placed(t, e, streamJobName(e.get()), next, e.now)
+	}
+	if nodes := serverAffinity(t, e); !avoids(nodes, "node-a") || !avoids(nodes, "node-b") {
+		t.Fatalf("the server may land on a node it left: %+v", nodes)
+	}
 }
 
 // A step Pod that finds no room on its stream server's node waits there with no end: its required Pod affinity keeps
@@ -310,5 +416,65 @@ func TestARestoreStepWithNoRoomBesideItsFetchMovesTheFetch(t *testing.T) {
 	}
 	if a := moved.Spec.Template.Spec.Affinity; a == nil || a.NodeAffinity == nil || !avoids(a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution, "node-a") {
 		t.Fatalf("the new fetch may land on node-a again: %+v", a)
+	}
+}
+
+// A restore test goes on when its fetch moves a second time: the fetch's new Job keeps off both nodes.
+func TestARestoreWhoseFetchMovesTwiceGoesOn(t *testing.T) {
+	d := newDrill(t)
+	pod := d.fetched()
+	fetch := shortName(string(d.restore.GetUID()), fetchStep)
+	jobs, pods := d.e.kube.BatchV1().Jobs("shop"), d.e.kube.CoreV1().Pods("shop")
+	// the completed fetch's Pod serves on node-a
+	server, err := pods.Get(t.Context(), fetch+"-pod", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Spec.NodeName = "node-a"
+	server.Status.Phase = core.PodRunning
+	server.Status.Conditions = []core.PodCondition{{Type: core.PodScheduled, Status: core.ConditionTrue, LastTransitionTime: metav1.NewTime(d.e.now)}}
+	if _, err := pods.Update(t.Context(), server, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := jobs.Get(t.Context(), fetch, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Conditions = nil
+	if _, err := jobs.UpdateStatus(t.Context(), job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	serviceUp(t, pod)
+	d.update(pod)
+	for range 2 {
+		if err := d.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	placed(t, d.e, shortName(string(d.restore.GetUID()), "r1"), "", d.e.now)
+	for _, next := range []string{"node-b", "node-c"} {
+		d.e.now = d.e.now.Add(DefaultPlacementDeadline + time.Second)
+		if err := d.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+		// the fake client removes no Pod with its Job
+		if err := pods.Delete(t.Context(), server.Name, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+		if s := d.status(); s.Phase == api.Failed {
+			t.Fatalf("the restore ended: %+v %+v", s, meta.FindStatusCondition(s.Conditions, Succeeded))
+		}
+		server = placed(t, d.e, fetch, next, d.e.now)
+	}
+	moved, err := jobs.Get(t.Context(), fetch, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := moved.Spec.Template.Spec.Affinity; a == nil || a.NodeAffinity == nil ||
+		!avoids(a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution, "node-a") || !avoids(a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution, "node-b") {
+		t.Fatalf("the fetch may land on a node it left: %+v", a)
 	}
 }

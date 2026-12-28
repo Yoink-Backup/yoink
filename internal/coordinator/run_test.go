@@ -194,6 +194,7 @@ func assignUIDs(client *fake.Clientset) {
 		}
 		return false, nil, nil
 	})
+	refuseInvalidNodeFields(client)
 }
 
 func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing.T) {
