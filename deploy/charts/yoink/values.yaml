@@ -107,7 +107,9 @@ broker:
   recordsClass: records
   resources:
     requests: {cpu: 20m, memory: 48Mi}
-    limits: {memory: 128Mi}
+    # requests that come at once each hold their point's manifest, up to 32 MiB, and what they decode of it: four for
+    # points near that size need close to 400 MiB
+    limits: {memory: 512Mi}
 
 # Existing Kubernetes PriorityClass for backup, restore, test and scheduled workloads.
 workloadPriorityClassName: ""

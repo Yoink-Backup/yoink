@@ -24,11 +24,46 @@ const (
 )
 
 // pointRefs is what /v1/objects needs of a point's manifest: the data set and, for an import's point, the import's
-// repository that holds it, and each referenced object's part count by its ID.
+// repository that holds it, and each referenced object's part count.
 type pointRefs struct {
 	dataSet repository.DataSet
 	repo    api.ImportRepository
-	counts  map[string]int
+	counts  objectCounts
+}
+
+// objectCounts holds the part count of each referenced object in 20 bytes, sorted by ID: a map by the IDs' text took
+// three times as much.
+type objectCounts []objectCount
+
+type objectCount struct {
+	id    repository.ObjectID
+	parts uint32 // at most 100000 (Manifest.Validate)
+}
+
+// newObjectCounts pairs a manifest's references with their part counts, which are as many. A reference that is no
+// object ID is left out: no request can name it.
+func newObjectCounts(refs []repository.Reference, parts []int) objectCounts {
+	out := make(objectCounts, 0, len(refs))
+	for i, r := range refs {
+		if r.Valid {
+			out = append(out, objectCount{r.ID, uint32(parts[i])})
+		}
+	}
+	slices.SortFunc(out, func(a, b objectCount) int { return a.id.Compare(b.id) })
+	return out
+}
+
+// of answers the part count of the object named id, false if the point does not reference it.
+func (c objectCounts) of(id string) (int, bool) {
+	want, ok := repository.ParseObjectID(id)
+	if !ok {
+		return 0, false
+	}
+	i, ok := slices.BinarySearchFunc(c, want, func(o objectCount, id repository.ObjectID) int { return o.id.Compare(id) })
+	if !ok {
+		return 0, false
+	}
+	return int(c[i].parts), true
 }
 
 // pointRefsCache keeps the references of the points used last, each until PointRefsFor after its last use.

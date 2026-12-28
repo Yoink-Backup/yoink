@@ -80,7 +80,7 @@ func (s *Server) pickPoint(ctx context.Context, in PickRequest) (PickAnswer, err
 		if err != nil {
 			return unreadable("manifest", err)
 		}
-		m, err := repository.ReadManifest(data)
+		m, _, err := repository.ReadManifestCompact(data)
 		if err != nil {
 			return unreadable("manifest", err)
 		}

@@ -1,0 +1,1 @@
+- The broker needs much less memory to answer a read, catalog, chain or pick of a point with many referenced objects: it no longer keeps their names as text there, a read and a catalog, whose reader checks the manifest, skip the reference list altogether, and a read's answer carries the manifest once. Its default memory limit is 512Mi (was 128Mi).

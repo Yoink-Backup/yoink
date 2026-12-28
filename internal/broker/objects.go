@@ -81,11 +81,12 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	key := "local\x00" + s.Config.BackupBucket + "\x00" + d.Cluster + "\x00" + d.String() + "\x00" + in.Point
 	refs := s.points.get(key, s.Now())
 	if refs == nil {
-		_, _, m, err := s.findPoint(ctx, c, d, in.Point)
+		var references []repository.Reference
+		_, _, m, err := s.findPoint(ctx, c, d, in.Point, readCompact(&references))
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}
-		counts, err := partCounts(m, in.Point)
+		counts, err := partCounts(m, references, in.Point)
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}
@@ -134,7 +135,7 @@ func (s *Server) importedObjects(ctx context.Context, src Source, in Objects) (O
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}
-		counts, err := partCounts(found.m, in.Point)
+		counts, err := partCounts(found.m, found.references, in.Point)
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}
@@ -170,21 +171,25 @@ func (s *Server) importedObjects(ctx context.Context, src Source, in Objects) (O
 	return answer, nil
 }
 
-// partCounts are the part counts of the objects a point's manifest references, by the objects' IDs.
-func partCounts(m *repository.Manifest, point string) (map[string]int, error) {
-	if len(m.ReferencePartCounts) != len(m.References) {
+// readCompact is repository.ReadManifest for findPoint with the references put compact into refs.
+func readCompact(refs *[]repository.Reference) func([]byte) (*repository.Manifest, error) {
+	return func(data []byte) (m *repository.Manifest, err error) {
+		m, *refs, err = repository.ReadManifestCompact(data)
+		return m, err
+	}
+}
+
+// partCounts are the part counts of the objects a point's manifest references (readCompact).
+func partCounts(m *repository.Manifest, refs []repository.Reference, point string) (objectCounts, error) {
+	if len(m.ReferencePartCounts) != len(refs) {
 		return nil, refuse(http.StatusConflict, "objects", "point %s records no part counts of its objects", point)
 	}
-	counts := make(map[string]int, len(m.References))
-	for i, id := range m.References {
-		counts[id] = m.ReferencePartCounts[i]
-	}
-	return counts, nil
+	return newObjectCounts(refs, m.ReferencePartCounts), nil
 }
 
 // referencedParts admits a fetch account's request for the parts of the point an open Restore of its namespace asks
 // for: every part must be one the point's manifest references, within its recorded part count (counts, partCounts).
-func referencedParts(counts map[string]int, in Objects) error {
+func referencedParts(counts objectCounts, in Objects) error {
 	for _, o := range in.Objects {
 		id, ok := repository.ObjectIDOf("/" + o.Name)
 		var n int
@@ -194,7 +199,7 @@ func referencedParts(counts map[string]int, in Objects) error {
 		if _, err := fmt.Sscanf(path.Base(o.Name), "%05d.age", &n); err != nil {
 			return refuse(http.StatusBadRequest, "name", "%q is no object part", o.Name)
 		}
-		if count, ok := counts[id]; !ok || n >= count {
+		if count, ok := counts.of(id); !ok || n >= count {
 			return refuse(http.StatusForbidden, "objects", "point %s references no part %s", in.Point, o.Name)
 		}
 	}
