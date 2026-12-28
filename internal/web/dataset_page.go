@@ -68,6 +68,8 @@ type dataSetPage struct {
 	Actions   []actionButton
 	Action    *actionForm
 	UnknownDo string
+	// Confirm is the open form of an action of two calls.
+	Confirm *confirmForm
 	// Restore are the two restores of the data set's points, which the summary explains.
 	Restore []restoreChoice
 	// ShowAll shows every entry of the page's long lists (?show=all), which otherwise show their newest few.
@@ -277,7 +279,7 @@ type dataSetView struct {
 
 // showDataSet serves a data set's page: /namespaces/<namespace>/datasets/<name> below its cluster.
 func showDataSet(page *template.Template, read func(context.Context, string, string) (Status, error), runs runReader, here place,
-	who func(context.Context, string) viewer, clients func(string) (kubernetes.Interface, dynamic.Interface, error), jobs Jobs) http.HandlerFunc {
+	who func(context.Context, string) viewer, clients func(string) (kubernetes.Interface, dynamic.Interface, error), jobs Jobs, confirmed *guarded) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		htmlHeaders(w)
 		token := bearer(r.Header)
@@ -288,7 +290,7 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 		namespace, name := r.PathValue("namespace"), r.PathValue("name")
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 ||
-			!onlyOnce(query, "tab", "do", "point", "show") || (query.Has("show") && query.Get("show") != "all") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
+			!onlyOnce(query, "tab", "do", "point", "show") || (query.Has("show") && query.Get("show") != "all") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside, doPreserve}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
 			writeError(w, http.StatusBadRequest)
 			return
 		}
@@ -316,11 +318,12 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 					return
 				}
 				// the points tab lists them, and a restore's form offers them
-				if do := query.Get("do"); v.Tab == "points" || do == doTest || do == doBeside {
+				if do := query.Get("do"); v.Tab == "points" || do == doTest || do == doBeside || do == doPreserve {
 					index := readPoints(ctx, dyn, here, here.Cluster, namespace, name)
 					v.Points, v.PointsNote = index.Points, index.Notice
 				}
 				v.actions(ctx, client, jobs, here, s.Backups, query.Get("do"), query.Get("point"))
+				v.guardedActions(ctx, client, jobs, confirmed, token, here, query.Get("do"), query.Get("point"))
 			}
 			if !found {
 				missing.Viewer = <-viewerRead
@@ -417,6 +420,8 @@ func (v *dataSetPage) actions(ctx context.Context, client kubernetes.Interface, 
 			points[i] = p.RecoveryPoint
 		}
 		v.Action = v.dataSetAction(do, point, rights, here.Prefix(), backups, points)
+	case doPreserve:
+		// guardedActions opens it
 	default:
 		v.UnknownDo = do
 	}

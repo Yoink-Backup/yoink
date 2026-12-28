@@ -7,7 +7,7 @@
 <div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · {{if $d.External}}external points{{else}}{{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}{{end}}</p></div>
 {{with .Actions}}<div class="actions">{{range .}}{{template "action-button" .}}{{end}}</div>{{end}}</div>
 {{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this page does not have yet; it shows no form.</p>{{end}}
-{{with .Action}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
+{{with .Action}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}{{with .Confirm}}{{template "confirm-form" .}}{{end}}
 {{template "dataset-state" .}}
 {{template "dataset-glance" .}}
 <nav class="tabs" aria-label="{{$d.Name}}"><ul>{{range .Tabs}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul></nav>

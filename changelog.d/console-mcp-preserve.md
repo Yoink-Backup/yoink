@@ -1,0 +1,1 @@
+- With `--enable-jobs`, the console's data set pages and its MCP server (`plan_preserve`, `preserve`) preserve a recovery point: the first call only reads and shows what it costs, and the second needs that plan's confirmation, which works once, and the person's reason. Set `web.confirmationKeySecret` when the console has more than one replica.

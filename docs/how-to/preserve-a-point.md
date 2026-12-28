@@ -116,6 +116,15 @@ with the escrowed key piped in from its escrow; `--verify-only` writes no plaint
   --bucket <region>/<bucket> --region-endpoint <region>=<base URL> --identity /dev/stdin --verify-only
 ```
 
+## Preserve through the console or an AI client
+
+Where the console's actions are on ([run the console](run-the-console.md#turn-on-the-actions)), you can preserve
+without the program. The console shows the plan first and sends nothing until you confirm it
+([plan first, then confirm](../reference/web-status-and-api.md#plan-first-then-confirm)).
+
+- On the data set's page, choose **Preserve a point**, read the plan, give your reason and send the form.
+- An AI client that acts for you calls `plan_preserve`, shows you the plan, and calls `preserve` once you agree.
+
 ## Declare a preservation class
 
 A platform admin declares the classes on a plan, each with a site and a store class of that site:

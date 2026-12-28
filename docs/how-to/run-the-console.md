@@ -1,7 +1,7 @@
 # Run the console
 
 This guide shows how to deploy the console (`yoink web`) with the chart, for one cluster or for a fleet, and how to
-turn on the actions that start and stop runs. Do this once per installation, after the platform itself is installed.
+turn on the actions that start and stop runs and preserve points. Do this once per installation, after the platform itself is installed.
 The pages, URLs, rights and API of the console are listed in [web status and API](../reference/web-status-and-api.md).
 
 ## Before you start
@@ -71,9 +71,20 @@ Without these values the console only reads.
         create restores.backup.yoink-backup.org: backup-operators
     ```
 
-2. Apply the chart.
-3. Open a data set's page. You see **Back up now**, **Test a restore** and **Restore a separate copy** in its header.
-   Each form says whether you may send it.
+2. With `web.replicas` over 1, create a Secret with a random key in the console's namespace and name it:
+
+    ```shell
+    kubectl -n <console namespace> create secret generic <name> --from-literal=key="$(openssl rand -hex 32)"
+    ```
+
+    ```yaml
+    web:
+      confirmationKeySecret: <name>     # signs the confirmations of the actions that plan first
+    ```
+
+3. Apply the chart.
+4. Open a data set's page. You see **Back up now**, **Test a restore**, **Restore a separate copy** and
+   **Preserve a point** in its header. Each form says whether you may send it.
 
 ## If it fails
 

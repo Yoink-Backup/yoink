@@ -256,6 +256,10 @@ web:
   enableJobs: false
   # the console's external origin, which the actions' forms check requests against
   jobOrigin: ""
+  # an existing Secret of the console's namespace whose key `key` holds at least 32 random bytes, with which every
+  # replica signs the confirmations of the actions that plan first. Without it each replica signs with a key of its own
+  # and refuses the others' confirmations: set it when replicas is over 1
+  confirmationKeySecret: ""
   # the group that holds each right an action needs, as `<verb> <resource>.<group>`: a form names it to a person who
   # lacks the right
   rightHolders: {}

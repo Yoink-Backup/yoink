@@ -32,7 +32,7 @@ import (
 // Status is the registered DataSet and Restore view returned by the web API.
 type Status = statusview.Status
 
-//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html steplog.js
+//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html guarded.html steplog.js
 var assets embed.FS
 
 // pages parses the console's templates for one place of a console: a fleet's lists, a fleet's cluster, or a single
@@ -124,7 +124,7 @@ func pages(p place) *template.Template {
 			}
 			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
-	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html"))
+	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html", "guarded.html"))
 }
 
 // NewHandler serves one cluster through its Kubernetes Service IP and mounted CA bundle.
@@ -335,15 +335,21 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 	mux.HandleFunc("GET /api/v1/status", serveStatus)
 	mux.HandleFunc("GET /restore-request.json", restoreExport(cluster, cfg, callerClient))
 	var start jobStarter
+	var confirmed *guarded
 	if enableJobs {
+		confirm, err := newConfirmer(jobs.ConfirmationKey)
+		if err != nil {
+			return nil, err
+		}
+		confirmed = &guarded{cluster: cluster, clients: clients, confirm: confirm}
 		start = manualJobs(cluster, here.kubectlStart(), cfg, callerClient, fleet)
 		mux.HandleFunc("POST /api/v1/jobs", jobHandler(start, "", here, page, who))
 		if jobOrigin != "" {
-			mux.HandleFunc("POST /jobs", jobHandler(start, jobOrigin, here, page, who))
+			mux.HandleFunc("POST /jobs", jobHandler(start, jobOrigin, here, page, who, confirmed))
 		}
 	}
 	// a fleet serves this below the cluster's path: /clusters/<cluster>/mcp
-	mux.HandleFunc("POST /mcp", statusMCP(readStatus, start, &mcpPoints{files: files, clients: clients, cluster: cluster}))
+	mux.HandleFunc("POST /mcp", statusMCP(readStatus, start, &mcpPoints{files: files, clients: clients, cluster: cluster}, confirmed))
 	for _, name := range assetNames {
 		mux.HandleFunc("GET /assets/"+name, serveAsset(name))
 	}
@@ -378,7 +384,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		return readPoints(ctx, dyn, here, cluster, namespace, dataSet)
 	}
 	run := showRun(page, clients, here, logExplore, who, jobs)
-	dataSet := showDataSet(page, readStatus, console.runs, here, who, clients, jobs)
+	dataSet := showDataSet(page, readStatus, console.runs, here, who, clients, jobs, confirmed)
 	mux.HandleFunc("GET /namespaces/{namespace}/runs/{name}", run)
 	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}", dataSet)
 	point := showPoint(page, clients, readStatus, here, who, jobs.Holders)

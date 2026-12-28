@@ -42,7 +42,7 @@ func needsReason(kind string) bool {
 	return kind == requestPointBeside
 }
 
-func statusMCP(read func(context.Context, string, string) (Status, error), start jobStarter, points *mcpPoints) http.HandlerFunc {
+func statusMCP(read func(context.Context, string, string) (Status, error), start jobStarter, points *mcpPoints, confirmed *guarded) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if len(r.Header.Values("Origin")) != 0 {
@@ -134,6 +134,9 @@ func statusMCP(read func(context.Context, string, string) (Status, error), start
 					})
 				}
 			}
+			if confirmed != nil {
+				tools = append(tools, confirmed.list()...)
+			}
 			if points != nil {
 				tools = append(tools, mcpPointTools()...)
 			}
@@ -146,6 +149,16 @@ func statusMCP(read func(context.Context, string, string) (Status, error), start
 			if json.Unmarshal(req.Params, &params) != nil {
 				response["error"] = mcpObject{"code": -32602, "message": "Invalid tool parameters"}
 				break
+			}
+			if confirmed != nil {
+				if result, rpcError, known := confirmed.call(r.Context(), token, params.Name, params.Arguments); known {
+					if rpcError != nil {
+						response["error"] = rpcError
+					} else {
+						response["result"] = result
+					}
+					break
+				}
 			}
 			var job jobRequest
 			for _, tool := range mcpJobTools {

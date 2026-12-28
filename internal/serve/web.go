@@ -22,6 +22,7 @@ func runWeb(ctx context.Context, args []string) error {
 	enableJobs := fs.Bool("enable-jobs", false, "allow caller-authenticated backup and restore requests under enforced admission")
 	jobOrigin := fs.String("job-origin", "", "the exact HTTPS origin allowed to submit browser job forms")
 	holders := fs.String("right-holders", "/etc/yoink-rights/holders.json", "the platform's JSON map from a right the actions need to the group that holds it (optional)")
+	confirmationKey := fs.String("confirmation-key", "", "a file of at least 32 random bytes which every replica signs the confirmations of the actions that plan first with (default: a random key of this process)")
 	listen := fs.String("listen", ":8080", "the web and status API listen address")
 	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
@@ -41,6 +42,11 @@ func runWeb(ctx context.Context, args []string) error {
 	var err error
 	if jobs.Holders, err = web.ReadRightHolders(*holders); err != nil {
 		return err
+	}
+	if *confirmationKey != "" {
+		if jobs.ConfirmationKey, err = os.ReadFile(*confirmationKey); err != nil {
+			return err
+		}
 	}
 	if *fleet != "" {
 		handler, err = web.LoadFleet(*fleet, jobs)
