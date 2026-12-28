@@ -167,18 +167,21 @@ func besideStep(spec core.PodSpec, step string) bool {
 }
 
 // avoidNodes adds to a required node selector that a Pod runs on none of these nodes, within every term; nodes nil
-// requires nothing else. It returns a copy and never changes the selector it was given.
+// requires nothing else. Each node is a requirement of its own: the API server accepts exactly one value in a
+// matchFields requirement. It returns a copy and never changes the selector it was given.
 func avoidNodes(nodes *core.NodeSelector, avoid []string) *core.NodeSelector {
 	if len(avoid) == 0 {
 		return nodes
 	}
-	away := core.NodeSelectorRequirement{Key: "metadata.name", Operator: core.NodeSelectorOpNotIn, Values: slices.Clone(avoid)}
-	if nodes == nil || len(nodes.NodeSelectorTerms) == 0 {
-		return &core.NodeSelector{NodeSelectorTerms: []core.NodeSelectorTerm{{MatchFields: []core.NodeSelectorRequirement{away}}}}
-	}
 	out := nodes.DeepCopy()
+	if out == nil || len(out.NodeSelectorTerms) == 0 {
+		out = &core.NodeSelector{NodeSelectorTerms: []core.NodeSelectorTerm{{}}}
+	}
 	for i := range out.NodeSelectorTerms {
-		out.NodeSelectorTerms[i].MatchFields = append(out.NodeSelectorTerms[i].MatchFields, *away.DeepCopy())
+		for _, node := range avoid {
+			out.NodeSelectorTerms[i].MatchFields = append(out.NodeSelectorTerms[i].MatchFields,
+				core.NodeSelectorRequirement{Key: "metadata.name", Operator: core.NodeSelectorOpNotIn, Values: []string{node}})
+		}
 	}
 	return out
 }

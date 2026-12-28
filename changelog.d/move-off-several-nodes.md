@@ -1,0 +1,1 @@
+- A run whose stream server or fetch moves off a second or third node goes on, instead of ending as `PlatformError` because the API server refused the new Job.
