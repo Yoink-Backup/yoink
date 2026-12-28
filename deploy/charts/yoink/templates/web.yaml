@@ -113,12 +113,18 @@ spec:
             - {{ printf "--job-origin=%s" . | quote }}
             {{- end }}
             {{- end }}
+            {{- if .confirmationKeySecret }}
+            - --confirmation-key=/etc/yoink-confirmation/key
+            {{- end }}
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {tcpSocket: {port: http}}
           resources: {{- toYaml .resources | nindent 12 }}
           securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
           volumeMounts:
             - {name: right-holders, mountPath: /etc/yoink-rights, readOnly: true}
+            {{- if .confirmationKeySecret }}
+            - {name: confirmation-key, mountPath: /etc/yoink-confirmation, readOnly: true}
+            {{- end }}
             {{- if $fleet }}
             - {name: fleet, mountPath: /etc/yoink, readOnly: true}
             {{- else }}
@@ -126,6 +132,9 @@ spec:
             {{- end }}
       volumes:
         - {name: right-holders, configMap: {name: backup-web-right-holders}}
+        {{- with .confirmationKeySecret }}
+        - {name: confirmation-key, secret: {secretName: {{ . | quote }}}}
+        {{- end }}
         {{- if $fleet }}
         - {name: fleet, configMap: {name: yoink-fleet}}
         {{- else }}

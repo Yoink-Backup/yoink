@@ -3,7 +3,7 @@
 ## Overview
 
 `yoink web` serves the console: the pages that show backups, restores and recovery points, the same status as JSON,
-the forms and API that start and stop runs, and an MCP server. Every request acts with the signed-in person's own
+the forms and API that start and stop runs, the forms that preserve a recovery point, and an MCP server. Every request acts with the signed-in person's own
 Kubernetes credential, so the cluster's RBAC and admission decide what they see and do. This page lists the console's
 flags, pages, URLs, API, MCP tools and the rights each view needs, for whoever deploys the console, links to it or
 calls it from a program. [Run the console](../how-to/run-the-console.md) shows how to deploy it.
@@ -20,9 +20,10 @@ calls it from a program. [Run the console](../how-to/run-the-console.md) shows h
 | `--cluster <name>` | `cluster.name` | Serves that cluster's console |
 | `--fleet <file>` | `web.fleet.enabled`, `web.fleet.clusters` | Serves a fleet console from [the fleet inventory](#the-fleet-inventory) |
 | `--kube-ca <file>` | The chart mounts the cluster's `kube-root-ca.crt` ConfigMap there | The public CA bundle of the local Kubernetes API (default `/etc/yoink/kubernetes/ca.crt`) |
-| `--enable-jobs` | `web.enableJobs` | Turns on `POST /api/v1/jobs` and the MCP tools that start and stop runs. Without it the console only reads |
+| `--enable-jobs` | `web.enableJobs` | Turns on `POST /api/v1/jobs` and the MCP tools that start and stop runs and preserve points. Without it the console only reads |
 | `--job-origin <https origin>` | `web.jobOrigin`, the console's external origin; needs `--enable-jobs` | Turns on the browser forms at `POST /jobs`, which must come from exactly that `Origin` |
 | `--right-holders <file>` | `web.rightHolders`, which the chart mounts at the default path | The map of [who holds a right](#the-forms) (default `/etc/yoink-rights/holders.json`) |
+| `--confirmation-key <file>` | `web.confirmationKeySecret`, an existing Secret with the key `key` | At least 32 random bytes that every replica signs [confirmations](#plan-first-then-confirm) with. Without it each replica signs with a random key of its own |
 
 The chart deploys the console into a namespace of its own with `web.namespace` and disables ServiceAccount token
 automounting.
@@ -210,6 +211,30 @@ group name, such as `update <resource>.<group>` and `create <resource>.<group>`.
 `--right-holders` (default `/etc/yoink-rights/holders.json`, which the chart mounts from `web.rightHolders`). Without
 the file the forms say that the console is not told who holds a right.
 
+### Plan first, then confirm
+
+Preserving a recovery point takes two calls, which the console enforces for its forms and its MCP tools alike:
+
+1. The first call only reads. It returns the plan and a confirmation.
+2. The second call takes the confirmation and the person's reason, and does what the plan says.
+
+A confirmation is bound to the caller as the cluster's API server authenticates them, the action, the cluster, the
+data set, the point, the preservation class, the data set's UID and generation, and what the plan said of the point.
+The console refuses a second call when one of these differs, when the confirmation is older than five minutes, or when
+it was used.
+
+!!! warning
+    With more than one replica, set `web.confirmationKeySecret`. Without it a replica refuses the confirmations of the
+    others, and the caller plans again until one replica serves both calls.
+
+A form that preserves is the plan: opening `?do=preserve` on a data set's page, with `&point=<id>` for another point
+than the newest, is the first call, and its button is the second. The form is shown only where the actions are on and
+`--job-origin` is set.
+
+!!! note
+    A replica remembers the confirmations it used. Another replica refuses a used confirmation because the plan it
+    reads again no longer matches: the point is being preserved already.
+
 ### POST /api/v1/jobs
 
 The request takes the person's bearer token, no `Origin` header and one JSON object:
@@ -245,6 +270,11 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 | `request_point_drill` | `namespace`, `dataSet`, `requestName`, optionally `point` (the newest sealed one without it) | A cluster's console and the fleet, with `--enable-jobs` |
 | `request_point_beside` | The same, with `point` and `reason` required | A cluster's console and the fleet, with `--enable-jobs` |
 | `stop_run` | `namespace`, `run`, `reason` | A cluster's console and the fleet, with `--enable-jobs` |
+| `plan_preserve` | `namespace`, `dataSet`, `point`, optionally `class`: the plan and its [confirmation](#plan-first-then-confirm) | A cluster's console and the fleet, with `--enable-jobs` |
+| `preserve` | `namespace`, `dataSet`, `point`, `confirmation`, `reason` (up to 256 characters) | A cluster's console and the fleet, with `--enable-jobs` |
+
+The console makes no second copy of a point that is `Preserved` or being preserved in the class; the command line's
+`--another` has no counterpart in the console.
 
 ## The status JSON
 
@@ -268,6 +298,9 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 | Recovery points | `list` on the archive API's `recoverypoints` |
 | A point's files as a download | `get` on `recoverypoints/download` in its namespace |
 | Sizes and quotas | Nothing further: they come from the DataSets' `status.storage` |
+
+To preserve a point, a person needs ClusterRole `yoink-point-preserver`
+([preserve a point](../how-to/preserve-a-point.md)). The console asks for nothing further.
 
 Operators with namespace-only access can open a known namespace from the access prompt. Where a right is missing, an
 API does not answer or a cluster does not serve a kind, the page says so instead of showing an empty list. Where the

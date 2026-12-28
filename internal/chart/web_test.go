@@ -145,3 +145,27 @@ func TestTheConsolesServiceAndIngressNames(t *testing.T) {
 	named(t, objects, "Service", "backup-web")
 	named(t, objects, "Ingress", "backup-web")
 }
+
+// TestTheConsoleReadsItsConfirmationKey: web.confirmationKeySecret mounts the hosting's Secret, whose key every replica
+// signs the confirmations of the actions of two calls with; without it the chart mounts none.
+func TestTheConsoleReadsItsConfirmationKey(t *testing.T) {
+	deployment := func(objects []object) (args []string, secrets []string) {
+		d := named(t, objects, "Deployment", "backup-web")
+		container := dig(d, "spec", "template", "spec", "containers").([]any)[0]
+		args = strs(dig(container, "args"))
+		for _, v := range dig(d, "spec", "template", "spec", "volumes").([]any) {
+			if name, ok := dig(v, "secret", "secretName").(string); ok {
+				secrets = append(secrets, name)
+			}
+		}
+		return args, secrets
+	}
+	args, secrets := deployment(render(t, "web.enableJobs=true", "web.confirmationKeySecret=console-confirmations"))
+	if !slices.Contains(args, "--confirmation-key=/etc/yoink-confirmation/key") || !slices.Equal(secrets, []string{"console-confirmations"}) {
+		t.Errorf("%v %v", args, secrets)
+	}
+	args, secrets = deployment(render(t, "web.enableJobs=true"))
+	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--confirmation-key") }) || len(secrets) != 0 {
+		t.Errorf("%v %v", args, secrets)
+	}
+}

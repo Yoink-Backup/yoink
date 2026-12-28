@@ -58,7 +58,7 @@ type jobRequest struct {
 
 type jobStarter func(context.Context, string, jobRequest) (string, int)
 
-func jobHandler(start jobStarter, origin string, here place, page *template.Template, who func(context.Context, string) viewer) http.HandlerFunc {
+func jobHandler(start jobStarter, origin string, here place, page *template.Template, who func(context.Context, string) viewer, confirmed ...*guarded) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		origins := r.Header.Values("Origin")
@@ -84,7 +84,13 @@ func jobHandler(start jobStarter, origin string, here place, page *template.Temp
 				return
 			}
 		case origin != "" && err == nil && mediaType == "application/x-www-form-urlencoded":
-			if err := r.ParseForm(); err != nil || len(r.PostForm["namespace"]) != 1 ||
+			parsed := r.ParseForm()
+			// an action of two calls takes its own fields, its confirmation among them
+			if parsed == nil && len(confirmed) == 1 && confirmed[0] != nil && len(r.PostForm["kind"]) == 1 && guardedKind(r.PostForm.Get("kind")) {
+				confirmed[0].sent(w, r, token, here, page, who)
+				return
+			}
+			if parsed != nil || len(r.PostForm["namespace"]) != 1 ||
 				len(r.PostForm["dataSet"]) != 1 || len(r.PostForm["kind"]) != 1 {
 				writeError(w, http.StatusBadRequest)
 				return

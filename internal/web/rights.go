@@ -13,6 +13,9 @@ type Jobs struct {
 	Enabled bool
 	Origin  string
 	Holders RightHolders
+	// ConfirmationKey signs the confirmations of the actions of two calls; a random one of this process when empty,
+	// which no other replica takes.
+	ConfirmationKey []byte
 }
 
 // RightHolders maps a right an action needs, as "<verb> <resource>[.<group>]" (kubectl auth can-i's words), to the

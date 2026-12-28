@@ -51,6 +51,23 @@ type PreservePlan struct {
 	// Days are the class's lock; 0 when the person may not read the placement.
 	Days  int
 	Until time.Time
+	// Name is the Preservation's name; Create makes one up when it is empty.
+	Name string
+}
+
+// AlreadyPreservedError refuses one more copy of a point that is Preserved or being preserved in the class.
+type AlreadyPreservedError struct {
+	// State is "being preserved" or "Preserved until <time>".
+	State, Class, Namespace, Name string
+}
+
+// Said is the refusal without the command line's way around it.
+func (e AlreadyPreservedError) Said() string {
+	return fmt.Sprintf("this point is %s in class %s already (Preservation %s/%s)", e.State, e.Class, e.Namespace, e.Name)
+}
+
+func (e AlreadyPreservedError) Error() string {
+	return e.Said() + "; --another makes a second full copy"
 }
 
 // PlanPreserve reads the point from the archive API, the class from the point's plan, where the person may read the
@@ -110,7 +127,7 @@ func PlanPreserve(ctx context.Context, dyn dynamic.Interface, r PreserveRequest,
 			until, _, _ := unstructured.NestedString(p.Object, "status", "until")
 			state = "Preserved until " + until
 		}
-		return plan, fmt.Errorf("this point is %s in class %s already (Preservation %s/%s); --another makes a second full copy", state, class, r.Namespace, p.GetName())
+		return plan, AlreadyPreservedError{state, class, r.Namespace, p.GetName()}
 	}
 	return plan, nil
 }
@@ -220,14 +237,22 @@ func (p PreservePlan) Text() string {
 	return b.String()
 }
 
+// PreservationName is a Preservation's name: its data set's, cut to fit, and a suffix.
+func PreservationName(dataSet, suffix string) string {
+	return strings.TrimRight(dataSet[:min(len(dataSet), 200)], "-.") + "-" + suffix
+}
+
 // Create creates the Preservation and returns its name and UID. Admission records who asked.
 func (p PreservePlan) Create(ctx context.Context, dyn dynamic.Interface) (name, uid string, err error) {
 	r := p.Request
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", "", err
+	name = p.Name
+	if name == "" {
+		suffix := make([]byte, 4)
+		if _, err := rand.Read(suffix); err != nil {
+			return "", "", err
+		}
+		name = PreservationName(r.DataSet, hex.EncodeToString(suffix))
 	}
-	name = strings.TrimRight(r.DataSet[:min(len(r.DataSet), 200)], "-.") + "-" + hex.EncodeToString(suffix)
 	made, err := dyn.Resource(api.Preservations).Namespace(r.Namespace).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": api.Group + "/" + api.Version, "kind": "Preservation",
 		"metadata": map[string]any{"name": name, "namespace": r.Namespace},
