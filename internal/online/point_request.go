@@ -73,46 +73,17 @@ func (r *PointRequest) Create(ctx context.Context, client dynamic.Interface) (st
 		}
 		r.Point = newest
 	}
-	spec := map[string]any{"mode": r.Mode, "dataSetRef": map[string]any{"name": r.DataSet}, "recoveryPointRef": map[string]any{"id": r.Point}}
-	if r.Reason != "" {
-		spec["reason"] = r.Reason
+	obj, err := r.object()
+	if err != nil {
+		return "", err
 	}
-	if r.SkipFinalPoint {
-		spec["finalPoint"] = api.FinalPointSkip
-	}
-	metadata := map[string]any{"name": r.Name, "namespace": r.Namespace}
-	if len(r.Stopped) > 0 {
-		raw, err := json.Marshal(r.Stopped)
-		if err != nil {
-			return "", err
-		}
-		metadata["annotations"] = map[string]any{api.Key(api.StoppedWorkloads): string(raw)}
-	}
-	obj := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": gvr.GroupVersion().String(), "kind": "Restore",
-		"metadata": metadata,
-		"spec":     spec,
-	}}
 	requests := client.Resource(gvr).Namespace(r.Namespace)
 	if r.DataSetUID != "" || r.ExpectedCluster != "" {
 		// Get the complete admission binding for this caller. Sending it back during the real
 		// create also rejects a source change between the two API calls.
-		preview, err := requests.Create(ctx, obj, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}, FieldValidation: metav1.FieldValidationStrict})
+		binding, err := r.admitted(ctx, client, obj)
 		if err != nil {
 			return "", err
-		}
-		var admitted api.StoredRestore
-		if err := api.Decode(preview.Object, &admitted.Spec, "spec"); err != nil {
-			return "", err
-		}
-		binding := admitted.Spec.Authorization
-		if r.ExpectedCluster != "" && binding.Cluster != r.ExpectedCluster {
-			return "", apierrors.NewConflict(gvr.GroupResource(), r.Name, errors.New("admission identified a different target cluster"))
-		}
-		registrationChanged := r.DataSetUID != "" && (binding.DataSetUID != r.DataSetUID || binding.DataSetGeneration != r.DataSetGeneration)
-		if registrationChanged || binding.DataSetUID == "" || binding.DataSetGeneration < 1 || binding.SubjectUID == "" || binding.Cluster == "" || binding.RequestedBy == "" ||
-			binding.Store.APIVersion == "" || binding.Store.Kind == "" || binding.Store.Name == "" {
-			return "", apierrors.NewConflict(gvr.GroupResource(), r.Name, errors.New("admission did not confirm the selected DataSet registration"))
 		}
 		auth, err := api.Encode(&binding)
 		if err != nil {
@@ -127,4 +98,64 @@ func (r *PointRequest) Create(ctx context.Context, client dynamic.Interface) (st
 		return "", err
 	}
 	return created.GetName(), nil
+}
+
+// Preview asks admission, by a dry run that stores nothing, what it would bind this request to for the caller.
+func (r PointRequest) Preview(ctx context.Context, client dynamic.Interface) (api.RestoreAuthorization, error) {
+	if err := r.Validate(); err != nil {
+		return api.RestoreAuthorization{}, err
+	}
+	obj, err := r.object()
+	if err != nil {
+		return api.RestoreAuthorization{}, err
+	}
+	return r.admitted(ctx, client, obj)
+}
+
+// object is the Restore of the request.
+func (r PointRequest) object() (*unstructured.Unstructured, error) {
+	spec := map[string]any{"mode": r.Mode, "dataSetRef": map[string]any{"name": r.DataSet}, "recoveryPointRef": map[string]any{"id": r.Point}}
+	if r.Reason != "" {
+		spec["reason"] = r.Reason
+	}
+	if r.SkipFinalPoint {
+		spec["finalPoint"] = api.FinalPointSkip
+	}
+	metadata := map[string]any{"name": r.Name, "namespace": r.Namespace}
+	if len(r.Stopped) > 0 {
+		raw, err := json.Marshal(r.Stopped)
+		if err != nil {
+			return nil, err
+		}
+		metadata["annotations"] = map[string]any{api.Key(api.StoppedWorkloads): string(raw)}
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": pointRestores.GroupVersion().String(), "kind": "Restore",
+		"metadata": metadata,
+		"spec":     spec,
+	}}, nil
+}
+
+// admitted is the binding admission gives the Restore in a dry run, checked against the selection the request pins.
+func (r PointRequest) admitted(ctx context.Context, client dynamic.Interface, obj *unstructured.Unstructured) (api.RestoreAuthorization, error) {
+	gvr := pointRestores
+	var none api.RestoreAuthorization
+	preview, err := client.Resource(gvr).Namespace(r.Namespace).Create(ctx, obj, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}, FieldValidation: metav1.FieldValidationStrict})
+	if err != nil {
+		return none, err
+	}
+	var admitted api.StoredRestore
+	if err := api.Decode(preview.Object, &admitted.Spec, "spec"); err != nil {
+		return none, err
+	}
+	binding := admitted.Spec.Authorization
+	if r.ExpectedCluster != "" && binding.Cluster != r.ExpectedCluster {
+		return none, apierrors.NewConflict(gvr.GroupResource(), r.Name, errors.New("admission identified a different target cluster"))
+	}
+	registrationChanged := r.DataSetUID != "" && (binding.DataSetUID != r.DataSetUID || binding.DataSetGeneration != r.DataSetGeneration)
+	if registrationChanged || binding.DataSetUID == "" || binding.DataSetGeneration < 1 || binding.SubjectUID == "" || binding.Cluster == "" || binding.RequestedBy == "" ||
+		binding.Store.APIVersion == "" || binding.Store.Kind == "" || binding.Store.Name == "" {
+		return none, apierrors.NewConflict(gvr.GroupResource(), r.Name, errors.New("admission did not confirm the selected DataSet registration"))
+	}
+	return binding, nil
 }

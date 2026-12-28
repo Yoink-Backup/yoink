@@ -35,6 +35,21 @@ store's present content may be lost; to get the data without overwriting anythin
 
     A recover that passed ends with the workloads started again.
 
+## Recover through the console or an AI client
+
+With the console's [actions turned on](run-the-console.md#turn-on-the-actions), you can recover without the command
+line:
+
+1. On the data set's page, choose **Recover** and the point. The form is the plan: what is overwritten and lost, what is
+   stopped and the final point taken first. An AI client gets the same from the MCP tool `plan_recover`, and shows it to
+   you.
+2. Give your reason and choose **Overwrite the live store** (`recover`).
+3. Look at the form again (`recover_status`) until the recover ended.
+4. Once it passed, choose **Start the stopped workloads** (`finish_recover`).
+
+The console always takes the final point; to skip it, use the command line.
+[Recover](../reference/web-status-and-api.md#recover) says how the console differs from the command line.
+
 ## What happens once you confirm
 
 ![The order of a recover, from your confirmation to the workloads' restart](../figures/ops-recover.svg)

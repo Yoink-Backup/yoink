@@ -22,6 +22,7 @@ The boundaries, each with what enforces it:
 | Only the coordinator runs the platform's Jobs | Admission policies reserve the accounts `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and `yoink-target`, their bindings, Jobs and Pods to the coordinator |
 | A step never signs in to the cluster, with one exception | Steps run without a ServiceAccount token, and the coordinator refuses a grant's projected token for the API server's audiences; only an `apiServerToken` grant gives a step a token for the cluster ([API server tokens](#api-server-tokens)) |
 | A person acts as themselves | The command line, the console and the MCP server act only with the person's own token; the cluster's RBAC and audit log decide and record |
+| The console and MCP server recover or preserve only what a plan showed | The second call takes the plan's signed confirmation, bound to the caller and the state the plan read, which expires and works once ([web](reference/web-status-and-api.md#plan-first-then-confirm)). It binds no one who writes to the cluster's API themselves |
 | No call-home | The program contacts only the stores and APIs the hosting configures: no telemetry, no update check |
 
 ## Keys and encryption

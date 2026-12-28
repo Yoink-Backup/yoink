@@ -341,7 +341,10 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		if err != nil {
 			return nil, err
 		}
-		confirmed = &guarded{cluster: cluster, clients: clients, confirm: confirm}
+		confirmed = &guarded{cluster: cluster, clients: clients, confirm: confirm, stopTimeout: recoverStopTimeout, resourceOf: storeResource, kubeContext: kubeContext}
+		if fleet {
+			confirmed.expected = cluster
+		}
 		start = manualJobs(cluster, here.kubectlStart(), cfg, callerClient, fleet)
 		mux.HandleFunc("POST /api/v1/jobs", jobHandler(start, "", here, page, who))
 		if jobOrigin != "" {

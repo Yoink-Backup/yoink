@@ -3,6 +3,7 @@
 {{define "confirm-form"}}<dialog class="action-form" id="action" open aria-labelledby="action-title" data-live="keep" data-modal data-cancel="{{.Cancel}}">
 <form class="stack" method="post" action="{{.Post}}"><div class="stack"><h2 id="action-title">{{.Title}}</h2>
 {{with .Choices}}<details class="equivalent"><summary>Recovery points</summary><ul>{{range .}}<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a></li>{{end}}</ul></details>{{end}}
+{{range .Status}}<p class="banner warn">{{.}}</p>{{end}}
 {{range .Plan}}<p>{{.}}</p>{{end}}
 {{with .Gap}}<p class="banner off">{{.}}</p>{{end}}
 {{if .RunHref}}<p><a href="{{.RunHref}}">{{.RunLabel}}</a></p>{{end}}
@@ -18,5 +19,5 @@
 {{define "confirm-refused"}}<!doctype html>
 <html lang="en"><head>{{template "head" "Not done · Yoink!"}}</head><body>
 {{template "frame" .Frame}}
-<main id="main" class="page" tabindex="-1"><div class="heading"><h1>Not done</h1></div><p>{{.Message}}</p>
+<main id="main" class="page" tabindex="-1"><div class="heading"><h1>Not done</h1></div>{{range .Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Back}}">Reopen {{.DataSet}}</a></p></main></body></html>{{end}}

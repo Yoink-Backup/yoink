@@ -83,8 +83,8 @@ Without these values the console only reads.
     ```
 
 3. Apply the chart.
-4. Open a data set's page. You see **Back up now**, **Test a restore**, **Restore a separate copy** and
-   **Preserve a point** in its header. Each form says whether you may send it.
+4. Open a data set's page. You see **Back up now**, **Test a restore**, **Restore a separate copy**,
+   **Preserve a point** and **Recover** in its header. Each form says whether you may send it.
 
 ## If it fails
 

@@ -213,13 +213,15 @@ the file the forms say that the console is not told who holds a right.
 
 ### Plan first, then confirm
 
-Preserving a recovery point takes two calls, which the console enforces for its forms and its MCP tools alike:
+Preserving a recovery point and [recovering](#recover) to one each take two calls, which the console enforces for its
+forms and its MCP tools alike:
 
 1. The first call only reads. It returns the plan and a confirmation.
 2. The second call takes the confirmation and the person's reason, and does what the plan says.
 
 A confirmation is bound to the caller as the cluster's API server authenticates them, the action, the cluster, the
-data set, the point, the preservation class, the data set's UID and generation, and what the plan said of the point.
+data set, the point and the state the plan was made from: for a preservation the preservation class, the data set's
+UID and generation and what the plan said of the point; for a recover what [Recover](#recover) names.
 The console refuses a second call when one of these differs, when the confirmation is older than five minutes, or when
 it was used.
 
@@ -233,7 +235,32 @@ than the newest, is the first call, and its button is the second. The form is sh
 
 !!! note
     A replica remembers the confirmations it used. Another replica refuses a used confirmation because the plan it
-    reads again no longer matches: the point is being preserved already.
+    reads again no longer matches: the point is being preserved already, or the data set has another recover.
+
+### Recover
+
+The console recovers a data set's live store to a point as `yoink restore --mode recover` does
+([Recover a store](../how-to/recover-a-store.md)), with these differences:
+
+- It always takes a final point first. A store that holds nothing to take one from is recovered with the command line.
+- The confirmation is bound to the data set's, its store's UID and generation, the Restore's name, what the plan says
+  is overwritten and the stopped workloads' replicas. Planning reads everything with your token and asks admission by a
+  dry run, which stores nothing.
+- While a recover of the data set is unfinished, the console refuses to plan another. Two confirmations of the same
+  plan name the same Restore, so the API server takes one. The command line and kubectl are not checked.
+- Once confirmed, a dropped connection does not stop the call. It waits up to four minutes for the stopped workloads'
+  Pods to end, then requests the Restore and answers without waiting for it to end.
+- Starting the stopped workloads is a call of its own (`finish_recover`, or **Start the stopped workloads**). It starts
+  them only once the newest recover passed, and only those the console stopped for it.
+
+The console keeps nothing of a recover: it reads the Restores, and the annotation
+`yoink-backup.org/stopped-for-recover` it puts on a workload as it stops it, with the Restore's name and the replicas it
+ran with. `recover_status` and the **Recover** form say from these what is stopped, what comes next and the `kubectl`
+commands that start the workloads by hand. An attempt that stopped workloads and requested no Restore, because the
+console restarted or their Pods did not end, is taken up by planning again.
+
+You need what the command line needs (create Restores, update the data set's store, scale the stopped workloads), and to
+get and list the DataSet, its procedure, the Restores, the recovery points and the store.
 
 ### POST /api/v1/jobs
 
@@ -272,6 +299,9 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 | `stop_run` | `namespace`, `run`, `reason` | A cluster's console and the fleet, with `--enable-jobs` |
 | `plan_preserve` | `namespace`, `dataSet`, `point`, optionally `class`: the plan and its [confirmation](#plan-first-then-confirm) | A cluster's console and the fleet, with `--enable-jobs` |
 | `preserve` | `namespace`, `dataSet`, `point`, `confirmation`, `reason` (up to 256 characters) | A cluster's console and the fleet, with `--enable-jobs` |
+| `plan_recover` | `namespace`, `dataSet`, `point`: the plan and its [confirmation](#plan-first-then-confirm) | A cluster's console and the fleet, with `--enable-jobs` |
+| `recover` | `namespace`, `dataSet`, `point`, `confirmation`, `reason` (up to 1024 characters) | A cluster's console and the fleet, with `--enable-jobs` |
+| `recover_status`, `finish_recover` | `namespace`, `dataSet` | A cluster's console and the fleet, with `--enable-jobs` |
 
 The console makes no second copy of a point that is `Preserved` or being preserved in the class; the command line's
 `--another` has no counterpart in the console.

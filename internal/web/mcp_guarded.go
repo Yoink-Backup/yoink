@@ -64,6 +64,71 @@ var guardedTools = []guardedTool{
 		}},
 }
 
+func init() {
+	guardedTools = append(guardedTools, recoverTools...)
+}
+
+// recoverTools are the recover's: plan, confirm, look and finish.
+var recoverTools = []guardedTool{
+	{name: "plan_recover", readOnly: true,
+		description: "Read what recovering a data set's live store to a recovery point overwrites and loses, which workloads it stops and the final point it takes first, and get the confirmation recover needs. It changes nothing. Show the returned plan to the person.",
+		required:    []string{"namespace", "dataSet", "point"},
+		call: func(g *guarded, ctx context.Context, token string, args map[string]string) (string, mcpObject, error) {
+			r, err := g.planRecover(ctx, token, recoverTargetOf(args))
+			if err != nil {
+				return "", nil, err
+			}
+			text := r.text()
+			return text + confirmNext("recover", r.Expires) + "\nconfirmation: " + r.Confirmation, mcpObject{
+				"plan": text, "confirmation": r.Confirmation, "expires": r.Expires, "dataSet": r.plan.DataSet, "point": r.plan.Point,
+				"pointAgeSeconds": int64(r.age.Seconds()), "overwrites": r.plan.Overwrites, "stops": r.plan.Running, "finalPoint": true,
+			}, nil
+		}},
+	{name: "recover", destructive: true,
+		description: "Overwrite a data set's live store with a recovery point, as plan_recover showed it: stops the workloads, as the caller, and requests the Restore. Show that plan to the person and get their agreement before you call this. It can take minutes; if the call fails or times out, call recover_status.",
+		required:    []string{"namespace", "dataSet", "point", "confirmation", "reason"},
+		call: func(g *guarded, ctx context.Context, token string, args map[string]string) (string, mcpObject, error) {
+			name, err := g.recover(ctx, token, recoverTargetOf(args), args["confirmation"], args["reason"])
+			if err != nil {
+				return "", nil, err
+			}
+			return "Requested Restore " + args["namespace"] + "/" + name + ". Call recover_status until it ends; once it passed, call finish_recover to start the stopped workloads.",
+				mcpObject{"namespace": args["namespace"], "name": name}, nil
+		}},
+	{name: "recover_status", readOnly: true,
+		description: "Say where the recover of a data set stands: what is stopped, what comes next and the commands that finish by hand.",
+		required:    []string{"namespace", "dataSet"},
+		call: func(g *guarded, ctx context.Context, token string, args map[string]string) (string, mcpObject, error) {
+			s, err := g.status(ctx, token, args["namespace"], args["dataSet"])
+			if err != nil {
+				return "", nil, err
+			}
+			return s.text(), mcpObject{"status": s}, nil
+		}},
+	{name: "finish_recover",
+		description: "Start the workloads a recover stopped, once it passed. Calling it again starts nothing more.",
+		required:    []string{"namespace", "dataSet"},
+		call: func(g *guarded, ctx context.Context, token string, args map[string]string) (string, mcpObject, error) {
+			_, started, err := g.finish(ctx, token, args["namespace"], args["dataSet"])
+			if err != nil {
+				return "", nil, err
+			}
+			text := "No stopped workload is left to start."
+			if len(started) > 0 {
+				names := make([]string, len(started))
+				for i, w := range started {
+					names[i] = w.String()
+				}
+				text = "Started " + strings.Join(names, ", ") + " again."
+			}
+			return text, mcpObject{"started": started}, nil
+		}},
+}
+
+func recoverTargetOf(args map[string]string) recoverTarget {
+	return recoverTarget{Namespace: args["namespace"], DataSet: args["dataSet"], Point: args["point"]}
+}
+
 // list describes the tools.
 func (g *guarded) list() []mcpObject {
 	var tools []mcpObject
