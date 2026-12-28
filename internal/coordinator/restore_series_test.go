@@ -21,6 +21,8 @@ import (
 // tests were removed: the reader went on serving the last repository record, which read as passed for good.
 func TestAPassedRestoreTestShowsInTheReadersRestoreSeries(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
+	// a person's test counts for the point the newest Backup sealed
+	sealedBackup(t, e, "orders-run", point, e.now.Add(-time.Hour))
 	restore.SetCreationTimestamp(metav1.NewTime(e.now.Add(-time.Minute).Truncate(time.Second)))
 	if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), restore, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

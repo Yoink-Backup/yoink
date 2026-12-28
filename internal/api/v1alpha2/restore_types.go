@@ -369,6 +369,10 @@ type RestoreStatus struct {
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	FinalPoint string `json:"finalPoint,omitempty"`
+	// Set on a restore test a person asked for whose point was not the data set's newest one at the request: it feeds no
+	// series of the newest point's restore tests.
+	// +optional
+	OlderPoint bool `json:"olderPoint,omitempty"`
 	// a recover's: what it overwrites and loses, as its procedure says it (spec.recover.description), with the chosen
 	// point's time, recorded before it writes anything
 	// +kubebuilder:validation:MaxLength=2304

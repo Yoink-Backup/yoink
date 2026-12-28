@@ -125,6 +125,10 @@ func TestAttentionKeepsOnlyOutstandingRestoreFailures(t *testing.T) {
 	otherPoint := historic
 	otherPoint.Phase = api.Succeeded
 	otherPoint.RequestedPoint = "point-b"
+	olderOK := ok
+	olderOK.OlderPoint, olderOK.RequestedPoint = true, "point-a"
+	olderFailed := old
+	olderFailed.OlderPoint, olderFailed.RequestedPoint = true, "point-a"
 	checked := old
 	checked.ChangeTest = &api.ChangeTest{Digest: "old"}
 	checkOK := ok
@@ -138,7 +142,7 @@ func TestAttentionKeepsOnlyOutstandingRestoreFailures(t *testing.T) {
 		runs []linkedRestore
 		want int
 	}{
-		{"successful retry", []linkedRestore{ok, old}, 0}, {"repeat failures", []linkedRestore{old, old}, 1}, {"retry in progress", []linkedRestore{pending, old}, 1}, {"cluster", []linkedRestore{ok, other}, 1}, {"recreated dataset", []linkedRestore{ok, replaced}, 1}, {"different recovery request", []linkedRestore{targetOK, target}, 1}, {"historical point", []linkedRestore{otherPoint, ok, historic}, 1}, {"procedure changed", []linkedRestore{checkOK, checked}, 0}, {"schedule rule", []linkedRestore{newRule, ok, scheduled}, 1}} {
+		{"successful retry", []linkedRestore{ok, old}, 0}, {"repeat failures", []linkedRestore{old, old}, 1}, {"retry in progress", []linkedRestore{pending, old}, 1}, {"cluster", []linkedRestore{ok, other}, 1}, {"recreated dataset", []linkedRestore{ok, replaced}, 1}, {"different recovery request", []linkedRestore{targetOK, target}, 1}, {"historical point", []linkedRestore{otherPoint, ok, historic}, 1}, {"older point passed", []linkedRestore{olderOK, old}, 1}, {"older point retried", []linkedRestore{olderOK, ok, olderFailed}, 0}, {"older point failed", []linkedRestore{ok, olderFailed}, 1}, {"procedure changed", []linkedRestore{checkOK, checked}, 0}, {"schedule rule", []linkedRestore{newRule, ok, scheduled}, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := fmt.Sprint(tc.runs)
 			got := needAttention(tc.runs)

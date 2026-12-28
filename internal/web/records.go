@@ -326,6 +326,9 @@ func needAttention(restores []linkedRestore) []linkedRestore {
 			key.check = r.Name
 		case r.ReplacementCheck:
 			key.check, key.point = "replacement", r.RequestedPoint
+		case r.OlderPoint:
+			// a passed test of one older point says nothing of another, or of the newest one
+			key.check, key.point = api.CheckOlderPoint, r.RequestedPoint
 		case r.Schedule != nil:
 			key.check, key.tier, key.selection, key.rule = "schedule", r.Schedule.Tier, r.Schedule.Select, r.Schedule.Rule
 		case r.ChangeTest != nil:

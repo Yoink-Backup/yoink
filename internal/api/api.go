@@ -208,6 +208,14 @@ type Location struct {
 	LockWrong   map[string]int64 `json:"lockWrong,omitempty"`
 }
 
+// What a finished restore's Check is, "" for a restore that stands for the newest point: a replacement check
+// (spec.replacementCheck), or a restore test a person asked for of a point that was not the newest one at the request.
+// Neither is a restore test of the data set's newest point.
+const (
+	CheckReplacement = "replacement"
+	CheckOlderPoint  = "olderPoint"
+)
+
 // LockCorrect is a DataSet's condition: every object of the data set in every location carries its repository's lock.
 const LockCorrect = "LockCorrect"
 

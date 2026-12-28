@@ -213,9 +213,12 @@ func restoredOf(name string, ds map[string]any) []Restored {
 		}
 		kind := "restore"
 		switch {
-		case s.Check == "replacement":
+		case s.Check == api.CheckOlderPoint:
+			// a person's restore test of an older point says nothing of the newest one, and no series is of it
+			continue
+		case s.Check == api.CheckReplacement:
 			// a replacement check restores an older point: never the newest restore test of the data set's points
-			kind = "replacement"
+			kind = api.CheckReplacement
 		case s.Mode == api.ModeDrill:
 			kind = "drill"
 		}

@@ -234,9 +234,14 @@ The reader serves each data set's newest finished run of each type from the
 
 | `type` | The newest finished |
 | --- | --- |
-| `drill` | Restore test: a scheduled one or a person's, per selection of the tier's rules |
+| `drill` | Restore test: a scheduled one, a change test's, or a person's of the newest point, per selection of the tier's rules |
 | `restore` | Restore a person asked for: a separate copy or an `into` |
 | `replacement` | Replacement check: a restore test of an older point with the procedure that replaces its frozen one. It never counts as the data set's restore test |
+
+A restore test a person asked for of a point that was not the newest one at the request has no series: its record and
+`status.restores` carry `check: olderPoint`. The newest point is, for a data set the platform captures, the newest one
+a `Backup` had sealed when the test was requested, and for external points the newest one the DataSet's status names
+when the test starts. Without a known newest point, a person's restore test counts as one of an older point.
 
 | Metric | Meaning |
 | --- | --- |
