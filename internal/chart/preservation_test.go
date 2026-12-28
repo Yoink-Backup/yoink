@@ -34,6 +34,12 @@ func TestOnlyAPreservationClassRendersPreservations(t *testing.T) {
 		if o["kind"] == "CustomResourceDefinition" && dig(o, "metadata", "name") == "backupplans.backup.yoink-backup.org" {
 			continue
 		}
+		// the recipe cluster-state's script leaves Preservations out of a point whether or not a plan declares a class:
+		// their objects outlive the class
+		if o["kind"] == "ClusterBackupRuntime" && dig(o, "metadata", "name") == "cluster-state" {
+			o = (&unstructured.Unstructured{Object: o}).DeepCopy().Object
+			unstructured.RemoveNestedField(o, "spec", "files", "items", "cluster_state.py")
+		}
 		body, err := yaml.Marshal(o)
 		if err != nil {
 			t.Fatal(err)

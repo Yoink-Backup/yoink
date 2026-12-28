@@ -123,6 +123,8 @@ DEFAULT_EXCLUDE = frozenset(
         # Yoink!'s own runs: their history lies in the repositories, and a restored run would run again
         "backup.yoink-backup.org/backups",
         "backup.yoink-backup.org/restores",
+        # a restored Preservation, whose status the capture drops, would have the copier write another locked copy
+        "backup.yoink-backup.org/preservations",
         # the API server's allocations of Services' cluster IPs, which it makes again for the restored Services
         "networking.k8s.io/ipaddresses",
     }

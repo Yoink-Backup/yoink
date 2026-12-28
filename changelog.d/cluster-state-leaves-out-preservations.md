@@ -1,0 +1,1 @@
+- The cluster-state capture leaves out `Preservation` objects: a restored one would have the copier write another locked copy. A restored cluster therefore measures none of the copies preserved before; the copies stay locked in their buckets.
