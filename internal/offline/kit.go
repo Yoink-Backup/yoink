@@ -17,6 +17,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/dsse"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 const kitPurpose = "application/vnd.yoink.recovery-kit.v1+json"
@@ -138,7 +139,7 @@ func (k *recoveryKit) stage(ctx context.Context, dir string, options kitOptions,
 			if last == nil {
 				break
 			}
-			fmt.Fprintf(diagnostics, "warning: recovery kit media %d failed for %s: %v\n", i+1, f.Name, last)
+			terminal.Warn(diagnostics, "recovery kit media %d failed for %s: %v", i+1, f.Name, last)
 		}
 		if last != nil {
 			return fmt.Errorf("stage %s: %w", f.Name, last)
@@ -163,7 +164,7 @@ func (k *recoveryKit) stage(ctx context.Context, dir string, options kitOptions,
 			if last == nil {
 				break
 			}
-			fmt.Fprintf(diagnostics, "warning: recovery kit media %d failed for %s: %v\n", i+1, pin, last)
+			terminal.Warn(diagnostics, "recovery kit media %d failed for %s: %v", i+1, pin, last)
 		}
 		if last != nil {
 			return fmt.Errorf("stage runtime %s: %w", pin, last)

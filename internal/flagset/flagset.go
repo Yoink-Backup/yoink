@@ -8,6 +8,8 @@ import (
 	"io"
 	"slices"
 	"sync"
+
+	"github.com/Yoink-Backup/yoink/internal/help"
 )
 
 var (
@@ -15,16 +17,33 @@ var (
 	recording *[]*flag.FlagSet
 )
 
-// New is flag.NewFlagSet. While Capture runs, it also records the set and silences its usage text.
+// New is flag.NewFlagSet. While Capture runs, it also records the set, and Parse writes no help.
 func New(name string, handling flag.ErrorHandling) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, handling)
 	mu.Lock()
 	defer mu.Unlock()
 	if recording != nil {
+		// the check parses the set's arguments again, and reports what is wrong itself
 		fs.SetOutput(io.Discard)
 		*recording = append(*recording, fs)
 	}
 	return fs
+}
+
+// Parse parses the arguments of a command. Asked for help (-h), it writes the command's to out and returns
+// flag.ErrHelp; any other error is the caller's to report, and nothing is written.
+func Parse(fs *flag.FlagSet, args []string, out io.Writer) error {
+	previous := fs.Output()
+	fs.SetOutput(io.Discard)
+	err := fs.Parse(args)
+	fs.SetOutput(previous)
+	mu.Lock()
+	capturing := recording != nil
+	mu.Unlock()
+	if errors.Is(err, flag.ErrHelp) && !capturing {
+		help.Print(out, fs)
+	}
+	return err
 }
 
 // Capture runs one command line, which asks for help, and returns the set it parsed: the command's flags. It fails when

@@ -369,7 +369,7 @@ key files at every use, so a rotated key needs no restart. A Kubernetes Secret m
 
 | Command | Does |
 | --- | --- |
-| `yoink status --cluster <cluster>` | Prints a JSON inventory of registered DataSets and retained Restore requests. It needs the permission to list those two resources |
+| `yoink status --cluster <cluster>` | Prints an inventory of registered DataSets and retained Restore requests: text on a terminal, JSON otherwise or with `--format json`. It needs the permission to list those two resources |
 | `yoink status --cluster <cluster> --namespace payments` | Lists only the DataSets and Restores in that namespace, with the caller's identity, for operators with a namespace Role |
 
 In the inventory a procedure-bound DataSet shows its subject, inputs, procedure and current enrollment state. A

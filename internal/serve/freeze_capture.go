@@ -23,7 +23,7 @@ func runFreezeCapture(ctx context.Context, args []string, out io.Writer) error {
 	namespace := fs.String("namespace", "", "registered DataSet namespace")
 	name := fs.String("dataset", "", "registered DataSet name")
 	target := fs.String("to", "", "new private snapshot file")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *cluster == "" || len(validation.IsDNS1123Label(*namespace)) != 0 || len(validation.IsDNS1123Subdomain(*name)) != 0 || *target == "" {

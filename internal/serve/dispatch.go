@@ -39,7 +39,7 @@ func runProcedureDispatch(ctx context.Context, args []string) error {
 		})
 	}
 	fs.Var(&keys, "history-key", "installation-trusted history authority public key (repeatable)")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *file == "" || *cluster == "" || !claimDigest.MatchString(*pin) {

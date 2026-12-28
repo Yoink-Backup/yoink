@@ -74,7 +74,7 @@ program onto your workstation. You follow it once per cluster, as a platform adm
     yoink status --cluster <cluster>
     ```
 
-    The command prints a JSON inventory of the cluster's DataSets and retained Restores.
+    The command prints the cluster's DataSets and retained Restores.
     [The kubeconfig the program reads](#the-kubeconfig-the-program-reads) says which file and context the program
     uses for `<cluster>`.
 

@@ -32,7 +32,7 @@ func runIsolationCheck(ctx context.Context, args []string, stdout io.Writer, get
 	token := fs.String("token", isolation.TokenPath, "the ServiceAccount token that must be absent")
 	termination := fs.String("termination-log", "/dev/termination-log", "where the report goes as the container's termination message")
 	timeout := fs.Duration("timeout", 2*time.Second, "how long each attempt waits")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if len(endpoints) == 0 || fs.NArg() != 0 || *timeout <= 0 {

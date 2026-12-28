@@ -70,7 +70,7 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 	})
 	runtimesFile := fs.String("runtimes", "", "a JSON array of the runtimes to bundle, as the coordinator gives them (default: every runtime of the cluster)")
 	summaryFile := fs.String("summary", "", "write the run's summary (bundlestore.Summary) as JSON into this file, such as the container's termination message")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *cluster == "" || len(buckets) == 0 || *parent == "" {

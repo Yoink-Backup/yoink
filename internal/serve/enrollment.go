@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"os"
 	"time"
 
 	"k8s.io/client-go/discovery"
@@ -22,7 +23,7 @@ func runEnrollment(ctx context.Context, args []string, log *slog.Logger) error {
 	cluster := fs.String("cluster", "", "the cluster identity supplied by the administrator")
 	every := fs.Duration("every", time.Minute, "how often to reconcile enrollment")
 	once := fs.Bool("once", false, "reconcile once and exit")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if *cluster == "" || *every <= 0 || fs.NArg() != 0 {

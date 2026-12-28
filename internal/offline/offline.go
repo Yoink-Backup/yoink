@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"filippo.io/age"
@@ -23,64 +22,12 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/archivebucket"
 	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/help"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
-
-// Usage lists the offline commands.
-const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --digest sha256:<manifest> --platform linux/<arch> --stage-in <private-parent> [--format layout|oci-archive]
-                                                       print the path of the first complete verified local copy
-  --offline verify-runtime --layout <dir> --digest sha256:<manifest> --platform linux/<arch>
-                                                             verify the bytes of a recovered procedure image
-  --offline fetch-bundle (--cluster <cluster> | --bundle bundles/<cluster>/<time>/) --to <empty dir> [--digest sha256:<bundle.json>] <recovery stores>
-                                                             fetch a recovery bundle (the program and every runtime image) and verify it
-  --offline verify-bundle --bundle <dir> [--digest sha256:<bundle.json>]
-                                                             verify a recovery bundle's binary and images
-  --offline status  [--preservations] --bucket <region>/<bucket> ...
-                                                             what the buckets hold: every data set's newest backup, or
-                                                             with --preservations what preservation buckets hold
-  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>] [--preserved <uid>]
-                                                             fetch a backup, check it against its manifest, decrypt it
-                                                             with the escrowed key, then write it into <dir> or discard the verified plaintext
-  --offline replay <point>.tar --in <private dir> [--catalog <declarations>] [--bundle <OCI layout>] ...
-                   [--bind <binding>=<file>] [--value <binding>=<value>] [--config-map|--secret <name>=<dir>] [--keep]
-                   [--action restore|verify|<extra action>] [--set <parameter>=<JSON list>]...
-                                                             run a restored point's restore and verify steps (or --action) here, each in
-                                                             its runtime's image (podman or docker), into the target
-                                                             profile's services or an existing target; report.json records it
-
-  --offline plan-retention <namespace>/<data set> --cluster <cluster> --dataset-uid <uid> --cutoff <RFC3339>
-                           --tier <tier> --catalog <Kubernetes List.json> --journal <sealed-points.json>
-  --offline plan-drill <namespace>/<data set> --cluster <cluster> --dataset-uid <uid> --cutoff <RFC3339>
-                       --receipt <signed.json> --history <json> --history-key <PEM> --select latest [--select oldest]
-  --offline audit-versions --point-digest <sha256> --inventory <signed sites> --inventory-key <PEM> --data-site <id>
-                           --receipt <signed lock requirements> --audit-key <PEM> --objects <versions.json>
-  --offline archive-recall --point-digest <sha256> --inventory <signed sites> --inventory-key <PEM> --data-site <id>
-                           --receipt <signed recall policy> --recall-key <PEM> --objects <versions.json> [--request-days <days>]
-
-  --offline restore-set --set <envelope> --set-id <id> --set-key <PEM> --evidence <cut receipt>
-                        --member <cluster/namespace/name> ... --to <private-parent> <recovery stores> [--kit-archives]
-
-  --offline verify-asset --asset <file> --approval <envelope> --role <role> --platform <os/arch> --trusted-key <PEM>
-
-  Use --point <signed.json> --point-key <PEM> to recover an exact authenticated run from retained site-local versions.
-  Use --inventory <signed.json> --inventory-key <PEM> to search every active and retired store in a recovery inventory.
-  Use --restore-request <stored Restore.json> --history <history.json> --receipt <signed history> --history-key <PEM>
-  to select the point of the original registered DataSet in restore or restore-set.
-  Use --point-id <sha256:digest> to match the requested signed point or set while searching available sites.
-  With a signed point or set, --data-site <inventory ID> qualifies a single repository without peer fallback.
-  A trusted --store <profile.json> names a store of any driver and its reader profile in place of --bucket.
-  A --bucket <region>/<bucket> is read at the region's --region-endpoint <region>=<base URL> through its --driver
-  <region>=<driver> (s3, the default, azureBlob or gcs; add --s3-path-style for an s3 store that addresses buckets by
-  path, --account-key <region> for an azureBlob store read with its storage account's key).
-  A point's files (its chunks) and a bucket data set's objects lie in its region's objects repository, named with
-  --object-bucket <region>/<bucket> beside that region's --bucket.
-
-  The object storage key comes from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or an Azure client identity from
-  AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET or AZURE_FEDERATED_TOKEN_FILE, else it is asked for; the escrowed key
-  from --identity <file>, else it is asked for without echo. Neither is printed or written anywhere. The program uses the
-  key as it is; buckets that need different keys are named with a --store profile each.`
 
 // Env is what the offline commands need from outside: tests replace it.
 type Env struct {
@@ -162,8 +109,12 @@ func (e *Env) credentials() (store.Credentials, error) {
 // Main runs one offline command (args[0]) and returns its exit code: 0 done, 1 failed, 2 usage.
 func Main(ctx context.Context, args []string, e *Env) int {
 	if len(args) == 0 {
-		fmt.Fprintln(e.Err, Usage)
+		help.PrintGroup(e.Err, Help)
 		return 2
+	}
+	if help.Asked(args[0]) {
+		help.PrintGroup(e.Out, Help)
+		return 0
 	}
 	var err error
 	switch args[0] {
@@ -192,16 +143,19 @@ func Main(ctx context.Context, args []string, e *Env) int {
 	case "replay":
 		err = e.replayPoint(ctx, args[1:])
 	default:
-		fmt.Fprintf(e.Err, "yoink: %q does not work offline\n%s\n", args[0], Usage)
+		terminal.Fail(e.Err, fmt.Errorf("%q does not work offline", args[0]))
+		fmt.Fprintln(e.Err, "Run yoink help offline for the commands that do.")
 		return 2
 	}
 	var usage usageError
 	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return 0
 	case errors.As(err, &usage):
-		fmt.Fprintf(e.Err, "yoink: %v\n%s\n", err, Usage)
+		help.Misuse(e.Err, "--offline "+args[0], err)
 		return 2
 	case err != nil:
-		fmt.Fprintf(e.Err, "yoink: %v\n", err)
+		terminal.Fail(e.Err, err)
 		return 1
 	}
 	return 0
@@ -209,9 +163,17 @@ func Main(ctx context.Context, args []string, e *Env) int {
 
 type usageError struct{ error }
 
+// parse parses a command's arguments: an error is the person's, or flag.ErrHelp once the help was written.
+func (e *Env) parse(fs *flag.FlagSet, args []string) error {
+	err := flagset.Parse(fs, args, e.Out)
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		return usageError{err}
+	}
+	return err
+}
+
 func (e *Env) runtime(ctx context.Context, command string, args []string) error {
-	fs := flagset.New(command, flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline "+command, flag.ContinueOnError)
 	var layouts stringList
 	fs.Var(&layouts, "layout", "recovered OCI layout directory (repeatable for ordered staging fallbacks)")
 	digest := fs.String("digest", "", "expected platform-specific image manifest SHA-256 digest")
@@ -221,7 +183,10 @@ func (e *Env) runtime(ctx context.Context, command string, args []string) error 
 		fs.StringVar(&parent, "stage-in", "", "existing private scratch directory for verified output")
 		fs.StringVar(&format, "format", "layout", "write a layout directory or an oci-archive for a recovery guest")
 	}
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || len(layouts) == 0 || *digest == "" || *platform == "" {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || len(layouts) == 0 || *digest == "" || *platform == "" {
 		return usageError{fmt.Errorf("%s needs --layout, --digest and --platform", command)}
 	}
 	if command == "verify-runtime" {
@@ -232,7 +197,7 @@ func (e *Env) runtime(ctx context.Context, command string, args []string) error 
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(e.Out, "verified runtime image %s for %s (%d layers)\n", *digest, *platform, count)
+		terminal.Done(e.Out, "verified", " runtime image %s for %s (%d layers)", *digest, *platform, count)
 		return nil
 	}
 	if parent == "" {
@@ -265,12 +230,14 @@ func (e *Env) runtime(ctx context.Context, command string, args []string) error 
 }
 
 func (e *Env) status(ctx context.Context, args []string) error {
-	fs := flagset.New("status", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline status", flag.ContinueOnError)
 	var locationsSpec storeOptions
 	locationsSpec.flags(fs)
 	preservations := fs.Bool("preservations", false, "list the preservations of the preservation buckets named")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
 		return usageError{errors.New("invalid offline status arguments")}
 	}
 	locations, err := e.sites(locationsSpec)
@@ -281,17 +248,16 @@ func (e *Env) status(ctx context.Context, args []string) error {
 		return e.preservationStatus(ctx, locations)
 	}
 	now := e.Now()
-	w := tabwriter.NewWriter(e.Out, 0, 4, 2, ' ', 0)
-	header := "DATA SET\tCLUSTER\tREGION\tBUCKET\tNEWEST\tAGE\tBACKUPS\tSIZE"
-	if len(locationsSpec.files) > 0 || locationsSpec.inventory != "" {
-		header += "\tENDPOINT"
+	table := terminal.Table{Header: []string{"DATA SET", "CLUSTER", "REGION", "BUCKET", "NEWEST", "AGE", "BACKUPS", "SIZE"}}
+	endpoints := len(locationsSpec.files) > 0 || locationsSpec.inventory != ""
+	if endpoints {
+		table.Header = append(table.Header, "ENDPOINT")
 	}
-	fmt.Fprintln(w, header)
 	failed := 0
 	for _, l := range locations {
 		objects, err := l.list(ctx, "")
 		if err != nil {
-			fmt.Fprintf(e.Err, "yoink: %s: %v\n", l, err)
+			terminal.Fail(e.Err, fmt.Errorf("%s: %v", l, err))
 			failed++
 			continue
 		}
@@ -308,15 +274,15 @@ func (e *Env) status(ctx context.Context, args []string) error {
 			for _, b := range backups {
 				size += b.Size
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s", d, d.Cluster, l.region, l.bucket,
-				newest.Time.Format(time.RFC3339), now.Sub(newest.Time).Round(time.Minute), len(backups), store.BytesText(size))
-			if len(locationsSpec.files) > 0 || locationsSpec.inventory != "" {
-				fmt.Fprintf(w, "\t%s", l.origin)
+			row := terminal.Cells(d.String(), d.Cluster, l.region, l.bucket, newest.Time.Format(time.RFC3339),
+				terminal.Duration(now.Sub(newest.Time)), strconv.Itoa(len(backups)), store.BytesText(size))
+			if endpoints {
+				row = append(row, terminal.Cell{Text: l.origin})
 			}
-			fmt.Fprintln(w)
+			table.Add(row...)
 		}
 	}
-	if err := w.Flush(); err != nil {
+	if err := table.Write(e.Out); err != nil {
 		return err
 	}
 	if failed > 0 {
@@ -329,8 +295,7 @@ func (e *Env) status(ctx context.Context, args []string) error {
 var extensions = map[string]string{repository.PointArchive: ".tar", archivebucket.Format: ".tar"}
 
 func (e *Env) restore(ctx context.Context, args []string) error {
-	fs := flagset.New("restore", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline restore", flag.ContinueOnError)
 	var locationsSpec storeOptions
 	locationsSpec.flags(fs)
 	locationsSpec.dataSiteFlag(fs)
@@ -348,7 +313,10 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	var pointKeys stringList
 	fs.Var(&pointKeys, "point-key", "independent public key authorized to attest repository points (repeatable)")
 	target, rest := positional(fs, args)
-	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 || (*to != "") == *verifyOnly || !locationsSpec.present() {
+	if err := e.parse(fs, rest); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 || (*to != "") == *verifyOnly || !locationsSpec.present() {
 		return usageError{errors.New("restore needs <namespace>/<data set>, recovery stores and either --to or --verify-only")}
 	}
 	if *identity != "" && *master != "" {
@@ -464,7 +432,7 @@ func (e *Env) restorePoint(ctx context.Context, point selectedPoint, to string, 
 		if err = e.restoreCopy(ctx, c, point, to, id); err == nil {
 			return nil
 		}
-		fmt.Fprintf(e.Err, "yoink: run %s from %s: %v\n", m.Run, c.location, err)
+		terminal.Fail(e.Err, fmt.Errorf("run %s from %s: %v", m.Run, c.location, err))
 		var local *os.PathError
 		if ctx.Err() != nil || errors.As(err, &local) {
 			return err
@@ -580,11 +548,12 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 		} else if err := repository.Fetch(ctx, get, m, io.Discard, id); err != nil {
 			return err
 		}
-		fmt.Fprintf(e.Out, "verified %s of %s from %s, run %s (%s)\n", m.Payload.Format, m.DataSet.Prefix(), from, m.Run, store.BytesText(m.Payload.Size))
+		terminal.Done(e.Out, "verified", " %s of %s from %s, run %s (%s)", m.Payload.Format, m.DataSet.Prefix(), from, m.Run, store.BytesText(m.Payload.Size))
 		return nil
 	}
-	fmt.Fprintf(e.Out, "restoring %s of %s from %s, run %s, %d parts, encrypted to key %s\n",
-		m.Kind, m.DataSet.Prefix(), from, m.Run, len(m.Payload.Parts), repository.Fingerprint(id.Recipient().String()))
+	fmt.Fprintf(e.Out, "restoring %s of %s\n", m.Kind, m.DataSet.Prefix())
+	terminal.Fields(e.Out, [2]string{"from", from}, [2]string{"run", m.Run}, [2]string{"parts", strconv.Itoa(len(m.Payload.Parts))},
+		[2]string{"key", repository.Fingerprint(id.Recipient().String())})
 	base := filepath.Join(to, restoreFilePrefix(m.DataSet.Cluster, m.DataSet.String())+m.Run)
 	path := base + extensions[m.Payload.Format]
 	// the payload first and the manifest's copy only after it: a restore that fails leaves nothing behind, so the
@@ -622,17 +591,15 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	}
 	// The index or archive is removed if a referenced object fails. Report the
 	// completed files and extraction instructions only after the whole copy succeeds.
-	var result strings.Builder
-	fmt.Fprintf(&result, "wrote %s (%s, checked against its manifest)\n", path, store.BytesText(m.Payload.Size))
+	terminal.Done(e.Out, "wrote", " %s (%s, checked against its manifest)", path, store.BytesText(m.Payload.Size))
 	switch m.Payload.Format {
 	case archivebucket.Format:
-		fmt.Fprintf(&result, "next: extract %s; each entry is one version of the archive bucket's object at its key, its version ID in the"+
-			" PAX record %s, and a key may appear once per version\n", path, archivebucket.VersionRecord)
+		terminal.Prose(e.Out, terminal.Plain, fmt.Sprintf("next: extract %s; each entry is one version of the archive bucket's object at its key, its version ID in the"+
+			" PAX record %s, and a key may appear once per version\n", path, archivebucket.VersionRecord))
 	case repository.PointArchive:
-		fmt.Fprintf(&result, "next: extract %s; point/ holds the captured files, catalog.json the frozen procedure whose restore and verify"+
-			" steps read them, evidence.json what each capture step reported\n", path)
+		terminal.Prose(e.Out, terminal.Plain, fmt.Sprintf("next: extract %s; point/ holds the captured files, catalog.json the frozen procedure whose restore and verify"+
+			" steps read them, evidence.json what each capture step reported\n", path))
 	}
-	fmt.Fprint(e.Out, result.String())
 	return nil
 }
 

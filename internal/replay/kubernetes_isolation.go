@@ -3,6 +3,7 @@ package replay
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	core "k8s.io/api/core/v1"
 
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 // The isolation gate of a restricted network (the network "none" and an internal network): a NetworkPolicy takes effect
@@ -62,7 +64,11 @@ func EngineIsolated(args []string) int {
 	service := fs.Bool("kubernetes-service", false, "also the API server's Service, from KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT")
 	nodePort := fs.String("node-port", "", "also this port of the Pod's node, whose address is "+hostIPEnv)
 	timeout := fs.Duration("timeout", isolationTimeout, "how long to wait for the isolation")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		terminal.Fail(os.Stderr, fmt.Errorf("engine-isolated: %w", err))
 		return 2
 	}
 	if *service {

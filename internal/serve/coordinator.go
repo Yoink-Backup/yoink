@@ -77,7 +77,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	var probeFlags list
 	fs.Var(&probeFlags, "isolation-probe", "<name>=<host>:<port>: an endpoint a restore test's target must not reach besides the "+
 		"cluster's DNS and API server, such as the infrastructure's API or object storage, reported as the check <name> (repeatable; at least one)")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	size, err := resource.ParseQuantity(*volume)

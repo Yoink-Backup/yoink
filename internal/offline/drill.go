@@ -2,7 +2,6 @@ package offline
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/strictjson"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 const historyPurpose = "application/vnd.yoink.drill-history.v1+json"
@@ -66,8 +66,7 @@ func readHistoryReceipt(path string, keys []string) (historyReceipt, error) {
 }
 
 func (e *Env) planDrill(args []string) error {
-	fs := flagset.New("plan-drill", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline plan-drill", flag.ContinueOnError)
 	var keys, selectors stringList
 	fs.Var(&keys, "history-key", "independent history authority PEM (repeatable)")
 	fs.Var(&selectors, "select", "latest or oldest, repeat for both")
@@ -77,7 +76,10 @@ func (e *Env) planDrill(args []string) error {
 	cluster := fs.String("cluster", "", "expected source cluster")
 	stamp := fs.String("cutoff", "", "scheduled UTC cutoff, RFC3339")
 	target, rest := positional(fs, args)
-	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 || target == "" || *cluster == "" || *uid == "" || *history == "" || *receipt == "" || len(keys) == 0 || len(selectors) == 0 {
+	if err := e.parse(fs, rest); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || target == "" || *cluster == "" || *uid == "" || *history == "" || *receipt == "" || len(keys) == 0 || len(selectors) == 0 {
 		return usageError{errors.New("plan-drill needs a scoped DataSet, cutoff, history and receipt, key and selector")}
 	}
 	cutoff, err := time.Parse(time.RFC3339, *stamp)
@@ -111,7 +113,7 @@ func (e *Env) planDrill(args []string) error {
 		historyReceipt
 		drill.Plan
 	}{r, plan}
-	if err := json.NewEncoder(e.Out).Encode(result); err != nil {
+	if err := terminal.JSON(e.Out).Encode(result); err != nil {
 		return err
 	}
 	if len(plan.Gaps) > 0 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ func runProcedureClaim(ctx context.Context, args []string) error {
 	ns := fs.String("journal", "", "namespace of the preauthorized step Lease")
 	name := fs.String("ticket", "", "name of the one-use Lease")
 	pin := fs.String("digest", "", "SHA-256 of the authorized frozen step")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || len(validation.IsDNS1123Label(*ns)) != 0 || len(validation.IsDNS1123Subdomain(*name)) != 0 || !claimDigest.MatchString(*pin) {

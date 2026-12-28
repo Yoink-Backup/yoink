@@ -14,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/dsse"
 	"github.com/Yoink-Backup/yoink/internal/release"
 	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 type repositoryPoint struct {
@@ -88,13 +89,13 @@ func (e *Env) readAttested(ctx context.Context, sites []site, p repositoryPoint)
 			return point, err
 		}
 		if site.accessErr != nil {
-			fmt.Fprintf(e.Err, "warning: unavailable site %s: %v\n", site, site.accessErr)
+			terminal.Warn(e.Err, "unavailable site %s: %v", site, site.accessErr)
 			continue
 		}
 		point.copies = append(point.copies, pointCopy{site, backup})
 		data, err := retainedVersion(ctx, site.repo, dir+repository.ManifestName, p.Size, p.Checksum)
 		if err != nil {
-			fmt.Fprintf(e.Err, "warning: signed manifest unavailable at %s: %v\n", site, err)
+			terminal.Warn(e.Err, "signed manifest unavailable at %s: %v", site, err)
 			continue
 		}
 		if point.manifest != nil {
@@ -116,7 +117,7 @@ func (e *Env) readAttested(ctx context.Context, sites []site, p repositoryPoint)
 		return point, errors.New("no readable version matches the signed manifest at any requested site")
 	}
 	if advice := release.FormatAdvice(point.manifest.Format); advice != "" {
-		fmt.Fprintln(e.Err, "warning: "+advice)
+		terminal.Warn(e.Err, "%s", advice)
 	}
 	return point, nil
 }

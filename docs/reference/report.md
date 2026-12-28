@@ -6,12 +6,13 @@ It is for platform admins who run it and for the auditors who read it.
 ## Synopsis
 
 ```text
-yoink report --cluster <cluster> [--namespace <namespace>] [--format json|markdown]
+yoink report --cluster <cluster> [--namespace <namespace>] [--format text|json|markdown]
     [--reader <namespace>/<service>:<port>] [--copy-budget <duration>]
 ```
 
 The command reads with the caller's own kubeconfig and creates nothing in the cluster. It writes the report to standard
-output, as JSON by default or as Markdown with the same content. `--reader` names the age reader's Service, by default
+output: as text with the verdicts and reasons on a terminal, otherwise as JSON. `--format` chooses the form, and Markdown
+has the same content as the JSON. `--reader` names the age reader's Service, by default
 `yoink-system/backup-reader:9090`.
 
 ## Controls

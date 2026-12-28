@@ -52,7 +52,7 @@ func runProcedureStep(ctx context.Context, args []string) error {
 	fs := flagset.New("procedure-step", flag.ContinueOnError)
 	pin := fs.String("digest", "", "SHA-256 of the frozen step document supplied by the launcher")
 	stdio := fs.Bool("stdio-streams", false, "the step's artifact streams through this program's standard input and output (a replay's container), not the run's stream directory")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if *pin == "" || fs.NArg() != 0 {

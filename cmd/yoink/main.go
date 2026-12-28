@@ -9,6 +9,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,42 +30,18 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 	"github.com/Yoink-Backup/yoink/internal/deploycheck"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/help"
 	"github.com/Yoink-Backup/yoink/internal/memlimit"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/permissions"
 	"github.com/Yoink-Backup/yoink/internal/release"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/serve"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 // version is the release's number, set by the release build (-X main.version=X.Y.Z); a build that is no release says so.
 var version = release.Unreleased
-
-const usage = `usage: yoink <command>
-
-commands:
-` + cli.Usage + `
-
-offline, with nothing but the backups' buckets, a provider key and the escrowed key:
-` + offline.Usage + `
-
-the backup platform's own, in a cluster:
-` + serve.Usage + `
-
-` + programUsage
-
-// programUsage is the usage of the commands about the program itself.
-const programUsage = `  version      print the version, the system and the newest backup format it reads
-  crds         print the CustomResourceDefinitions this build was generated with, one YAML document each
-  permissions  print the Kubernetes API requests of each component, as RBAC rules by role, with this version
-  check-deployment --image <ref> [<file>]   check a deployment's rendered manifests (a file, or standard input)
-               against this build: every container of the image runs one of its commands with flags it takes, and
-               every file a command reads at start is in the render and fits
-  engine-exec  in a container of the kubernetes engine: connect the standard streams to its named pipes and run the
-               container's entrypoint (--stdin, --stdout, --stderr <pipe> -- <program> [<argument>...])
-  engine-isolated  in the init container of a kubernetes engine Pod of a restricted network: end once none of the
-               addresses answers (--address <host>:<port>, --kubernetes-service, --node-port <port>, --timeout)
-  help         print this text`
 
 const (
 	exitOK     = 0
@@ -85,7 +62,7 @@ func main() {
 	}
 	// in a container, the garbage collector keeps the heap below the container's memory limit (internal/memlimit)
 	if limit, err := memlimit.Apply(); err != nil {
-		fmt.Fprintln(os.Stderr, "yoink: warning: no soft memory limit:", err)
+		terminal.Warn(os.Stderr, "no soft memory limit: %v", err)
 	} else if limit > 0 {
 		fmt.Fprintf(os.Stderr, "yoink: soft memory limit %d MiB, %.0f%% of the container's\n", limit>>20, memlimit.Ratio*100)
 	}
@@ -99,8 +76,14 @@ func main() {
 // run executes one command line and returns its exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
+		overview(stderr)
 		return exitUsage
+	}
+	if len(args) == 2 && help.Asked(args[1]) {
+		if c, g, ok := help.Find(args[0]); ok && c.NoFlags {
+			help.PrintCommand(stdout, c, g, nil)
+			return exitOK
+		}
 	}
 	switch args[0] {
 	case "--offline":
@@ -109,33 +92,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return versionCommand(args[1:], stdout, stderr)
 	case "permissions":
 		if len(args) > 1 {
-			fmt.Fprintf(stderr, "yoink: permissions takes no arguments\n%s\n", usage)
-			return exitUsage
+			return misuse(stderr, args[0], errNoArguments)
 		}
 		document, err := permissions.Document(version)
 		if err != nil {
-			fmt.Fprintf(stderr, "yoink permissions: %v\n", err)
-			return exitFailed
+			return fail(stderr, err)
 		}
 		_, _ = stdout.Write(document)
 		return exitOK
 	case "crds":
 		if len(args) > 1 {
-			fmt.Fprintf(stderr, "yoink: crds takes no arguments\n%s\n", usage)
-			return exitUsage
+			return misuse(stderr, args[0], errNoArguments)
 		}
 		bundle, err := crdcheck.Bundle(deploy.CRDs)
 		if err != nil {
-			fmt.Fprintf(stderr, "yoink crds: %v\n", err)
-			return exitFailed
+			return fail(stderr, err)
 		}
 		_, _ = stdout.Write(bundle)
 		return exitOK
 	case "check-deployment":
 		return checkDeployment(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "help", "--help", "-h":
-		fmt.Fprintln(stdout, usage)
-		return exitOK
+		return helpCommand(ctx, args[1:], stdout, stderr)
 	}
 	switch {
 	case args[0] == "report":
@@ -145,38 +123,88 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case slices.Contains(serve.Commands, args[0]):
 		return serve.Main(ctx, args, stderr, version)
 	default:
-		fmt.Fprintf(stderr, "yoink: unknown command %q\n%s\n", args[0], usage)
-		return exitUsage
+		return unknown(stderr, args[0])
 	}
+}
+
+var errNoArguments = errors.New("the command takes no arguments")
+
+// overview writes the help of the whole program. The in-cluster commands, which the chart runs and no person types, are
+// named as a group only.
+func overview(w io.Writer) {
+	help.Overview(w, []help.Group{cli.Help, offline.Help, programHelp}, []help.Group{serve.Help})
+}
+
+// helpCommand is yoink help [<command>|<group>]: what the command prints when it is asked for its help.
+func helpCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || help.Asked(args[0]) {
+		overview(stdout)
+		return exitOK
+	}
+	name := strings.Join(args, " ")
+	if g, ok := help.FindGroup(strings.TrimPrefix(name, "--")); ok {
+		help.PrintGroup(stdout, g)
+		return exitOK
+	}
+	c, g, ok := help.Find(name)
+	switch {
+	case !ok:
+		return unknown(stderr, name)
+	case c.NoFlags:
+		help.PrintCommand(stdout, c, g, nil)
+		return exitOK
+	}
+	return run(ctx, append(strings.Fields(c.Name), "-h"), stdout, stderr)
+}
+
+func unknown(stderr io.Writer, name string) int {
+	terminal.Fail(stderr, fmt.Errorf("unknown command %q", name))
+	fmt.Fprintln(stderr, "Run yoink help for the commands.")
+	return exitUsage
+}
+
+func misuse(stderr io.Writer, command string, problem error) int {
+	help.Misuse(stderr, command, problem)
+	return exitUsage
+}
+
+func fail(stderr io.Writer, err error) int {
+	terminal.Fail(stderr, err)
+	return exitFailed
 }
 
 // checkDeployment checks rendered manifests against this build (internal/deploycheck): it prints a line per container
 // that fits and fails with every one that does not.
 func checkDeployment(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flagset.New("check-deployment", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	image := flags.String("image", "", "the image reference of this build the deployment pins, exactly as it renders it")
-	if err := flags.Parse(args); err != nil || *image == "" || flags.NArg() > 1 {
-		fmt.Fprintf(stderr, "usage: yoink check-deployment --image <ref> [<file>]\n")
-		return exitUsage
+	switch err := flagset.Parse(flags, args, stdout); {
+	case errors.Is(err, flag.ErrHelp):
+		return exitOK
+	case err != nil:
+		return misuse(stderr, flags.Name(), err)
+	case *image == "" || flags.NArg() > 1:
+		return misuse(stderr, flags.Name(), errors.New("check-deployment needs --image and at most one file"))
 	}
 	manifests := stdin
 	if flags.NArg() == 1 && flags.Arg(0) != "-" {
 		f, err := os.Open(flags.Arg(0))
 		if err != nil {
-			fmt.Fprintf(stderr, "yoink check-deployment: %v\n", err)
-			return exitFailed
+			return fail(stderr, err)
 		}
 		defer func() { _ = f.Close() }()
 		manifests = f
 	}
 	lines, err := deploycheck.Check(manifests, *image, deployedProgram(ctx))
 	for _, line := range lines {
+		if fits, ok := strings.CutPrefix(line, "ok "); ok {
+			terminal.Done(stdout, "ok", " %s", fits)
+			continue
+		}
 		fmt.Fprintln(stdout, line)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "yoink check-deployment: %v\n", err)
-		return exitFailed
+		return fail(stderr, err)
 	}
 	return exitOK
 }
@@ -204,13 +232,13 @@ func deployedProgram(ctx context.Context) deploycheck.Program {
 // versionCommand prints the version, the system and the newest backup format this build reads; it takes no options.
 func versionCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flagset.New("version", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	if err := flags.Parse(args); err != nil {
-		return exitUsage
-	}
-	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "yoink: version takes no arguments\n%s\n", usage)
-		return exitUsage
+	switch err := flagset.Parse(flags, args, stdout); {
+	case errors.Is(err, flag.ErrHelp):
+		return exitOK
+	case err != nil:
+		return misuse(stderr, flags.Name(), err)
+	case flags.NArg() > 0:
+		return misuse(stderr, flags.Name(), errNoArguments)
 	}
 	fmt.Fprintf(stdout, "yoink %s (%s/%s, backup format %d)\n", version, runtime.GOOS, runtime.GOARCH, release.BackupFormat)
 	return exitOK

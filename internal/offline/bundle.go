@@ -11,16 +11,21 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
+	"strconv"
 )
 
 // verifyBundle checks a recovery bundle directory (runtimebundle.VerifyBundle): its bundle.json against the SHA-256
 // a person recorded, the binary and every image.
 func (e *Env) verifyBundle(ctx context.Context, args []string) error {
-	fs := flagset.New("verify-bundle", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline verify-bundle", flag.ContinueOnError)
 	dir := fs.String("bundle", "", "the recovery bundle's directory")
 	digest := fs.String("digest", "", "the SHA-256 of its bundle.json from independent recovery records")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *dir == "" {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *dir == "" {
 		return usageError{errors.New("verify-bundle needs --bundle")}
 	}
 	b, got, err := runtimebundle.VerifyBundle(ctx, *dir, *digest)
@@ -33,30 +38,34 @@ func (e *Env) verifyBundle(ctx context.Context, args []string) error {
 
 func (e *Env) reportBundle(b runtimebundle.Bundle, digest, recorded string) {
 	if b.Newer() {
-		fmt.Fprintf(e.Err, "warning: the bundle has format %d, newer than this program writes; it checked what it knows of it\n", b.Version)
+		terminal.Warn(e.Err, "the bundle has format %d, newer than this program writes; it checked what it knows of it", b.Version)
 	}
 	if recorded == "" {
-		fmt.Fprintf(e.Err, "warning: no --digest given: compare %s with your recovery records\n", digest)
+		terminal.Warn(e.Err, "no --digest given: compare %s with your recovery records", digest)
 	}
-	fmt.Fprintf(e.Out, "verified bundle %s of cluster %s, created %s: binary %s %s (%d bytes), %d images\n",
-		digest, b.Cluster, b.Created.Format("2006-01-02T15:04:05Z"), b.Binary.Platform, b.Binary.Digest, b.Binary.Size, len(b.Images))
+	terminal.Done(e.Out, "verified", " bundle %s", digest)
+	terminal.Fields(e.Out, [2]string{"cluster", b.Cluster}, [2]string{"created", b.Created.Format("2006-01-02T15:04:05Z")},
+		[2]string{"program", fmt.Sprintf("%s %s (%s)", b.Binary.Platform, b.Binary.Digest, store.BytesText(b.Binary.Size))},
+		[2]string{"images", strconv.Itoa(len(b.Images))})
 	for _, image := range b.Images {
-		fmt.Fprintf(e.Out, "  %s %s %s\n", image.Digest, image.Platform, image.Ref)
+		fmt.Fprintf(e.Out, "    %s\n      %s %s\n", image.Ref, image.Platform, image.Digest)
 	}
 }
 
 // fetchBundle downloads a cluster's recovery bundle from the first store that holds it into an empty directory and
 // verifies it.
 func (e *Env) fetchBundle(ctx context.Context, args []string) error {
-	fs := flagset.New("fetch-bundle", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline fetch-bundle", flag.ContinueOnError)
 	var stores storeOptions
 	stores.flags(fs)
 	cluster := fs.String("cluster", "", "the cluster whose newest bundle to fetch")
 	prefix := fs.String("bundle", "", "the bundle's directory in the store, bundles/<cluster>/<time>/ (default: the cluster's newest)")
 	digest := fs.String("digest", "", "the SHA-256 of its bundle.json from independent recovery records")
 	to := fs.String("to", "", "an empty directory for the bundle")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *to == "" || (*cluster == "") == (*prefix == "") {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *to == "" || (*cluster == "") == (*prefix == "") {
 		return usageError{errors.New("fetch-bundle needs --to and either --cluster or --bundle")}
 	}
 	if entries, err := os.ReadDir(*to); err != nil || len(entries) != 0 {

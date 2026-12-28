@@ -47,7 +47,7 @@ thing you need and the only thing you check without the program.
     ./yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle.json digest>
     ```
 
-    You see `verified bundle sha256:<digest> of cluster <cluster>` with the binary and the number of images, and one
+    You see `verified bundle sha256:<digest>` with the cluster, the program and the number of images, and one
     line for each image.
 
 If you have no recorded digest of `bundle.json`, leave `--digest` out. Both commands then verify the bundle's own

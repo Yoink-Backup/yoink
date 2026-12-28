@@ -84,8 +84,7 @@ func readSet(path, id, evidence string, keys []ed25519.PublicKey, expected []str
 }
 
 func (e *Env) restoreSet(ctx context.Context, args []string) error {
-	fs := flagset.New("restore-set", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline restore-set", flag.ContinueOnError)
 	var stores storeOptions
 	stores.flags(fs)
 	stores.dataSiteFlag(fs)
@@ -100,7 +99,10 @@ func (e *Env) restoreSet(ctx context.Context, args []string) error {
 	setID := fs.String("set-id", "", "expected coordinated set ID")
 	evidence := fs.String("evidence", "", "opaque consistency receipt referenced by the signer")
 	dest := fs.String("to", "", "existing private parent on encrypted recovery storage")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *file == "" || *setID == "" || *evidence == "" || len(keys) == 0 || len(members) == 0 || *dest == "" || !stores.present() {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *file == "" || *setID == "" || *evidence == "" || len(keys) == 0 || len(members) == 0 || *dest == "" || !stores.present() {
 		return usageError{errors.New("restore-set needs a signed set and keys, expected ID and members, consistency evidence, recovery stores and an output parent")}
 	}
 	if selected.siteRequired && stores.dataSite == "" {

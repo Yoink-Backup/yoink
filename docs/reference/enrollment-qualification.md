@@ -14,14 +14,15 @@ or operate the enrollment. [Concepts](../concepts.md) says what enrollment is, a
 identity:
 
 ```text
-yoink preview-enrollment --cluster <cluster> [--context <context>] [--policy <policy.yaml>]
+yoink preview-enrollment --cluster <cluster> [--context <context>] [--policy <policy.yaml>] [--format text|json]
 ```
 
 - `--policy` is optional: a YAML or JSON proposal that replaces a live policy of the same name for this evaluation. All
   other active policies still participate.
 - The report identifies the subject, policy, tier and registration decision. It lists unserved subject kinds and
   distinguishes a prospective registration from a name already occupied by another DataSet.
-- `bindingAPIServed` says whether the cluster serves the v1alpha2 DataSet kind.
+- The report is text on a terminal and JSON otherwise; `--format` chooses one.
+- `bindingAPIServed` in the JSON says whether the cluster serves the v1alpha2 DataSet kind.
 - The preview changes no resources and starts no jobs. Coverage still needs independent backup and restore evidence.
 
 ## The enrollment

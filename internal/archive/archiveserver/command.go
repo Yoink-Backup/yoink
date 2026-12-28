@@ -76,7 +76,7 @@ func Run(ctx context.Context, args []string, stopDelay time.Duration) error {
 	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
 	parsed := flagset.New("api", flag.ContinueOnError)
 	fs.VisitAll(func(f *pflag.Flag) { parsed.Var(f.Value, f.Name, f.Usage) })
-	if err := parsed.Parse(args); err != nil {
+	if err := flagset.Parse(parsed, args, os.Stdout); err != nil {
 		return err
 	}
 	if parsed.NArg() > 0 {

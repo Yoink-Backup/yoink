@@ -73,7 +73,7 @@ func TestARecoveryBundleIsFetchedAndVerifiedOffline(t *testing.T) {
 		t.Fatalf("verify-runtime of the fetched bundle = %d %s", code, &errs)
 	}
 	out.Reset()
-	if code := offline.Main(t.Context(), []string{"verify-bundle", "--bundle", to, "--digest", recorded}, env); code != 0 || !strings.Contains(out.String(), "1 images") {
+	if code := offline.Main(t.Context(), []string{"verify-bundle", "--bundle", to, "--digest", recorded}, env); code != 0 || !strings.Contains(out.String(), "images   1\n") {
 		t.Fatalf("verify-bundle = %d %s %s", code, &out, &errs)
 	}
 	// another record is refused

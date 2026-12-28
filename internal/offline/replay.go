@@ -17,6 +17,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 // pairs is a repeatable name=value flag.
@@ -46,8 +47,7 @@ var NewEngine = func(name string) (replay.Engine, error) {
 
 // replayPoint runs a point's restore and verify steps on this machine (replay.Replay).
 func (e *Env) replayPoint(ctx context.Context, args []string) error {
-	fs := flagset.New("replay", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline replay", flag.ContinueOnError)
 	in := fs.String("in", "", "an existing private directory on an encrypted disk, which the replay works in")
 	manifest := fs.String("manifest", "", "the point's manifest; by default the .manifest.json the offline restore wrote beside the point")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML, kubectl get -o json or a rendered chart): replacements, binding formats")
@@ -72,7 +72,10 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		point, rest = args[0], args[1:]
 	}
-	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 || point == "" || *in == "" {
+	if err := e.parse(fs, rest); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 || point == "" || *in == "" {
 		return usageError{errors.New("replay needs <point>.tar (an offline restore's) and --in <private directory>")}
 	}
 	// The step engine bind-mounts files below this directory, including a worker
@@ -127,7 +130,11 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 			// a success that took nothing of the point, which the line says first
 			outcome = "Succeeded, restored nothing: 0 objects"
 		}
-		fmt.Fprintf(e.Out, "%s: %s; the report: %s\n", outcome, report.Message, filepath.Join(report.Directory, "report.json"))
+		tone := terminal.Good
+		if !replay.Passed(report.Outcome) {
+			tone = terminal.Bad
+		}
+		fmt.Fprintf(e.Out, "%s: %s; the report: %s\n", terminal.For(e.Out).Paint(tone, outcome), report.Message, filepath.Join(report.Directory, "report.json"))
 		if err == nil && !replay.Passed(report.Outcome) {
 			err = errors.New("the replay failed")
 		}
@@ -168,7 +175,7 @@ func (e *Env) stepProgram(goos, named string, bundles []string, in string) (step
 			return stepWorker{}, fmt.Errorf("--bundle %s: %w", dir, err)
 		}
 		if b.Newer() {
-			fmt.Fprintf(e.Err, "yoink: the bundle %s is of format %d, newer than this program's; it reads what it knows\n", dir, b.Version)
+			terminal.Warn(e.Err, "the bundle %s is of format %d, newer than this program's; it reads what it knows", dir, b.Version)
 		}
 		if !strings.HasPrefix(b.Binary.Platform, "linux/") {
 			continue

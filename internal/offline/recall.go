@@ -2,7 +2,6 @@ package offline
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/strictjson"
+	"github.com/Yoink-Backup/yoink/internal/terminal"
 )
 
 const recallPurpose = "application/vnd.yoink.archive-recall.v1+json"
@@ -56,8 +56,7 @@ func exactVersions(path string, size int64, digest string) ([]versionRef, error)
 }
 
 func (e *Env) archiveRecall(ctx context.Context, args []string) error {
-	fs := flagset.New("archive-recall", flag.ContinueOnError)
-	fs.SetOutput(e.Err)
+	fs := flagset.New("--offline archive-recall", flag.ContinueOnError)
 	var stores storeOptions
 	stores.flags(fs)
 	stores.dataSiteFlag(fs)
@@ -67,7 +66,10 @@ func (e *Env) archiveRecall(ctx context.Context, args []string) error {
 	list := fs.String("objects", "", "site-local exact version inventory")
 	point := fs.String("point-digest", "", "expected signed point or set payload digest")
 	days := fs.Int("request-days", 0, "request this many days of temporary access to archived versions; zero only observes")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *list == "" || *statement == "" || len(keys) == 0 || stores.inventory == "" || stores.dataSite == "" || !kitDigest.MatchString(*point) || *days < 0 {
+	if err := e.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *list == "" || *statement == "" || len(keys) == 0 || stores.inventory == "" || stores.dataSite == "" || !kitDigest.MatchString(*point) || *days < 0 {
 		return usageError{errors.New("archive-recall needs point digest, inventory and site, authorized recall receipt and exact versions")}
 	}
 	raw, err := dsse.Read(*statement, recallPurpose, keys)
@@ -107,7 +109,7 @@ func (e *Env) archiveRecall(ctx context.Context, args []string) error {
 		return err
 	}
 	var missing, pending int
-	encoder := json.NewEncoder(e.Out)
+	encoder := terminal.JSON(e.Out)
 	for i, o := range objects {
 		if err := ctx.Err(); err != nil {
 			return err

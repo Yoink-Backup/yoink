@@ -17,7 +17,7 @@ func runPrepareStep(args []string, out io.Writer) error {
 	digest := fs.String("digest", "", "trusted SHA-256 of the catalog")
 	request := fs.String("request", "", "coordinator's step request")
 	target := fs.String("to", "", "new private launch document")
-	if err := fs.Parse(args); err != nil {
+	if err := flagset.Parse(fs, args, os.Stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *catalog == "" || !claimDigest.MatchString(*digest) || *request == "" || *target == "" {
