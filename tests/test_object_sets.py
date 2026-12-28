@@ -554,6 +554,41 @@ def test_capture_of_an_empty_bucket_fails(s3: tuple[FakeS3, str], tmp_path: Path
         capture(endpoint, tmp_path)
 
 
+@pytest.mark.parametrize("directory", [False, True])
+def test_capture_of_an_empty_bucket_with_allow_empty_restores_and_verifies_nothing(
+    s3: tuple[FakeS3, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: bool
+) -> None:
+    fake, endpoint = s3
+    fake.buckets["source"] = {}
+    fake.put("source", "gone", b"deleted later")
+    fake.delete("source", "gone")
+    for k, v in {
+        "AWS_ACCESS_KEY_ID": "key",
+        "AWS_SECRET_ACCESS_KEY": "secret",
+        "AWS_REGION": "us-east-1",
+        "AWS_ENDPOINT_URL_S3": endpoint,
+        "S3_BUCKET": "source",
+    }.items():
+        monkeypatch.setenv(k, v)
+    command = ["capture", "--scratch", str(tmp_path)] + (["--directory"] if directory else [])
+    assert object_sets.main(command) == 1
+    out = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(out))
+    assert object_sets.main([*command, "--allow-empty"]) == 0
+    sys.stdout.flush()
+    point = read_back(point_files(out.getvalue())) if directory else out.getvalue()
+
+    monkeypatch.setenv("S3_BUCKET", "restore")
+    written = tmp_path / "written.json"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(point)))
+    assert object_sets.main(["restore", "--written", str(written)]) == 0
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(point)))
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    assert object_sets.main(["verify", "--written", str(written)]) == 0
+    assert sys.stdout.getvalue().strip() == "0"  # type: ignore[union-attr]
+    assert fake.current("restore") == {}
+
+
 def test_restore_writes_every_object_and_verify_checks_them(s3: tuple[FakeS3, str], tmp_path: Path) -> None:
     fake, endpoint = s3
     current = source(fake)

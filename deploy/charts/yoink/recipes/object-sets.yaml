@@ -30,7 +30,7 @@ procedureCatalog:
             (https://s3.<region>.amazonaws.com when unset), AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optionally
             AWS_SESSION_TOKEN. Requests are signed with AWS Signature Version 4 and address the bucket by path.
 
-              capture [--prefix <prefix>] [--workers <n>] [--scratch <directory>] [--stage-below <bytes>]
+              capture [--prefix <prefix>] [--workers <n>] [--scratch <directory>] [--stage-below <bytes>] [--allow-empty]
                   lists the bucket's object versions and takes each key's current version (none for a key whose current version is
                   a delete marker), reads every one by its version ID and writes one uncompressed archive to standard output:
                   index.json first (the bucket, and each object's key, version, size, Last-Modified, metadata and archive member),
@@ -39,8 +39,10 @@ procedureCatalog:
                   (64 MiB) into the scratch directory, a larger one twice, its SHA-256 first and then into the archive as it
                   streams, so the scratch directory holds no more than twice the workers' small objects however large the bucket.
                   The same version always makes the same member, so the platform's chunks find what the previous point holds.
+                  A bucket (or prefix) without a current object fails the capture; with --allow-empty the capture writes an index
+                  with no objects, which restore and verify take as a point of nothing.
               capture --directory [--prefix <prefix>] [--workers <n>] [--scratch <directory>] [--stage-below <bytes>]
-                                [--stage-budget <bytes>]
+                                [--stage-budget <bytes>] [--allow-empty]
                   writes the same objects as the stream of an artifact declared `directory: true` instead: every object as the
                   member objects/<SHA-256 of key and version> in key order, then index.json (format 2), which also holds each
                   object's SHA-256. An object whose member the platform's listing (the file YOINK_CARRYABLE names) holds with the
@@ -515,11 +517,18 @@ procedureCatalog:
 
 
             def capture(  # noqa: PLR0913 the bucket, what of it and how it is read
-                bucket: Bucket, prefix: str, workers: int, scratch: str, out: IO[bytes], *, stage_below: int = STAGE_BELOW
+                bucket: Bucket,
+                prefix: str,
+                workers: int,
+                scratch: str,
+                out: IO[bytes],
+                *,
+                stage_below: int = STAGE_BELOW,
+                allow_empty: bool = False,
             ) -> int:
                 """Writes the archive of the bucket's current versions to out; returns the number of objects."""
                 entries = bucket.current_versions(prefix)
-                if not entries:
+                if not entries and not allow_empty:
                     raise StepError("the bucket holds no object")
                 for entry in entries:
                     entry["member"] = member_of(entry["key"], entry["versionId"])
@@ -600,6 +609,7 @@ procedureCatalog:
                 carryable: Mapping[str, Listed],
                 stage_below: int = STAGE_BELOW,
                 stage_budget: int | None = None,
+                allow_empty: bool = False,
             ) -> int:
                 """Writes the stream of a directory artifact with the given versions to out; returns the number of objects.
 
@@ -611,7 +621,7 @@ procedureCatalog:
                 holds no more than twice the workers' small objects. With stage_budget the staged objects the archive has not taken
                 hold at most that many bytes (or one object), so that a step may stage large objects too: each is then read once
                 and at once instead of by the writer one after the other."""
-                if not entries:
+                if not entries and not allow_empty:
                     raise StepError("the bucket holds no object")
                 entries = sorted(({k: e[k] for k in ("key", "versionId", "size", "lastModified")} for e in entries), key=lambda e: e["key"])
                 for entry, following in itertools.pairwise(entries):
@@ -1295,6 +1305,7 @@ procedureCatalog:
                 c.add_argument("--stage-below", type=int, default=STAGE_BELOW)
                 c.add_argument("--stage-budget", type=int, help="with --directory: at most this many bytes of staged objects")
                 c.add_argument("--directory", action="store_true")
+                c.add_argument("--allow-empty", action="store_true", help="a bucket without objects is a point of none")
                 r = sub.add_parser("restore")
                 r.add_argument("--existing", action="store_true")
                 r.add_argument("--sample-objects", type=int)
@@ -1325,9 +1336,18 @@ procedureCatalog:
                                 carryable=read_carryable(os.environ),
                                 stage_below=args.stage_below,
                                 stage_budget=args.stage_budget,
+                                allow_empty=args.allow_empty,
                             )
                         else:
-                            count = capture(bucket, args.prefix, args.workers, args.scratch, sys.stdout.buffer, stage_below=args.stage_below)
+                            count = capture(
+                                bucket,
+                                args.prefix,
+                                args.workers,
+                                args.scratch,
+                                sys.stdout.buffer,
+                                stage_below=args.stage_below,
+                                allow_empty=args.allow_empty,
+                            )
                         print(f"captured {count} objects of bucket {bucket.name}", file=sys.stderr)
                     elif args.command == "restore":
                         keys = restore(

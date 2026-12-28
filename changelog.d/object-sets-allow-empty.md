@@ -1,0 +1,1 @@
+- The object-set recipe's `object_sets.py capture` takes `--allow-empty`, which makes a point with no objects of a bucket without a current object; restore and verify of that point succeed with a count of 0. Without the option the capture fails on such a bucket, as before.
