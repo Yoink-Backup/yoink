@@ -24,7 +24,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 )
 
-// Handler serves the admission routes for isolated, point-pinned Restores. A person may restore what they may update.
+// Handler serves the admission routes for isolated, point-pinned Restores. A person may restore what they may update, and
+// test a restore of what they may create Restores for: a restore test never touches the live data and keeps nothing.
 // The scheduler (the coordinator's ServiceAccount, empty for none) requests the tiers' restore tests under its own
 // authority: restore tests only, which restore into a private target and never touch the live data. imports resolves
 // the ClusterBackupImports a Restore into from another cluster's backups names; nil refuses every such Restore.
@@ -59,7 +60,7 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 					response.Result.Message = err.Error()
 				}
 				// the scheduler, and only it, records a tier rule when it requests a restore test; an update keeps the
-				// spec, so whoever may restore the data set may change a scheduled restore test's metadata
+				// spec, so whoever may update Restores may change a scheduled restore test's metadata
 				// the same for a replacement check (replacements.go of the coordinator): a restore test that records the
 				// procedure or runtime whose replacement it proves, and never besides a tier rule
 				// and the same for a change test (change_tests.go of the coordinator): a restore test that records the
@@ -77,7 +78,7 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 				scheduled := byScheduler && (obj.spec.Mode == api.ModeDrill || fixtureRecover) && records == 1
 				recorded := req.Operation != admissionv1.Create || byScheduler == (records > 0)
 				if err == nil && recorded &&
-					(scheduled || (!byScheduler && mayRestore(ctx, reviews, req, source.ResourceAttributes))) && explained(obj.spec, req.Operation) {
+					(scheduled || (!byScheduler && (obj.spec.Mode == api.ModeDrill || mayRestore(ctx, reviews, req, source.ResourceAttributes)))) && explained(obj.spec, req.Operation) {
 					target, refused := intoTarget(ctx, obj.spec, req, source, targets, reviews)
 					if obj.spec.Import != (importRef{}) {
 						target, refused = importTarget(ctx, obj.spec, req, source, imports, reviews)
@@ -171,6 +172,8 @@ func bindRequest(req *admissionv1.AdmissionRequest, source enrollment.RestoreSou
 	return true
 }
 
+// mayRestore asks Kubernetes whether the requester may update the store: the right every Restore but a restore test
+// needs. A restore test needs only the right to create Restores, which Kubernetes checked before the webhook.
 func mayRestore(ctx context.Context, reviews authorizationclient.SubjectAccessReviewInterface, req *admissionv1.AdmissionRequest, attrs authorizationv1.ResourceAttributes) bool {
 	user := req.UserInfo
 	spec := authorizationv1.SubjectAccessReviewSpec{User: user.Username, UID: user.UID, Groups: user.Groups, ResourceAttributes: &attrs, Extra: map[string]authorizationv1.ExtraValue{}}
@@ -252,7 +255,8 @@ type changeTest struct {
 }
 
 // runStop is a person's stop of a running procedure Restore (api.RunStop): added once, by an update, which the API
-// server's policies stamp and check (charts/backup yoink-run-stops); the reviewer checks the right to restore.
+// server's policies stamp and check (charts/backup yoink-run-stops); the reviewer checks the
+// right to restore, which a restore test's stop does not need.
 type runStop struct {
 	RequestedBy string
 	Reason      string

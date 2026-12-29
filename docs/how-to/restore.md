@@ -8,8 +8,8 @@ choose, or as a copy beside the live data. To overwrite a lost or damaged store,
 ## Before you start
 
 - The `yoink` program on your workstation reaches the cluster ([install](install.md#the-kubeconfig-the-program-reads)).
-- You may create Restores in the data set's namespace. The restore reviewer decides each Restore as its requester, so
-  you restore only what you may change.
+- You may create Restores in the data set's namespace. For a restore test that is enough. The restore reviewer
+  decides every other Restore as its requester, so you restore only what you may change.
 - You know which mode fits what must happen to the live data:
 
 | Mode | Use it to |

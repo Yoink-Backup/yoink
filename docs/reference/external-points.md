@@ -112,8 +112,8 @@ Rules for entries of `resources`:
 - An entry that names the DataSet of a subject's store gets no DataSet: that DataSet keeps its one owner, and the
   policy's condition `ResourceConflict` reports the conflict until the two DataSet names differ.
 - A point of an entry's DataSet restores like a point of a store's DataSet, except that the requester needs the right
-  to update the DataSet in place of the right to update the store. There is no store to bind, so a verify step reads
-  the copy with a [run secret](#run-secrets) rather than `bind: store`.
+  to update the DataSet in place of the right to update the store (a restore test needs neither). There is no
+  store to bind, so a verify step reads the copy with a [run secret](#run-secrets) rather than `bind: store`.
 
 ## How a listing runs
 
@@ -502,9 +502,10 @@ spec:
   reason: "Check the snapshot from before the upgrade"
 ```
 
-Admission asks what it asks of every Restore, the right to update the store (the DataSet, for the DataSet of an entry
-of `resources`). It refuses a Restore of a data set whose policy names no restore credential or whose procedure
-declares no restore action: that data set's points are observed only.
+Admission asks what it asks of every Restore: for a `beside`, the right to update the store (the DataSet, for the
+DataSet of an entry of `resources`), and for a `drill` only the right to create Restores. It refuses a Restore of a
+data set whose policy names no restore credential or whose procedure declares no restore action: that data set's
+points are observed only.
 
 ### What the coordinator does
 
