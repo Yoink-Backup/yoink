@@ -13,7 +13,8 @@
 {{if eq .Key "overview"}}<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>
 {{else if eq .Key "datasets"}}<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/>
 {{else if eq .Key "runs"}}<path d="M2 12h5l3-9 4 18 3-9h5"/>
-{{else if eq .Key "points"}}<path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/>{{end}}</svg>{{.Label}}</a></li>{{end}}</ul></nav></aside>
+{{else if eq .Key "points"}}<path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/>
+{{else if eq .Key "coverage"}}<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>{{end}}</svg>{{.Label}}</a></li>{{end}}</ul></nav></aside>
 <div class="drawer-backdrop" hidden></div>
 <header class="scopebar" role="region" aria-label="Scope">
 <button type="button" class="menu-toggle" aria-controls="sidebar" aria-expanded="false" hidden><span class="menu-icon" aria-hidden="true"></span><span class="sr-only">Menu</span></button>

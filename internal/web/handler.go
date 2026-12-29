@@ -32,7 +32,7 @@ import (
 // Status is the registered DataSet and Restore view returned by the web API.
 type Status = statusview.Status
 
-//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html guarded.html steplog.js
+//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html guarded.html coverage.html steplog.js
 var assets embed.FS
 
 // pages parses the console's templates for one place of a console: a fleet's lists, a fleet's cluster, or a single
@@ -124,7 +124,7 @@ func pages(p place) *template.Template {
 			}
 			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
-	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html", "guarded.html"))
+	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html", "guarded.html", "coverage.html"))
 }
 
 // NewHandler serves one cluster through its Kubernetes Service IP and mounted CA bundle.
@@ -160,6 +160,9 @@ type clusterConsole struct {
 	rights  http.HandlerFunc
 	// place is where the cluster's pages are
 	place place
+
+	// coverage reads which stores have no backup
+	coverage coverageReader
 }
 
 // pageSecurity is every HTML page's content security policy: its own styles, scripts, images and live stream only.
@@ -352,11 +355,12 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		}
 	}
 	// a fleet serves this below the cluster's path: /clusters/<cluster>/mcp
-	mux.HandleFunc("POST /mcp", statusMCP(readStatus, start, &mcpPoints{files: files, clients: clients, cluster: cluster}, confirmed))
+	coverage := readCoverage(cluster, cfg, callerClient)
+	mux.HandleFunc("POST /mcp", statusMCP(readStatus, coverage, start, &mcpPoints{files: files, clients: clients, cluster: cluster}, confirmed))
 	for _, name := range assetNames {
 		mux.HandleFunc("GET /assets/"+name, serveAsset(name))
 	}
-	console := &clusterConsole{handler: mux, page: serveStatus, read: readStatus, follow: follow, logs: followLog(core), who: who, rights: rights, runs: func(ctx context.Context, token string, s Status, dataset string) runIndex {
+	console := &clusterConsole{handler: mux, coverage: coverage, page: serveStatus, read: readStatus, follow: follow, logs: followLog(core), who: who, rights: rights, runs: func(ctx context.Context, token string, s Status, dataset string) runIndex {
 		client, err := core(token)
 		if err != nil {
 			return runIndex{Notice: "Job history unavailable"}
@@ -378,6 +382,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		single := fleetOverview([]string{cluster}, consoles, page)
 		mux.HandleFunc("GET /runs", single)
 		mux.HandleFunc("GET /points", single)
+		mux.HandleFunc("GET /coverage", coveragePage([]string{cluster}, consoles, page))
 	}
 	console.points = func(ctx context.Context, token, namespace, dataSet string) pointIndex {
 		_, dyn, err := clients(token)

@@ -87,5 +87,8 @@ Each pass, the coordinator's leader computes the decisions `preview-enrollment` 
 | `ObservedOnly` | An opt-out whose store has an External DataSet, so someone else's points of it are observed |
 | Any other, such as `WouldRegister` (no `yoink enrollment` registers the subject) or `NameConflict` | No DataSet the coordinator schedules: `YoinkSubjectUnprotected` fires after an hour |
 
+The console's Coverage page and its MCP tool `backup_coverage` list these subjects with what each state means, read
+with the person's own sign-in ([stores without a backup](web-status-and-api.md#stores-without-a-backup)).
+
 With `metrics.prometheusRules` the chart alerts with `YoinkSubjectUnprotected` when a subject stays in any state other
 than the first three for an hour, and with `YoinkEnrollmentCoverageStale` when the coverage is an hour old.
