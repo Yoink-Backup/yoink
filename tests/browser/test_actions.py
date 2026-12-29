@@ -41,7 +41,7 @@ def test_back_up_now_starts_a_backup_and_opens_its_run(browser: Browser, console
     expect(form.locator(".equivalent")).to_contain_text('trigger: "request"')
     expect(form.locator(".equivalent")).to_contain_text("yoink backup shop/payments --cluster east --reason '<why>'")
     expect(form.locator(".equivalent")).to_contain_text(
-        'start_backup {"namespace": "shop", "dataSet": "payments", "reason": "<why>"}'
+        'start_backup {"cluster": "east", "namespace": "shop", "dataSet": "payments", "reason": "<why>"}'
     )
     form.get_by_role("button", name="Start backup").click()
     page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-\w+$"))
