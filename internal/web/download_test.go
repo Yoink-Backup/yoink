@@ -366,40 +366,22 @@ func TestMCPPointFileArguments(t *testing.T) {
 	}
 }
 
-// A fleet serves each cluster's MCP server below the cluster's path, with the tools that read (the status and a point's
-// files); a file reads with the caller's token from that cluster alone.
-func TestAFleetServesEachClustersReadingMCPTools(t *testing.T) {
+// A fleet's MCP server reads a point's files from the named cluster alone, with the caller's token.
+func TestAFleetsMCPServerReadsAPointsFiles(t *testing.T) {
 	a := newArchiveAPI()
 	a.perRequest = 1 << 30
 	h, err := web.NewFleet([]web.FleetCluster{fleetTarget(t, "cell", a.serve)}, web.Jobs{Enabled: true, Origin: "https://yoink.example"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(token, body string) map[string]any {
-		r := httptest.NewRequest(http.MethodPost, "/clusters/cell/mcp", strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		var out map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("%d %s", w.Code, w.Body.String())
-		}
-		return out
+	read := func(token string) string {
+		return clusterMCP(h, "cell", toolCall("read_point_file", `{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","length":10}`), map[string]string{"Authorization": "Bearer " + token}).Body.String()
 	}
-	listed := fmt.Sprint(call("dora", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	for _, tool := range []string{"backup_status", "list_point_files", "read_point_file"} {
-		if !strings.Contains(listed, tool) {
-			t.Fatalf("the fleet's MCP lacks %s: %s", tool, listed)
-		}
+	if got := read("dora"); !strings.Contains(got, a.files["/point/dump"][:10]) {
+		t.Fatalf("the fleet's read: %s", got)
 	}
-	read := call("dora", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","length":10}}}`)
-	if got := fmt.Sprint(read["result"]); !strings.Contains(got, a.files["/point/dump"][:10]) {
-		t.Fatalf("the fleet's read: %v", read)
-	}
-	refused := call("alice", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump"}}}`)
-	if r := refused["result"].(map[string]any); r["isError"] != true {
-		t.Fatalf("alice's read through the fleet: %v", refused)
+	if got := read("alice"); !strings.Contains(got, `"isError":true`) {
+		t.Fatalf("alice's read through the fleet: %s", got)
 	}
 }
 

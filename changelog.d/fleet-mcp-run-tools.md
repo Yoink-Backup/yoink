@@ -1,1 +1,0 @@
-- With `--enable-jobs`, each cluster's MCP server in a fleet console (`/clusters/<cluster>/mcp`) also offers the tools that start and stop runs (`start_backup`, `start_restore_test`, `request_point_drill`, `request_point_beside`, `stop_run`), which act in that cluster alone with the caller's own identity.

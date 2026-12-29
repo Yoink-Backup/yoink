@@ -358,8 +358,10 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 	}
 	coverage := readCoverage(cluster, cfg, callerClient)
 	tools := &clusterTools{cluster: cluster, read: readStatus, coverage: coverage, start: start, points: &mcpPoints{files: files, clients: clients, cluster: cluster}, confirmed: confirmed}
-	// a fleet serves every cluster's tools at its own /mcp, and this cluster's alone below the cluster's path
-	mux.Handle("POST /mcp", mcpServer{[]*clusterTools{tools}})
+	if !fleet {
+		// a fleet's one MCP server takes every cluster's tools
+		mux.Handle("POST /mcp", mcpServer{[]*clusterTools{tools}})
+	}
 	for _, name := range assetNames {
 		mux.HandleFunc("GET /assets/"+name, serveAsset(name))
 	}
