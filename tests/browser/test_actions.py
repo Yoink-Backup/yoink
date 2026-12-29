@@ -94,9 +94,7 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     )
     expect(form.get_by_role("textbox", name="Reason")).not_to_have_attribute("required", "")
     expect(form.locator("label[for=action-reason] .field-flag")).to_have_text("optional")
-    expect(form.locator(".rights")).to_have_text(
-        "You may do this. It needs: create restores in namespace shop."
-    )
+    expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode drill --point {NEWEST_POINT} --request-name payments-test-"
     )
