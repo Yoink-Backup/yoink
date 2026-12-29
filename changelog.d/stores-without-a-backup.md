@@ -1,0 +1,1 @@
+- The console's new Coverage page and MCP tool `backup_coverage` list, with the caller's own identity, every subject an enrollment policy selects that has no Registered DataSet, with its state and what it means, apart from those opted out on purpose, and name what the caller may not read.

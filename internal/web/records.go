@@ -160,6 +160,8 @@ type healthCounts struct {
 	Failed, Overdue, Running, Total, Protected int
 	Controls, RunningHref, ProtectedHref       string
 	Other, OtherHref                           string
+	// CoverageHref lists the stores without a data set, which no tile counts.
+	CoverageHref string
 }
 
 // dataSetRecord is one data set of a page, on a cluster's page (with its actions) or on the fleet's (Fleet). Place is where
@@ -409,6 +411,7 @@ func (p place) overviewTiles(records dataSetRecords, view, cluster, namespace st
 	counts := tiles(records, view, running, p.listHref("runs", cluster, namespace, url.Values{"outcome": {"running"}}, ""))
 	counts.ProtectedHref = p.listHref("datasets", cluster, namespace, url.Values{"status": {"ok"}}, "")
 	counts.OtherHref = p.listHref("datasets", cluster, namespace, url.Values{"status": {"off"}}, "")
+	counts.CoverageHref = p.listHref("coverage", cluster, namespace, nil, "")
 	return counts
 }
 

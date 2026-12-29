@@ -41,10 +41,17 @@ RESOURCES = {
     ("v1", "Event"): "events",
     ("archive.yoink-backup.org/v1alpha1", "StepLog"): "steplogs",
     ("archive.yoink-backup.org/v1alpha1", "RecoveryPoint"): "recoverypoints",
+    # what the Coverage page reads: the policies, their procedures and quotas, and the stores with their namespaces
+    ("backup.yoink-backup.org/v1alpha2", "BackupEnrollmentPolicy"): "backupenrollmentpolicies",
+    ("backup.yoink-backup.org/v1alpha2", "ClusterBackupProcedure"): "clusterbackupprocedures",
+    ("backup.yoink-backup.org/v1alpha2", "BackupQuota"): "backupquotas",
+    ("stores.example.com/v1alpha1", "PostgreSQLDatabase"): "postgresqldatabases",
+    ("v1", "Namespace"): "namespaces",
 }
 # the kinds of the data sets' stores, which the console discovers to ask what its caller may do with a store:
 # their group's resources, by group/version
 STORES = {
+    "backup.yoink-backup.org/v1alpha2": [{"name": "datasets", "kind": "DataSet", "namespaced": True, "verbs": ["list"]}],
     "stores.example.com/v1alpha1": [
         {"name": "postgresqldatabases", "kind": "PostgreSQLDatabase", "namespaced": True, "verbs": ["get", "update"]}
     ],
@@ -207,6 +214,15 @@ def same_version(stored: str, asked: str, resource: str) -> bool:
     return stored == asked
 
 
+def metadata_only(body: Object) -> Object:
+    """An object or a list as the API server answers a request for metadata alone."""
+    version = "meta.k8s.io/v1"
+    if "items" not in body:
+        return {"apiVersion": version, "kind": "PartialObjectMetadata", "metadata": body["metadata"]}
+    items = [metadata_only(item) for item in body["items"]]
+    return {"apiVersion": version, "kind": "PartialObjectMetadataList", "metadata": body["metadata"], "items": items}
+
+
 def status_error(code: int, reason: str, message: str, details: Object | None = None) -> Object:
     error: Object = {
         "kind": "Status",
@@ -331,7 +347,11 @@ class Handler(BaseHTTPRequestHandler):
         elif resource == "recoverypoints" and route["sub"] == "download":
             self.download(namespace, str(name), query)
         else:
-            self.reply(*self.read(resource, api_version, namespace, name, route["sub"], query))
+            code, body = self.read(resource, api_version, namespace, name, route["sub"], query)
+            # a read of metadata alone, as the Coverage page lists the stores
+            if code == 200 and isinstance(body, dict) and "as=PartialObjectMetadata" in self.headers.get("Accept", ""):
+                body = metadata_only(body)
+            self.reply(code, body)
 
     def download(self, namespace: str | None, name: str, query: dict[str, str]) -> None:
         """A range of a point's file, or of the tar of all its files, as the archive API streams it: the file's path as

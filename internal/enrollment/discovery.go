@@ -31,6 +31,8 @@ type Controller struct {
 	Discovery discovery.ServerResourcesInterface
 	Metadata  metadata.Interface
 	Platform  dynamic.Interface
+	// partial is set by Coverage alone.
+	partial *partial
 }
 
 // Match describes the enrollment decision for one source under one admin policy.
@@ -87,9 +89,10 @@ func (c Controller) inspect(ctx context.Context, target *subject, proposal *unst
 		return inv, fmt.Errorf("a cluster identity is required")
 	}
 	nsCache := map[string]map[string]string{}
+	unreadNS := map[string]bool{}
 	// the platform's tiers, read once a policy lets an annotation choose one
 	var tiers map[string]bool
-	known := func(tier string) bool { return tiers[tier] }
+	known := func(tier string) bool { return tiers == nil || tiers[tier] }
 	evaluate := func(o *unstructured.Unstructured) error {
 		if o.GetDeletionTimestamp() != nil {
 			return nil
@@ -119,6 +122,9 @@ func (c Controller) inspect(ctx context.Context, target *subject, proposal *unst
 					s.Namespace = target.Namespace
 				}
 			}
+			if !c.partial.limit(&s) {
+				continue
+			}
 			gvr, served, err := c.resource(s)
 			if err != nil {
 				return err
@@ -133,6 +139,9 @@ func (c Controller) inspect(ctx context.Context, target *subject, proposal *unst
 			}
 			for {
 				page, err := c.Metadata.Resource(gvr).Namespace(s.Namespace).List(ctx, opts)
+				if err != nil && c.partial != nil && c.partial.unlistedKind(s, gvr, err) {
+					break
+				}
 				if err != nil {
 					return fmt.Errorf("list subject metadata for %s: %w", gvr, err)
 				}
@@ -150,15 +159,23 @@ func (c Controller) inspect(ctx context.Context, target *subject, proposal *unst
 					}
 					if _, ok := nsCache[ns]; !ok {
 						space, err := c.Metadata.Resource(namespaces).Get(ctx, ns, metav1.GetOptions{})
-						if err != nil {
+						switch {
+						case c.partial.refused(err, "You may not get Namespace "+ns+", so whether its annotations opt its stores out is not known."):
+							unreadNS[ns], nsCache[ns] = true, nil
+						case err != nil:
 							return fmt.Errorf("read enrollment namespace %s: %w", ns, err)
+						default:
+							nsCache[ns] = space.Annotations
 						}
-						nsCache[ns] = space.Annotations
 					}
 					mode, err := p.decide(c.Cluster, nsCache[ns], obj.Annotations)
 					tier, tierErr := p.tier(c.Cluster, nsCache[ns], obj.Annotations, known)
 					if err != nil || tierErr != nil {
 						mode, tier = "invalidAnnotation", ""
+					}
+					// the subject's own annotation decides before its namespace's; without it the unread one could
+					if _, own := obj.Annotations[p.InstanceAnnotation.Key]; unreadNS[ns] && !own {
+						mode = modeUnreadNamespace
 					}
 					inv.Subjects[obj.UID] = append(inv.Subjects[obj.UID], Match{Policy: o.GetName(), Tier: tier, Mode: mode,
 						Resource: gvr, SubjectNamespace: obj.Namespace, UID: obj.UID, Namespace: ns, Name: obj.Name, APIVersion: s.APIVersion, Kind: s.Kind, BindingRef: s.BindingRef, Procedure: p.ProcedureRef})
@@ -172,6 +189,9 @@ func (c Controller) inspect(ctx context.Context, target *subject, proposal *unst
 		return nil
 	}
 	err := c.listPlatform(ctx, policies, "", func(o *unstructured.Unstructured) error {
+		if c.partial != nil {
+			c.partial.policies++
+		}
 		if proposal != nil && o.GetName() == proposal.GetName() {
 			return nil
 		}
@@ -193,6 +213,10 @@ func (c Controller) platformTiers(ctx context.Context) (map[string]bool, error) 
 		}
 		return nil
 	})
+	// a tier only says whether an annotation names one, so a Coverage goes on without them
+	if c.partial.refused(err, "You may not list BackupTiers, so a tier annotation that names no tier is not found.") {
+		return nil, nil
+	}
 	return tiers, err
 }
 

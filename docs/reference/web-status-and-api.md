@@ -76,6 +76,7 @@ retention. The console sends no credentials to Grafana.
 | Runs | `/runs` |
 | A run | `/clusters/<cluster>/namespaces/<namespace>/runs/<name>`, `#step-<n>` opens one step |
 | Recovery points | `/points`, `?dataset=<name>` with a namespace for one data set's |
+| [Coverage](#stores-without-a-backup) | `/coverage`, `?cluster=<cluster>&namespace=<namespace>` |
 | A recovery point | `/clusters/<cluster>/namespaces/<namespace>/datasets/<name>/points/<run>` |
 
 Every filter is part of the page's URL, so a copied link shows its receiver the same scope, rows, order and choices.
@@ -109,6 +110,29 @@ see on them.
   their Restores are deleted.
 - For **a failed run** and each failed step the page says what happened and what to do, from the failure class the
   platform records and its shared catalog, besides the platform's own message.
+
+### Stores without a backup
+
+Overview and Data sets count data sets, so they leave out a store that has none. **Coverage** lists, per cluster, every
+subject a `BackupEnrollmentPolicy` selects that has no `Registered` DataSet, and every DataSet no policy selects
+(`Unmatched`): the decisions of [the preview](enrollment-qualification.md#the-preview), which the console makes with
+your sign-in when you open the page. The page does not update itself.
+
+| List | Holds |
+| --- | --- |
+| Without a backup | The subjects that are not opted out, each with its state and what the state means |
+| Opted out on purpose | The subjects whose state is `Disabled` or `ObservedOnly` |
+| Not known | The subjects whose state your sign-in may not learn |
+
+A subject in none of the lists has a `Registered` DataSet. That says that the platform schedules its backups, not that
+they succeed.
+
+The lists are complete only when the page names nothing you may not read. Where you may not list a subject kind, the
+page names the kind and lists no subject of it. Where you may not list the policies or the DataSets of the scope, the
+page shows that cluster as `Access denied`. A cluster that fails does not hide the others.
+
+A fleet console decides each cluster's enrollment by the cluster's `name` in [the inventory](#the-fleet-inventory), so
+that name must be the cluster's `cluster.name`.
 
 ### Observed data sets
 
@@ -291,6 +315,7 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 | Tool | Takes or returns | Served by |
 | --- | --- | --- |
 | `backup_status` | Optionally `namespace` | A cluster's console and the fleet |
+| `backup_coverage` | Optionally `namespace`: the [stores without a backup](#stores-without-a-backup), as `unprotected`, `optedOut`, `unknown`, what each state means (`reasons`) and what you may not read (`unread`) | A cluster's console and the fleet |
 | `list_point_files` | A point: its files, with whether the caller may download them | A cluster's console and the fleet |
 | `read_point_file` | A range of one file of at most 1 MiB, as text or a base64 blob | A cluster's console and the fleet |
 | `start_backup`, `start_restore_test` | `namespace`, `dataSet`, `reason` | A cluster's console and the fleet, with `--enable-jobs` |
@@ -310,7 +335,8 @@ The console makes no second copy of a point that is `Preserved` or being preserv
 
 `GET /api/v1/status` returns the view of `/` as JSON; `?namespace=<namespace>` narrows it to one namespace.
 
-- The field `inventoryScope` is `registeredDataSets`. Stores without a DataSet have no entry.
+- The field `inventoryScope` is `registeredDataSets`. Stores without a DataSet have no entry; the Coverage page and
+  the MCP tool `backup_coverage` list [them](#stores-without-a-backup).
 - The data set list shows each procedure-bound DataSet's tier, its newest backup and restore test, and its next ones.
   A missing tier means the enrollment has yet to report it.
 - Restore history lists retained Restore requests with their steps and times.
@@ -328,6 +354,7 @@ The console makes no second copy of a point that is `Preserved` or being preserv
 | Recovery points | `list` on the archive API's `recoverypoints` |
 | A point's files as a download | `get` on `recoverypoints/download` in its namespace |
 | Sizes and quotas | Nothing further: they come from the DataSets' `status.storage` |
+| Stores without a backup | `list` on `backupenrollmentpolicies`, `datasets` and each subject kind the policies select; `get` on their `namespaces` and on their `backupprocedures` or `clusterbackupprocedures`; `list` on `backuptiers` and `backupquotas` to tell an unknown tier and a refusing quota |
 
 To preserve a point, a person needs ClusterRole `yoink-point-preserver`
 ([preserve a point](../how-to/preserve-a-point.md)). The console asks for nothing further.

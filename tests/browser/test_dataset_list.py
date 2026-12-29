@@ -165,9 +165,7 @@ def test_problems_come_first_and_columns_sort(page: Page) -> None:
 
 def test_what_the_list_does_not_hold_yet_is_said(page: Page) -> None:
     page.goto("/datasets?cluster=east")
-    expect(page.locator("#datasets .gap")).to_have_text(
-        "Stores that no enrollment rule backs up are not listed: the platform does not report them yet."
-    )
+    expect(page.locator("#datasets .gap")).to_have_text("Stores without a data set are not listed here: Coverage lists them.")
 
 
 @pytest.mark.parametrize(
@@ -281,3 +279,13 @@ def test_phone_search_leaves_state_tier_and_kind_within_reach(page: Page) -> Non
     expect(tier).to_be_hidden()
     page.get_by_role("button", name="Clear filters").click()
     expect(summary).to_have_text("More filters")
+
+
+def test_coverage_names_the_stores_without_a_backup(page: Page) -> None:
+    page.goto("/datasets?cluster=east")
+    page.get_by_role("main").get_by_role("link", name="Coverage").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Coverage")
+    gaps = page.get_by_role("table", name="Without a backup in east")
+    expect(gaps.get_by_role("row").filter(has_text="reports")).to_contain_text("WouldRegister")
+    expect(gaps.get_by_role("row").filter(has_text="orders")).to_have_count(0)
+    expect(page.get_by_role("table", name="Opted out on purpose in east")).to_contain_text("scratch")

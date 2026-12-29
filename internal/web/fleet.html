@@ -26,7 +26,7 @@
 <div class="table-wrap"><table class="records" aria-labelledby="view-title" data-records="datasets">{{template "dataset-head"}}
 {{range .Records}}{{template "dataset-record" .}}{{end}}
 </table></div><p class="empty">No registered DataSets reported in this scope.</p>
-<p class="gap">Stores that no enrollment rule backs up are not listed: the platform does not report them yet.</p></section>
+<p class="gap">Stores without a data set are not listed here: <a href="{{list "coverage" .Selected .Namespace}}">Coverage</a> lists them.</p></section>
 {{else}}{{template "health" .Tiles}}
 <div class="overview-panels">
 {{template "attention" .}}

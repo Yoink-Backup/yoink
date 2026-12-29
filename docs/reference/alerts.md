@@ -47,7 +47,7 @@ The chart ships no rule on the age of a data set's newest point (`yoink_newest_t
 
 | Alert | Fires when | For | Labels | Where the cause shows |
 | --- | --- | --- | --- | --- |
-| `YoinkSubjectUnprotected` | An enrollment policy selects a subject, but its DataSet is in another state than `Registered`, `Disabled` or `ObservedOnly` (`yoink_enrollment_subject`) | 1h | `dataset`, `subject_kind`, `subject_name`, `policy`, `state` | The DataSet's `status.enrollment`, or `yoink preview-enrollment` ([enrollment](enrollment-qualification.md)) |
+| `YoinkSubjectUnprotected` | An enrollment policy selects a subject, but its DataSet is in another state than `Registered`, `Disabled` or `ObservedOnly` (`yoink_enrollment_subject`) | 1h | `dataset`, `subject_kind`, `subject_name`, `policy`, `state` | The DataSet's `status.enrollment`, the console's Coverage page, or `yoink preview-enrollment` ([enrollment](enrollment-qualification.md)) |
 | `YoinkEnrollmentCoverageStale` | The coordinator has not read the enrollment's coverage for an hour (`yoink_enrollment_coverage_timestamp_seconds`). `YoinkSubjectUnprotected` sees no newly unprotected subject meanwhile | 15m | none | The leading coordinator's log, which names the failed enrollment coverage pass |
 
 ## Backups

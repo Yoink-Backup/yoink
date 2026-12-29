@@ -17,7 +17,7 @@ import (
 
 func TestMCPToolsAskForAReasonWhereAPersonMustGiveOne(t *testing.T) {
 	var got []jobRequest
-	h := statusMCP(nil, func(_ context.Context, _ string, req jobRequest) (string, int) {
+	h := statusMCP(nil, nil, func(_ context.Context, _ string, req jobRequest) (string, int) {
 		got = append(got, req)
 		return "r", http.StatusCreated
 	}, nil, nil)

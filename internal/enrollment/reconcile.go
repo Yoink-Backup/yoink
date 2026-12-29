@@ -41,6 +41,8 @@ type Result struct {
 	SubjectName       string `json:"subjectName"`
 	Policy            string `json:"policy,omitempty"`
 	Tier              string `json:"tier,omitempty"`
+	// dataSet names the DataSet that names the subject, empty when it has none.
+	dataSet string
 }
 
 func registrationResult(key subject, name, state string, chosen *Match) Result {
@@ -69,7 +71,7 @@ func (c Controller) procedure(ctx context.Context, m Match) (map[string]subject,
 		gvr.Resource = "backupprocedures"
 		namespace = m.Namespace
 	}
-	obj, err := c.Platform.Resource(gvr).Namespace(namespace).Get(ctx, m.Procedure.Name, metav1.GetOptions{})
+	obj, err := c.readProcedure(ctx, gvr, namespace, m.Procedure.Name)
 	if err != nil {
 		return nil, restoreModes{}, err
 	}
@@ -77,6 +79,23 @@ func (c Controller) procedure(ctx context.Context, m Match) (map[string]subject,
 		return nil, restoreModes{}, errors.New("the selected procedure is being deleted")
 	}
 	return acceptedInputs(obj, m.APIVersion, m.Kind)
+}
+
+// readProcedure gets a procedure, once per Coverage, which asks for one of every subject.
+func (c Controller) readProcedure(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error) {
+	get := func() (*unstructured.Unstructured, error) {
+		return c.Platform.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	}
+	if c.partial == nil {
+		return get()
+	}
+	key := gvr.Resource + "/" + namespace + "/" + name
+	read, ok := c.partial.procedures[key]
+	if !ok {
+		read.obj, read.err = get()
+		c.partial.procedures[key] = read
+	}
+	return read.obj, read.err
 }
 
 // acceptedInputs returns the inputs the procedure accepts for a subject of the API version and kind, and the restore
@@ -131,6 +150,9 @@ func (c Controller) qualifyProcedure(ctx context.Context, m Match, obj *unstruct
 	if m.Mode == "disabled" {
 		return "Disabled", restoreModes{}, nil
 	}
+	if m.Mode == modeUnreadNamespace {
+		return StateUnknown, restoreModes{}, nil
+	}
 	if m.Mode == "explicitDataSet" && (obj == nil || obj.GetAnnotations()[api.Key("enrolled-source-uid")] != "") {
 		return "ExplicitDataSetRequired", restoreModes{}, nil
 	}
@@ -143,6 +165,12 @@ func (c Controller) qualifyProcedure(ctx context.Context, m Match, obj *unstruct
 	}
 	if errors.Is(err, errInvalidProcedure) {
 		return "InvalidProcedure", restoreModes{}, nil
+	}
+	if c.partial.refused(err, "You may not get "+m.Procedure.Kind+" "+m.Procedure.Name+", so the state of its subjects is not known.") {
+		if obj == nil {
+			return StateUnregistered, restoreModes{}, nil
+		}
+		return StateUnknown, restoreModes{}, nil
 	}
 	if err != nil {
 		return "", restoreModes{}, err
@@ -276,7 +304,11 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 	byName := map[string]bool{}
 	observed := map[subject]bool{} // subjects with an External DataSet: someone else's points of them are observed
 	bySubject := map[subject][]*unstructured.Unstructured{}
-	err := c.listPlatform(ctx, readSets, "", func(obj *unstructured.Unstructured) error {
+	within := ""
+	if c.partial != nil {
+		within = c.partial.namespace
+	}
+	err := c.listPlatform(ctx, readSets, within, func(obj *unstructured.Unstructured) error {
 		byName[obj.GetNamespace()+"/"+obj.GetName()] = true
 		spec, err := readRegistration(obj)
 		if err != nil {
@@ -298,6 +330,10 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 	for key, objects := range bySubject {
 		matches := byRef[key]
 		delete(byRef, key)
+		// a kind the caller may not list says nothing of its DataSets
+		if len(matches) == 0 && c.partial != nil && c.partial.unlisted[key.APIVersion+" "+key.Kind] {
+			continue
+		}
 		for _, obj := range objects {
 			state := "Unmatched"
 			if slices.Contains(inv.Unserved, key.APIVersion+" "+key.Kind) {
@@ -334,7 +370,9 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 					return results, err
 				}
 			}
-			results = append(results, registrationResult(key, obj.GetName(), state, chosen))
+			result := registrationResult(key, obj.GetName(), state, chosen)
+			result.dataSet = obj.GetName()
+			results = append(results, result)
 		}
 	}
 	var refused map[string]bool // read once, when the first subject would newly register
@@ -407,6 +445,9 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 // DataSet: the points someone else makes of it are observed, and the platform holds no backup of it.
 const ObservedOnly = "ObservedOnly"
 
+// modeUnreadNamespace is a Match whose namespace's annotations a Coverage may not read.
+const modeUnreadNamespace = "unreadNamespace"
+
 // StorageQuotaExceeded is the state of a subject that would be registered but for a storage quota: a BackupQuota of
 // its namespace or of the cluster is exceeded and its enforcement is Refuse, so no new data set is enrolled there
 // until the quota has room again. No DataSet is made for it; the quota's status names the scope that refuses.
@@ -416,6 +457,9 @@ const StorageQuotaExceeded = "StorageQuotaExceeded"
 // the quotas' status; the key "" stands for the whole cluster.
 func (c Controller) refusedNamespaces(ctx context.Context) (map[string]bool, error) {
 	list, err := c.Platform.Resource(api.BackupQuotas).List(ctx, metav1.ListOptions{})
+	if c.partial.refused(err, "You may not list BackupQuotas, so a store a quota refuses shows as WouldRegister.") {
+		return map[string]bool{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list BackupQuotas: %w", err)
 	}

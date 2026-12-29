@@ -1,0 +1,29 @@
+{{/* The stores without a backup: per cluster, every subject an enrollment policy selects that has no Registered DataSet,
+     the deliberate opt-outs apart from the gaps, as far as the person may read them. */}}
+{{define "coverage"}}<!doctype html>
+<html lang="en"><head>{{template "head" (printf "%s · Yoink!" (label .View))}}</head>
+<body>{{template "frame" (frame .View .Selected .Namespace .Namespaces .Viewer)}}
+<main id="main" class="page" tabindex="-1" data-view="{{.View}}">{{template "view-heading" (dict "Label" (label .View) "Count" "")}}
+<p class="note">The stores the enrollment policies select that have no Registered data set, so the platform takes no backup of them. Whether the backups of the registered ones succeed is on <a href="{{list "datasets" .Selected .Namespace}}">Data sets</a>.</p>
+{{range .Results}}<section class="coverage-cluster" aria-label="Coverage of {{.Cluster}}" data-cluster="{{.Cluster}}">
+<h2>{{.Cluster}}{{with .State}} {{template "status" (pill "warn" .)}}{{end}}</h2>
+{{if .Report}}{{$cluster := .}}{{with .Report}}
+{{if .Unread}}<div class="banner warn"><p>Your sign-in may not read everything here, so stores without a backup may be missing:</p><ul>{{range .Unread}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<p>{{len .Unprotected}} without a backup · {{len .OptedOut}} opted out · {{.Registered}} registered{{with .Unknown}} · {{len .}} not known{{end}}</p>
+{{if not .Policies}}<p class="banner warn">This cluster has no enrollment policy, so no store in it is registered.</p>
+{{else if and (not .Subjects) $cluster.Complete}}<p class="note">The policies select nothing here.</p>
+{{else if and (not .Unprotected) (not .Unknown) $cluster.Complete}}<p class="note">Every subject the policies select here that is not opted out has a Registered DataSet.</p>{{end}}
+{{if .Unprotected}}{{template "coverage-table" (dict "Title" "Without a backup" "Tone" "warn" "Subjects" .Unprotected "Cluster" $cluster)}}{{end}}
+{{if .Unknown}}{{template "coverage-table" (dict "Title" "Not known" "Tone" "off" "Subjects" .Unknown "Cluster" $cluster)}}{{end}}
+{{if .OptedOut}}{{template "coverage-table" (dict "Title" "Opted out on purpose" "Tone" "off" "Subjects" .OptedOut "Cluster" $cluster)}}{{end}}
+{{end}}{{else}}<p class="note" role="status">{{with .Why}}<span class="verbatim">{{.}}</span> {{end}}Which of its stores have no backup is not known.</p>{{end}}
+</section>{{end}}
+</main></body></html>{{end}}
+
+{{define "coverage-table"}}<h3>{{.Title}}</h3>
+<div class="table-wrap"><table class="records" aria-label="{{.Title}} in {{.Cluster.Cluster}}"><thead><tr><th scope="col">Store</th><th scope="col">Namespace</th><th scope="col">State</th><th scope="col">Why</th></tr></thead><tbody>
+{{range $s := .Subjects}}<tr class="record-row"><th scope="row"><span class="record-name">{{with $.Cluster.Href $s}}<a href="{{.}}">{{$s.Name}}</a>{{else}}{{$s.Name}}{{end}}</span><small class="reason">{{$s.Kind}}</small></th>
+<td data-label="Namespace">{{.Namespace}}</td>
+<td data-label="State">{{template "status" (pill $.Tone .State)}}</td>
+<td data-label="Why">{{index $.Cluster.Report.Reasons .State}}</td></tr>{{end}}
+</tbody></table></div>{{end}}

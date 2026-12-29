@@ -2165,6 +2165,166 @@
    "spec": {
     "captureEvery": "4h"
    }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "BackupEnrollmentPolicy",
+   "metadata": {
+    "name": "postgresql"
+   },
+   "spec": {
+    "subjects": [
+     {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase"
+     }
+    ],
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    },
+    "instanceAnnotation": {
+     "key": "stores.example.com/backup",
+     "values": [
+      "enabled",
+      "disabled"
+     ]
+    },
+    "defaultEnrollment": {
+     "otherwise": "enabled"
+    },
+    "tierAssignment": {
+     "otherwise": "t1"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "ClusterBackupProcedure",
+   "metadata": {
+    "name": "postgres-logical-v2"
+   },
+   "spec": {
+    "subjectTypes": [
+     {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "artifact-keeper",
+    "name": "postgresql"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "idp",
+    "name": "postgresql"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "relay-engine",
+    "name": "relay"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "wiki",
+    "name": "postgresql"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "shop",
+    "name": "orders",
+    "uid": "subject-shop-orders"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "shop",
+    "name": "payments",
+    "uid": "subject-shop-payments"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "shop",
+    "name": "carts",
+    "uid": "subject-shop-carts"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "shop",
+    "name": "reports"
+   }
+  },
+  {
+   "apiVersion": "stores.example.com/v1alpha1",
+   "kind": "PostgreSQLDatabase",
+   "metadata": {
+    "namespace": "shop",
+    "name": "scratch",
+    "annotations": {
+     "stores.example.com/backup": "disabled"
+    }
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "artifact-keeper"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "idp"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "relay-engine"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "shop"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Namespace",
+   "metadata": {
+    "name": "wiki"
+   }
   }
  ],
  "logs": {

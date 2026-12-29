@@ -42,7 +42,7 @@ func needsReason(kind string) bool {
 	return kind == requestPointBeside
 }
 
-func statusMCP(read func(context.Context, string, string) (Status, error), start jobStarter, points *mcpPoints, confirmed *guarded) http.HandlerFunc {
+func statusMCP(read func(context.Context, string, string) (Status, error), coverage coverageReader, start jobStarter, points *mcpPoints, confirmed *guarded) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if len(r.Header.Values("Origin")) != 0 {
@@ -103,10 +103,13 @@ func statusMCP(read func(context.Context, string, string) (Status, error), start
 		case "tools/list":
 			tools := []mcpObject{{
 				"name":        "backup_status",
-				"description": "Show backup and restore status for this cluster.",
+				"description": "Show backup and restore status of this cluster's registered data sets; backup_coverage lists the stores without one.",
 				"inputSchema": mcpObject{"type": "object", "properties": mcpObject{"namespace": mcpObject{"type": "string", "description": "Limit discovery to this Kubernetes namespace."}}, "additionalProperties": false},
 				"annotations": mcpObject{"readOnlyHint": true},
 			}}
+			if coverage != nil {
+				tools = append(tools, coverageTool())
+			}
 			if start != nil {
 				for _, tool := range mcpJobTools {
 					required := []string{"namespace", "dataSet"}
@@ -240,6 +243,15 @@ func statusMCP(read func(context.Context, string, string) (Status, error), start
 			}
 			if points != nil && (params.Name == "list_point_files" || params.Name == "read_point_file") {
 				result, rpcError := points.call(r.Context(), token, params.Name, params.Arguments)
+				if rpcError != nil {
+					response["error"] = rpcError
+				} else {
+					response["result"] = result
+				}
+				break
+			}
+			if coverage != nil && params.Name == coverageToolName {
+				result, rpcError := callCoverage(r.Context(), coverage, token, params.Arguments)
 				if rpcError != nil {
 					response["error"] = rpcError
 				} else {

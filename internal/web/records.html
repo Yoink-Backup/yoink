@@ -12,6 +12,7 @@
 {{with .RunningHref}}<a class="tile run" href="{{.}}"{{if not $.Running}} data-zero{{end}}><span>Running now</span> <strong>{{$.Running}}</strong></a>
 {{else}}<button type="button" class="tile run" data-filter="running" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Running}} data-zero{{end}}><span>Running</span> <strong data-count>{{.Running}}</strong></button>{{end}}
 {{with .Other}}<div class="other-states">Other states · <a href="{{$.OtherHref}}">{{.}}</a></div>{{end}}
+{{with .CoverageHref}}<div class="other-states">These count data sets only · <a href="{{.}}">Stores without a backup</a></div>{{end}}
 </section>{{end}}
 
 {{define "filter-result"}}<p id="filter-result" role="status"></p>{{end}}
