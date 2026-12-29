@@ -904,6 +904,9 @@ func TestDisablingPeriodicRunsClearsSchedulesAndPreservesEnrollment(t *testing.T
 		if (schedule(t, platform, "orders").NextBackup != nil) != want || (schedule(t, platform, "snapshots").NextRestoreTest != nil) != want {
 			t.Fatalf("want scheduled runs: %t", want)
 		}
+		if schedule(t, platform, "orders").OnDemand == want || schedule(t, platform, "snapshots").OnDemand == want {
+			t.Fatalf("want onDemand recorded: %t", !want)
+		}
 	}
 	pass(true)
 	now = now.Add(8 * 24 * time.Hour)
@@ -913,6 +916,13 @@ func TestDisablingPeriodicRunsClearsSchedulesAndPreservesEnrollment(t *testing.T
 	for _, action := range platform.Actions() {
 		if action.GetVerb() == "create" || action.GetVerb() == "delete" {
 			t.Fatalf("unexpected action while disabled: %v", action)
+		}
+	}
+	platform.ClearActions()
+	pass(false)
+	for _, action := range platform.Actions() {
+		if action.GetVerb() == "patch" {
+			t.Fatalf("an unchanged schedule was written again: %v", action)
 		}
 	}
 	s.DisablePeriodicRuns = false

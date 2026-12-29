@@ -83,6 +83,9 @@ func ParseCadence(s string) (time.Duration, error) {
 // ScheduleStatus is the part of a procedure-bound DataSet's status that the coordinator's scheduler writes: when its
 // next backup and restore test are due and by which tier rule, and the backup slots an unfinished earlier run held up.
 type ScheduleStatus struct {
+	// OnDemand says that the scheduler starts no backup and no restore test of the data set: a person or a change test
+	// does. Then nothing is due.
+	OnDemand        bool     `json:"onDemand,omitempty"`
 	NextBackup      *NextRun `json:"nextBackup,omitempty"`
 	NextRestoreTest *NextRun `json:"nextRestoreTest,omitempty"`
 	// WaitingSlot is the current slot while its Backup waits for an unfinished earlier run; SkippedSlot the newest slot

@@ -45,7 +45,8 @@ failure message, and the sealed point's repository run.
 ### Scheduling
 
 The coordinator schedules captures and restore tests by default. With `--periodic-runs=false` it clears the
-schedule fields on DataSets and starts no tier-based runs, including restore tests of external points.
+schedule fields on DataSets, records `status.onDemand` there and starts no tier-based runs, including restore tests of
+external points.
 Existing runs continue. Enrollment, external point discovery, manual runs, change tests, replacement checks and
 history pruning continue. The flag does not change a provider's snapshot schedule or the reader's age metrics.
 

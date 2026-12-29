@@ -23,16 +23,20 @@ func TestStatusTextShowsEachDataSetAndWhatNeedsAttention(t *testing.T) {
 		Schedule: api.ScheduleStatus{NextBackup: &api.NextRun{At: *at(2 * time.Hour)}},
 		Finished: []statusview.FinishedRestore{{Phase: api.Failed}, {Phase: api.Succeeded, Finished: at(-26 * time.Hour)}},
 		Storage:  &statusview.Storage{StoredBytes: 3 << 30, CaptureRefused: "the quota is full"},
-	}, {Namespace: "shop", Name: "carts"}}, Restores: []statusview.Restore{{
+	}, {Namespace: "shop", Name: "carts"}, {
+		Namespace: "shop", Name: "drafts", Tier: "t2", Binding: &statusview.ProcedureBinding{State: "Registered"},
+		Schedule: api.ScheduleStatus{OnDemand: true},
+	}}, Restores: []statusview.Restore{{
 		Namespace: "shop", Name: "drill-1", DataSet: "orders", Mode: "drill", Phase: api.Failed, Created: *at(-time.Hour),
 		Explanation: &failure.Explanation{Summary: "It ran out of memory.", Action: "Raise the limit."},
 	}}}
-	want := `Cluster east: 2 data sets, 1 retained restore
+	want := `Cluster east: 3 data sets, 1 retained restore
 
 Data sets
 DATA SET     STATE       TIER  NEXT BACKUP  LAST RESTORE        STORED
 shop/orders  Registered  t2    in 2h        Succeeded 1d2h ago  3.0 GiB
 shop/carts   -           -     -            -                   -
+shop/drafts  Registered  t2    on demand    -                   -
 
 Retained restores
 RESTORE       DATA SET  MODE   PHASE   REQUESTED

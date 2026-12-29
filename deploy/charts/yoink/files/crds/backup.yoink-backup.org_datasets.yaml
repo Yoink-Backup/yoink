@@ -798,6 +798,11 @@ spec:
                 description: The generation the status is of.
                 format: int64
                 type: integer
+              onDemand:
+                description: |-
+                  True while the coordinator starts no scheduled backup or restore test (--periodic-runs=false): only a request or
+                  a change test starts one, so no next run is due. Unset otherwise.
+                type: boolean
               refusedBackup:
                 description: |-
                   The newest scheduled backup the platform refused to start, such as under an exceeded quota that refuses

@@ -135,7 +135,8 @@ func assessHealth(d statusview.DataSet, e procedureEvidence, now time.Time) data
 	}
 	h.Unreadable = e.Unreadable
 	h.NoResults = e.Backup == nil && e.Drill == nil && !e.Unreadable
-	if !e.Unreadable {
+	// nothing is late where no schedule starts a backup
+	if !e.Unreadable && !d.Schedule.OnDemand {
 		h.Overdue = overdue(e.Cadence, h.LastGood, d.Created, now)
 	}
 	return h
