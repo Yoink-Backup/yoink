@@ -113,15 +113,16 @@ nothing (`InvalidProcedure`), and the CRD's validation refuses it.
 1. It fetches the point.
 2. Step `store`: it creates the store and records it in the Restore's `status.target` (`apiVersion`, `kind`, `name`,
    `uid`) as soon as it exists. The step then waits until the store connects, that is until the grant of every into
-   binding that the into steps bind resolves on the new store to Secrets and ConfigMaps that hold the granted keys.
-   The store's provisioner writes those once the store is ready.
+   binding that the into steps bind resolves on the new store to Secrets and ConfigMaps that hold the granted keys,
+   and until the store is Ready if it reports a `Ready` condition: a provisioner may write the connection before the
+   store's user may use the store.
 3. The into steps write the point into the new store through grants on it and report what they checked
    (`status.checked`).
 4. The Restore succeeds as `Restored`, naming the store.
 
 | Failure | Class |
 | --- | --- |
-| The store does not connect within the step deadline | `Timeout` |
+| The store does not connect or is not Ready within the step deadline | `Timeout` |
 | A store of that name exists that the Restore did not create (no label of its UID); it is left untouched | `InvalidDeclaration` |
 | The point's frozen procedure declares no beside, for a Restore the coordinator meets anyway | `InvalidDeclaration` |
 

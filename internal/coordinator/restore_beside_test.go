@@ -223,6 +223,71 @@ func TestARestoreBesideWhoseStoreNeverConnectsTimesOut(t *testing.T) {
 	}
 }
 
+// A provisioner may write a new store's connection before its user may use the store, such as a database whose owner is
+// granted it last: the into steps wait until a store that reports a Ready condition is Ready.
+func TestARestoreBesideWaitsUntilItsStoreIsReady(t *testing.T) {
+	e, restore, cat := besideEnv(t)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	ready := func(status, message string) {
+		t.Helper()
+		store, err := besideStore(t, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": status, "reason": "Creating", "message": message}}}
+		if _, err := e.platform.Resource(databases).Namespace("shop").Update(t.Context(), store, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run.reconcile()
+	run.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
+	run.reconcile()
+	connect(t, e, besideStoreOf)
+	ready("False", "Unready resources: privilege")
+	run.reconcile()
+	into := shortName(uid, "i1")
+	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), into, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("an into step ran before the new store was Ready: %v", err)
+	}
+	if s := run.status(); s.Phase != api.Running || stepState(s, BesideStoreStep) != api.Running {
+		t.Fatalf("a store that is not Ready keeps the beside waiting: %+v", s)
+	}
+	ready("True", "")
+	run.reconcile()
+	if s := run.status(); stepState(s, BesideStoreStep) != api.Succeeded {
+		t.Fatalf("the store step ends once the store is Ready: %+v", s.Steps)
+	}
+	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), into, metav1.GetOptions{}); err != nil {
+		t.Fatalf("the into step runs once the store is Ready: %v", err)
+	}
+}
+
+// A new store that connects but never becomes Ready fails the beside as a timeout that says why it is not Ready.
+func TestARestoreBesideWhoseStoreNeverBecomesReadyTimesOut(t *testing.T) {
+	e, restore, cat := besideEnv(t)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	run.reconcile()
+	run.finish(shortName(string(restore.GetUID()), "fetch"), "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
+	run.reconcile()
+	connect(t, e, besideStoreOf)
+	store, err := besideStore(t, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "Unready resources: privilege"}}}
+	if _, err := e.platform.Resource(databases).Namespace("shop").Update(t.Context(), store, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(2 * time.Hour)
+	run.reconcile()
+	s := run.status()
+	c := meta.FindStatusCondition(s.Conditions, Succeeded)
+	if s.Phase != api.Failed || c == nil || c.Reason != string(failure.Timeout) || !strings.Contains(s.cause(), "Unready resources: privilege") {
+		t.Fatalf("a store that never becomes Ready fails the beside as a timeout: %+v", s)
+	}
+}
+
 // A store of the new store's name that the Restore did not create is someone else's: the beside fails and leaves it.
 func TestARestoreBesideNeverTakesOverAStoreItDidNotCreate(t *testing.T) {
 	e, restore, cat := besideEnv(t)
