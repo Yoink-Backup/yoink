@@ -75,8 +75,9 @@ func besideCause(err error, status restoreStatus) error {
 }
 
 // besideStore creates the beside's new store once and records it (status.target), then reports whether it connects:
-// whether the grant of every into binding resolves on it to Secrets and ConfigMaps that hold their keys. A store that
-// does not connect within the step deadline fails the beside as a timeout.
+// whether the grant of every into binding resolves on it to Secrets and ConfigMaps that hold their keys, and the store is
+// Ready if it reports a Ready condition. A store that does not connect within the step deadline fails the beside as a
+// timeout.
 func (r *Runner) besideStore(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, c enrollment.CaptureCatalog, beside enrollment.BesideStore, status *restoreStatus) (bool, error) {
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	id := spec.Authorization.Store
@@ -133,6 +134,13 @@ func (r *Runner) besideStore(ctx context.Context, restore *unstructured.Unstruct
 	if err != nil {
 		return false, failStep(status, BesideStoreStep, classOf(err, failure.InvalidDeclaration), err, r.Now())
 	}
+	if waiting == "" {
+		// a provisioner may write the connection before the store's user may use it, such as a database whose owner is
+		// granted it last
+		if ready := readinessOf(store, r.Now()); !ready.Ready {
+			waiting = "it is not Ready: " + ready.Why
+		}
+	}
 	if waiting != "" {
 		if r.Now().Sub(store.GetCreationTimestamp().Time) > r.StepDeadline {
 			cause := fmt.Errorf("%s %s did not connect within %s: %s", status.Target.Kind, status.Target.Name, r.StepDeadline, waiting)
@@ -164,7 +172,7 @@ func (r *Runner) besideTarget(ctx context.Context, ns string, status restoreStat
 
 // storeConnects reports what a new store still lacks before the into steps can write into it, empty once nothing: the
 // grant of every into binding they bind resolves on the store to Secrets and ConfigMaps that hold the granted keys, the
-// connection its provisioner writes once the store is ready. A grant that does not cover the store is an error.
+// connection its provisioner writes. A grant that does not cover the store is an error.
 func (r *Runner) storeConnects(ctx context.Context, ns string, c enrollment.CaptureCatalog, store *unstructured.Unstructured) (string, error) {
 	var proc intoActions
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {

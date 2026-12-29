@@ -1,0 +1,1 @@
+- A restore beside the live data waits until its new store is Ready, if the store reports a `Ready` condition, before it writes the point into it. It waited for the connection only, which a provisioner may write before the store's user may use the store, so the into steps could fail with a permission error (`ToolFailed`).
