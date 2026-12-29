@@ -150,7 +150,7 @@ func (r mcpResult) confirmation() string {
 
 func (c *guardedCluster) mcp(t *testing.T, ctx context.Context, token, method string, params any) mcpResult {
 	t.Helper()
-	h := statusMCP(nil, nil, func(context.Context, string, jobRequest) (string, int) { return "", http.StatusBadRequest }, nil, c.g)
+	h := mcpServer{[]*clusterTools{{cluster: "cell", confirmed: c.g, start: func(context.Context, string, jobRequest) (string, int) { return "", http.StatusBadRequest }}}}
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +359,7 @@ func TestTheGuardedToolsAreOfferedOnlyWithJobs(t *testing.T) {
 		}
 	}
 	// a console without --enable-jobs has no starter and no guarded actions
-	h := statusMCP(nil, nil, nil, nil, nil)
+	h := mcpServer{[]*clusterTools{{cluster: "cell"}}}
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan_preserve","arguments":{}}}`))
 	r.Header.Set("Authorization", "Bearer alice")
 	r.Header.Set("Content-Type", "application/json")

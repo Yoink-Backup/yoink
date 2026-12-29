@@ -143,6 +143,7 @@ func NewFleet(targets []FleetCluster, jobs Jobs) (http.Handler, error) {
 		names = append(names, target.Name)
 	}
 	followers, logs := map[string]follower{}, map[string]logFollower{}
+	var mcp mcpServer
 	for _, target := range targets {
 		u, err := url.Parse(target.Server)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
@@ -154,6 +155,7 @@ func NewFleet(targets []FleetCluster, jobs Jobs) (http.Handler, error) {
 			return nil, fmt.Errorf("cluster %s: %w", target.Name, err)
 		}
 		consoles[target.Name] = c
+		mcp.clusters = append(mcp.clusters, c.tools)
 		followers[target.Name], logs[target.Name] = c.follow, c.logs
 		mux.Handle(prefix+"/", http.StripPrefix(prefix, c.handler))
 	}
@@ -179,6 +181,7 @@ func NewFleet(targets []FleetCluster, jobs Jobs) (http.Handler, error) {
 	mux.HandleFunc("GET /points", listing)
 	mux.HandleFunc("GET /coverage", coveragePage(names, consoles, pages(place{Fleet: true, Clusters: names})))
 	mux.HandleFunc("GET /api/v1/status", listing)
+	mux.Handle("POST /mcp", mcp)
 	mux.HandleFunc("GET /events", serveEvents(names, followers, logs))
 	mux.HandleFunc("GET /access", func(w http.ResponseWriter, r *http.Request) {
 		c := consoles[r.URL.Query().Get("cluster")]
@@ -189,6 +192,22 @@ func NewFleet(targets []FleetCluster, jobs Jobs) (http.Handler, error) {
 		c.rights(w, r)
 	})
 	return mux, nil
+}
+
+// fleetReadTimeout bounds one cluster's read among several, so that a slow one holds up no other for long.
+const fleetReadTimeout = 8 * time.Second
+
+// readState says in the console's words how a read of a cluster ended.
+func readState(err error) string {
+	switch {
+	case err == nil:
+		return "Available"
+	case apierrors.IsForbidden(err):
+		return "Access denied"
+	case apierrors.IsUnauthorized(err):
+		return "Sign-in required"
+	}
+	return "Unavailable"
 }
 
 func fleetOverview(names []string, consoles map[string]*clusterConsole, display *template.Template) http.HandlerFunc {
@@ -242,35 +261,29 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 			if r.URL.Path == "/points" {
 				// The archive has its own availability and permissions.
 				group.Go(func() {
-					ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+					ctx, cancel := context.WithTimeout(r.Context(), fleetReadTimeout)
 					defer cancel()
 					result.Points = consoles[name].points(ctx, token, ns, dataset)
 				})
 			}
 			group.Go(func() {
 				// Bound a slow cluster independently of the other targets.
-				ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+				ctx, cancel := context.WithTimeout(r.Context(), fleetReadTimeout)
 				defer cancel()
 				s, err := consoles[name].read(ctx, token, ns)
-				switch {
-				case err == nil:
-					result.State = "Available"
-					result.Status = &s
-					switch r.URL.Path {
-					case "/runs":
-						result.Runs = consoles[name].runs(ctx, token, s, dataset)
-					case "/", "/datasets", "/api/v1/status":
-						result.Activity = newDashboard(s, place{Fleet: true, Clusters: names, Cluster: name}).Activity
-						for i := range result.Activity {
-							result.Activity[i].Cluster = name
-						}
+				result.State = readState(err)
+				if err != nil {
+					return
+				}
+				result.Status = &s
+				switch r.URL.Path {
+				case "/runs":
+					result.Runs = consoles[name].runs(ctx, token, s, dataset)
+				case "/", "/datasets", "/api/v1/status":
+					result.Activity = newDashboard(s, place{Fleet: true, Clusters: names, Cluster: name}).Activity
+					for i := range result.Activity {
+						result.Activity[i].Cluster = name
 					}
-				case apierrors.IsForbidden(err):
-					result.State = "Access denied"
-				case apierrors.IsUnauthorized(err):
-					result.State = "Sign-in required"
-				default:
-					result.State = "Unavailable"
 				}
 			})
 		}

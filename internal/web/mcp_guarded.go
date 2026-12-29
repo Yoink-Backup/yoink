@@ -129,8 +129,11 @@ func recoverTargetOf(args map[string]string) recoverTarget {
 	return recoverTarget{Namespace: args["namespace"], DataSet: args["dataSet"], Point: args["point"]}
 }
 
-// list describes the tools.
+// list describes the tools, none on a console that only reads.
 func (g *guarded) list() []mcpObject {
+	if g == nil {
+		return nil
+	}
 	var tools []mcpObject
 	for _, t := range guardedTools {
 		properties := mcpObject{}

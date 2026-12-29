@@ -182,17 +182,24 @@ func TestTheMCPServerReportsTheStoresWithoutABackup(t *testing.T) {
 	var answer struct {
 		Result struct {
 			Structured struct {
-				Registered  int
-				Unprotected []struct{ Namespace, Kind, Name, State string }
-				OptedOut    []struct{ Name, State string }
-				Reasons     map[string]string
+				Clusters []struct {
+					Coverage struct {
+						Registered  int
+						Unprotected []struct{ Namespace, Kind, Name, State string }
+						OptedOut    []struct{ Name, State string }
+						Reasons     map[string]string
+					}
+				}
 			} `json:"structuredContent"`
 		}
 	}
 	if err := json.Unmarshal([]byte(call(toolCall("backup_coverage", `{"namespace":"shop"}`))), &answer); err != nil {
 		t.Fatal(err)
 	}
-	got := answer.Result.Structured
+	if len(answer.Result.Structured.Clusters) != 1 {
+		t.Fatalf("got %+v", answer)
+	}
+	got := answer.Result.Structured.Clusters[0].Coverage
 	if got.Registered != 1 || len(got.Unprotected) != 1 || got.Unprotected[0].Name != "forgotten" || got.Unprotected[0].State != "WouldRegister" ||
 		len(got.OptedOut) != 1 || got.OptedOut[0].State != "Disabled" || got.Reasons["WouldRegister"] == "" {
 		t.Errorf("got %+v", got)

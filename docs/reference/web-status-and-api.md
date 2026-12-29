@@ -11,7 +11,7 @@ calls it from a program. [Run the console](../how-to/run-the-console.md) shows h
 | Console | Command | Serves |
 | --- | --- | --- |
 | A cluster's console | `yoink web --cluster <name>` | The local cluster's status at `/`, the same view as JSON at `GET /api/v1/status`, and the cluster's MCP server at `POST /mcp` |
-| A fleet console | `yoink web --fleet /etc/yoink/clusters.json` | Every cluster's status in one place, each cluster under `/clusters/<name>/`, and each cluster's MCP server at `POST /clusters/<cluster>/mcp` |
+| A fleet console | `yoink web --fleet /etc/yoink/clusters.json` | Every cluster's status in one place, each cluster under `/clusters/<name>/`, and one MCP server for all of them at `POST /mcp` |
 
 ## Flags and chart values
 
@@ -60,7 +60,8 @@ The chart renders the inventory from `web.fleet.clusters` (`web.fleet.enabled`).
 - Each DataSet links to the cluster that owns it under `/clusters/<name>/`. The cluster path also scopes watches,
   recovery points, exports and action forms.
 - With actions enabled, a submission, from a form, the API or an MCP tool, goes only to that cluster's API and must
-  pass its usual authorization and admission checks. The fleet root accepts no job submissions.
+  pass its usual authorization and admission checks. The fleet root takes a submission only from an MCP tool, which
+  names its cluster.
 
 **Log links.** With `logExplore` set, the Runs page links to archived worker outcomes in that cluster and namespace,
 and each run links to its pod logs over its execution window. Grafana applies the operator's sign-in and its own log
@@ -312,10 +313,15 @@ The request takes the person's bearer token, no `Origin` header and one JSON obj
 
 ### MCP tools
 
+Each console has one MCP server, at `POST /mcp`, whose tools take a `cluster`. On a fleet console `backup_status` and
+`backup_coverage` cover every cluster without it, and every other tool needs it and acts in that cluster alone. A
+cluster that could not be read has a `state` other than `Available` in the answer and hides no other. A console with
+one cluster needs no `cluster`.
+
 | Tool | Takes or returns | Served by |
 | --- | --- | --- |
-| `backup_status` | Optionally `namespace` | A cluster's console and the fleet |
-| `backup_coverage` | Optionally `namespace`: the [stores without a backup](#stores-without-a-backup), as `unprotected`, `optedOut`, `unknown`, what each state means (`reasons`) and what you may not read (`unread`) | A cluster's console and the fleet |
+| `backup_status` | Optionally `cluster` and `namespace`: per cluster each data set's health and why, its newest point, its newest scheduled restore test and its next backup, the runs in progress and the failed restores that need attention. With `cluster`, `namespace` and `dataSet`: that data set's full record. Its ten newest restores and those that did not pass come with their steps | A cluster's console and the fleet |
+| `backup_coverage` | Optionally `cluster` and `namespace`: per cluster the [stores without a backup](#stores-without-a-backup), as `unprotected`, `optedOut`, `unknown`, what each state means (`reasons`) and what you may not read (`unread`) | A cluster's console and the fleet |
 | `list_point_files` | A point: its files, with whether the caller may download them | A cluster's console and the fleet |
 | `read_point_file` | A range of one file of at most 1 MiB, as text or a base64 blob | A cluster's console and the fleet |
 | `start_backup`, `start_restore_test` | `namespace`, `dataSet`, `reason` | A cluster's console and the fleet, with `--enable-jobs` |

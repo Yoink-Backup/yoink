@@ -163,6 +163,8 @@ type clusterConsole struct {
 
 	// coverage reads which stores have no backup
 	coverage coverageReader
+	// tools are the cluster's part of the MCP server
+	tools *clusterTools
 }
 
 // pageSecurity is every HTML page's content security policy: its own styles, scripts, images and live stream only.
@@ -354,13 +356,14 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 			mux.HandleFunc("POST /jobs", jobHandler(start, jobOrigin, here, page, who, confirmed))
 		}
 	}
-	// a fleet serves this below the cluster's path: /clusters/<cluster>/mcp
 	coverage := readCoverage(cluster, cfg, callerClient)
-	mux.HandleFunc("POST /mcp", statusMCP(readStatus, coverage, start, &mcpPoints{files: files, clients: clients, cluster: cluster}, confirmed))
+	tools := &clusterTools{cluster: cluster, read: readStatus, coverage: coverage, start: start, points: &mcpPoints{files: files, clients: clients, cluster: cluster}, confirmed: confirmed}
+	// a fleet serves every cluster's tools at its own /mcp, and this cluster's alone below the cluster's path
+	mux.Handle("POST /mcp", mcpServer{[]*clusterTools{tools}})
 	for _, name := range assetNames {
 		mux.HandleFunc("GET /assets/"+name, serveAsset(name))
 	}
-	console := &clusterConsole{handler: mux, coverage: coverage, page: serveStatus, read: readStatus, follow: follow, logs: followLog(core), who: who, rights: rights, runs: func(ctx context.Context, token string, s Status, dataset string) runIndex {
+	console := &clusterConsole{handler: mux, tools: tools, coverage: coverage, page: serveStatus, read: readStatus, follow: follow, logs: followLog(core), who: who, rights: rights, runs: func(ctx context.Context, token string, s Status, dataset string) runIndex {
 		client, err := core(token)
 		if err != nil {
 			return runIndex{Notice: "Job history unavailable"}

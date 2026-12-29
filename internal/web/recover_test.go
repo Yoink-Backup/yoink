@@ -498,8 +498,8 @@ func TestTheRecoverToolsHaveNoWayAroundThePlan(t *testing.T) {
 			t.Error(tool.Description)
 		}
 	}
-	if !slices.Equal(schemas["recover"], []string{"confirmation", "dataSet", "namespace", "point", "reason"}) ||
-		!slices.Equal(schemas["finish_recover"], []string{"dataSet", "namespace"}) {
+	if !slices.Equal(schemas["recover"], []string{"cluster", "confirmation", "dataSet", "namespace", "point", "reason"}) ||
+		!slices.Equal(schemas["finish_recover"], []string{"cluster", "dataSet", "namespace"}) {
 		t.Fatalf("%v", schemas)
 	}
 }
