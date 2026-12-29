@@ -93,8 +93,14 @@ func mcpFleet(t *testing.T, jobs web.Jobs, clusters ...*mcpCluster) http.Handler
 	return h
 }
 
+// clusterMCP sends a message to a fleet's MCP server; a tool call names the cluster.
 func clusterMCP(h http.Handler, cluster, body string, header map[string]string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, "/clusters/"+cluster+"/mcp", strings.NewReader(body))
+	body = strings.Replace(body, `"arguments":{`, fmt.Sprintf(`"arguments":{"cluster":%q,`, cluster), 1)
+	return fleetMCP(h, strings.Replace(body, `,}`, `}`, 1), header)
+}
+
+func fleetMCP(h http.Handler, body string, header map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer operator")
 	r.Header.Set("Content-Type", "application/json")
 	for key, value := range header {
@@ -119,7 +125,7 @@ var runCalls = []struct{ tool, arguments, write, result string }{
 	{"stop_run", `{"namespace":"payments","run":"orders-r1"}`, "PATCH /backups/orders-r1", "orders-r1"},
 }
 
-// With jobs on, each cluster's MCP server in a fleet starts and stops runs: in that cluster alone, with the caller's
+// With jobs on, a fleet's MCP server starts and stops runs: in the cluster the call names alone, with the caller's
 // token.
 func TestAFleetsMCPServerStartsAndStopsRunsOfItsClusterAsTheCaller(t *testing.T) {
 	for _, run := range runCalls {
@@ -197,7 +203,6 @@ func TestAFleetsMCPServerKeepsBrowsersOut(t *testing.T) {
 		{"alpha", map[string]string{"Authorization": ""}, http.StatusUnauthorized},
 		{"alpha", map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, http.StatusUnsupportedMediaType},
 		{"alpha", map[string]string{"Content-Type": "text/plain"}, http.StatusUnsupportedMediaType},
-		{"bravo", nil, http.StatusNotFound},
 	} {
 		if w := clusterMCP(h, tc.cluster, body, tc.header); w.Code != tc.code {
 			t.Errorf("%s %v: got %d, want %d", tc.cluster, tc.header, w.Code, tc.code)
@@ -205,5 +210,145 @@ func TestAFleetsMCPServerKeepsBrowsersOut(t *testing.T) {
 	}
 	if requests, _ := alpha.seen(); requests != 0 {
 		t.Errorf("alpha got %d requests", requests)
+	}
+}
+
+// Only the tools that read every cluster do without one: any other call that names none, or one the fleet does not
+// have, reaches no cluster.
+func TestAFleetsMCPServerActsOnlyInANamedCluster(t *testing.T) {
+	alpha, bravo := &mcpCluster{name: "alpha"}, &mcpCluster{name: "bravo"}
+	h := mcpFleet(t, web.Jobs{Enabled: true}, alpha, bravo)
+	var listed struct {
+		Result struct {
+			Tools []struct {
+				Name        string
+				InputSchema struct {
+					Required   []string
+					Properties map[string]struct{ Enum []string }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(fleetMCP(h, toolList, nil).Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Result.Tools) != len(runTools)+4 {
+		t.Errorf("%d tools", len(listed.Result.Tools))
+	}
+	for _, tool := range listed.Result.Tools {
+		everywhere := tool.Name == "backup_status" || tool.Name == "backup_coverage"
+		if slices.Contains(tool.InputSchema.Required, "cluster") == everywhere || !slices.Equal(tool.InputSchema.Properties["cluster"].Enum, []string{"alpha", "bravo"}) {
+			t.Errorf("%s: %+v", tool.Name, tool.InputSchema)
+		}
+		if everywhere {
+			continue
+		}
+		if out := fleetMCP(h, toolCall(tool.Name, `{"namespace":"payments","dataSet":"orders"}`), nil).Body.String(); !strings.Contains(out, "-32602") || !strings.Contains(out, "needs cluster, one of alpha, bravo") {
+			t.Errorf("%s without a cluster: %s", tool.Name, out)
+		}
+	}
+	for _, cluster := range []string{`"charlie"`, `""`, `null`, `["alpha"]`} {
+		for _, tool := range []string{"start_backup", "backup_status", "backup_coverage"} {
+			if out := fleetMCP(h, toolCall(tool, `{"cluster":`+cluster+`,"namespace":"payments"}`), nil).Body.String(); !strings.Contains(out, "Expected one of the clusters alpha, bravo") {
+				t.Errorf("%s in cluster %s: %s", tool, cluster, out)
+			}
+		}
+	}
+	for _, c := range []*mcpCluster{alpha, bravo} {
+		if requests, _ := c.seen(); requests != 0 {
+			t.Errorf("%s got %d requests", c.name, requests)
+		}
+	}
+}
+
+// statusCluster serves one data set with passed and failed restores, or refuses every read.
+func statusCluster(refuse bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case refuse:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","message":"never-return-this","code":403}`)
+		case strings.HasSuffix(r.URL.Path, "/datasets"):
+			list(w, "DataSet", dataset, "")
+		case strings.HasSuffix(r.URL.Path, "/restores"):
+			var items []string
+			for i := range 14 {
+				phase, name := "Succeeded", fmt.Sprintf("copy-%02d", i)
+				if i == 0 {
+					phase = "Failed"
+				}
+				items = append(items, fmt.Sprintf(`{"metadata":{"namespace":"payments","name":%q,"creationTimestamp":"2026-11-25T05:%02d:00Z"},"spec":{"dataSetRef":{"name":"orders"},"mode":"beside"},"status":{"phase":%q,"steps":[{"name":"restore-1","state":%q,"message":"step of %s"}]}}`, name, i, phase, phase, name))
+			}
+			list(w, "Restore", strings.Join(items, ","), "")
+		case strings.HasSuffix(r.URL.Path, "/backups"):
+			list(w, "Backup", `{"apiVersion":"`+api.Group+`/v1alpha2","kind":"Backup","metadata":{"namespace":"payments","name":"orders-1"},"spec":{"dataSetRef":{"name":"orders"}},"status":{"phase":"Succeeded","finishedAt":"2026-11-25T05:00:00Z","point":{"id":"p1"}}}`, "")
+		default:
+			notFound(w)
+		}
+	}
+}
+
+// Without a cluster the status covers all of them, without the restores' steps; a cluster that refuses the caller is
+// named and hides no other.
+func TestAFleetsMCPServerReportsEveryCluster(t *testing.T) {
+	h, err := web.NewFleet([]web.FleetCluster{fleetTarget(t, "alpha", statusCluster(false)), fleetTarget(t, "bravo", statusCluster(true))}, web.Jobs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func(arguments string) string {
+		return fleetMCP(h, toolCall("backup_status", arguments), nil).Body.String()
+	}
+	var all struct {
+		Result struct {
+			IsError           bool
+			StructuredContent struct {
+				Clusters []struct {
+					Cluster, State string
+					DataSets       []struct{ Namespace, Name, Kind, Health, Why string }
+					FailedRestores []struct{ Name, Phase string }
+				}
+			}
+		}
+	}
+	out := status(`{}`)
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		t.Fatal(err)
+	}
+	clusters := all.Result.StructuredContent.Clusters
+	if all.Result.IsError || len(clusters) != 2 || clusters[0].Cluster != "alpha" || clusters[0].State != "Available" || clusters[1].Cluster != "bravo" || clusters[1].State != "Access denied" {
+		t.Fatalf("got %s", out)
+	}
+	if sets := clusters[0].DataSets; len(sets) != 1 || sets[0].Name != "orders" || sets[0].Kind != "PostgreSQLDatabase" || sets[0].Health == "" || sets[0].Why == "" {
+		t.Errorf("data sets: %+v", sets)
+	}
+	if failed := clusters[0].FailedRestores; len(failed) != 1 || failed[0].Name != "copy-00" {
+		t.Errorf("failed restores: %+v", failed)
+	}
+	if strings.Contains(out, "step of copy-13") || strings.Contains(out, "never-return-this") {
+		t.Errorf("the overview holds a step or the API's words: %s", out)
+	}
+	if out := status(`{"cluster":"bravo"}`); !strings.Contains(out, `"isError":true`) || !strings.Contains(out, "bravo: Access denied") {
+		t.Errorf("the refusing cluster alone: %s", out)
+	}
+	coverage := fleetMCP(h, toolCall("backup_coverage", `{"cluster":"bravo"}`), nil).Body.String()
+	if !strings.Contains(coverage, `"isError":true`) || !strings.Contains(coverage, "bravo: Access denied") {
+		t.Errorf("the refusing cluster's coverage: %s", coverage)
+	}
+
+	// one data set's record has every restore; an older one that passed comes without its steps
+	record := status(`{"cluster":"alpha","namespace":"payments","dataSet":"orders"}`)
+	for text, want := range map[string]bool{"copy-01": true, "step of copy-13": true, "step of copy-04": true, "step of copy-03": false, "step of copy-00": true} {
+		if strings.Contains(record, text) != want {
+			t.Errorf("the record holds %q: %t, want %t", text, !want, want)
+		}
+	}
+	if out := status(`{"cluster":"alpha","namespace":"payments","dataSet":"other"}`); !strings.Contains(out, "no registered data set payments/other") {
+		t.Errorf("a data set the cluster does not have: %s", out)
+	}
+	for _, arguments := range []string{`{"namespace":"payments","dataSet":"orders"}`, `{"cluster":"alpha","dataSet":"orders"}`, `{"cluster":"alpha","tier":"t1"}`} {
+		if out := status(arguments); !strings.Contains(out, "-32602") {
+			t.Errorf("%s: %s", arguments, out)
+		}
 	}
 }

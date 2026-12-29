@@ -352,7 +352,7 @@ func (m *mcpPoints) call(ctx context.Context, token, name string, raw map[string
 		return nil, mcpObject{"code": -32602, "message": "Expected a namespace, a data set and a run (20261202t210139z)"}
 	}
 	failed := func(message string) mcpObject {
-		return mcpObject{"isError": true, "content": []mcpObject{{"type": "text", "text": message}}}
+		return toolError(message)
 	}
 	if name == "list_point_files" {
 		core, dyn, err := m.clients(token)

@@ -6,10 +6,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
-
-	"github.com/Yoink-Backup/yoink/internal/api"
-	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
 const mcpVersion = "2025-11-25"
@@ -27,261 +25,205 @@ type mcpRequest struct {
 
 type mcpObject = map[string]any
 
-var mcpJobTools = []struct {
-	name, kind, description string
-}{
-	{"request_point_drill", requestPointDrill, "Request an isolated restore test for an exact recovery point, or the newest sealed one when no point is given. Reuse the request name on a retry."},
-	{"request_point_beside", requestPointBeside, "Request a separate restore for an exact recovery point. Reuse the request name on a retry."},
-	{"start_backup", api.KindBackup, "Start a backup of the data set now using the caller's Kubernetes identity."},
-	{"start_restore_test", api.KindTest, "Start the managed restore test using the caller's Kubernetes identity."},
-	{"stop_run", stopRun, "Stop a running backup or restore test of the namespace using the caller's Kubernetes identity; the platform ends its running step and removes what it made."},
+// clusterTools are one cluster's parts of the MCP server, which act in that cluster alone with the caller's token. start
+// and confirmed are nil on a console that only reads.
+type clusterTools struct {
+	cluster   string
+	read      func(ctx context.Context, token, namespace string) (Status, error)
+	coverage  coverageReader
+	start     jobStarter
+	points    *mcpPoints
+	confirmed *guarded
 }
 
-// needsReason reports whether a tool's action needs the person's reason: a restore beside the live data.
-func needsReason(kind string) bool {
-	return kind == requestPointBeside
-}
+// mcpServer answers the MCP tools for its clusters, which all offer the same ones.
+type mcpServer struct{ clusters []*clusterTools }
 
-func statusMCP(read func(context.Context, string, string) (Status, error), coverage coverageReader, start jobStarter, points *mcpPoints, confirmed *guarded) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if len(r.Header.Values("Origin")) != 0 {
-			writeError(w, http.StatusForbidden)
-			return
-		}
-		token := bearer(r.Header)
-		if token == "" {
-			writeError(w, http.StatusUnauthorized)
-			return
-		}
-		versions := r.Header.Values("MCP-Protocol-Version")
-		if len(versions) > 1 || (len(versions) == 1 && !supportedMCPVersion(versions[0])) {
-			writeError(w, http.StatusBadRequest)
-			return
-		}
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || mediaType != "application/json" {
-			writeError(w, http.StatusUnsupportedMediaType)
-			return
-		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-		var req mcpRequest
-		if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF || req.JSONRPC != "2.0" || req.Method == "" {
-			writeError(w, http.StatusBadRequest)
-			return
-		}
-		if len(req.ID) == 0 {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		if req.ID[0] != '"' && req.ID[0] != '-' && (req.ID[0] < '0' || req.ID[0] > '9') {
-			writeError(w, http.StatusBadRequest)
-			return
-		}
-
-		response := mcpObject{"jsonrpc": "2.0", "id": req.ID}
-		switch req.Method {
-		case "initialize":
-			var params struct {
-				ProtocolVersion string `json:"protocolVersion"`
-			}
-			if json.Unmarshal(req.Params, &params) != nil || params.ProtocolVersion == "" {
-				response["error"] = mcpObject{"code": -32602, "message": "Expected a protocol version"}
-				break
-			}
-			version := mcpVersion
-			if supportedMCPVersion(params.ProtocolVersion) {
-				version = params.ProtocolVersion
-			}
-			response["result"] = mcpObject{
-				"protocolVersion": version,
-				"capabilities":    mcpObject{"tools": mcpObject{}},
-				"serverInfo":      mcpObject{"name": "yoink", "version": "1"},
-			}
-		case "ping":
-			response["result"] = mcpObject{}
-		case "tools/list":
-			tools := []mcpObject{{
-				"name":        "backup_status",
-				"description": "Show backup and restore status of this cluster's registered data sets; backup_coverage lists the stores without one.",
-				"inputSchema": mcpObject{"type": "object", "properties": mcpObject{"namespace": mcpObject{"type": "string", "description": "Limit discovery to this Kubernetes namespace."}}, "additionalProperties": false},
-				"annotations": mcpObject{"readOnlyHint": true},
-			}}
-			if coverage != nil {
-				tools = append(tools, coverageTool())
-			}
-			if start != nil {
-				for _, tool := range mcpJobTools {
-					required := []string{"namespace", "dataSet"}
-					properties := mcpObject{"namespace": mcpObject{"type": "string"}, "dataSet": mcpObject{"type": "string"},
-						"reason": mcpObject{"type": "string", "maxLength": 1024, "description": "Why the person asks, in their words."}}
-					if tool.kind == stopRun {
-						required = []string{"namespace", "run"}
-						delete(properties, "dataSet")
-						properties["run"] = mcpObject{"type": "string", "description": "The running Backup or Restore."}
-					}
-					if needsReason(tool.kind) {
-						required = append(required, "reason")
-					}
-					if pointMode(tool.kind) != "" {
-						required = append(required, "requestName")
-						if tool.kind != requestPointDrill {
-							required = append(required, "point")
-						}
-						properties["point"] = mcpObject{"type": "string", "description": "Immutable recovery point ID."}
-						properties["requestName"] = mcpObject{"type": "string", "description": "Kubernetes name for this restore attempt."}
-					}
-					tools = append(tools, mcpObject{
-						"name": tool.name, "description": tool.description,
-						"inputSchema": mcpObject{"type": "object", "required": required, "additionalProperties": false, "properties": properties},
-					})
-				}
-			}
-			if confirmed != nil {
-				tools = append(tools, confirmed.list()...)
-			}
-			if points != nil {
-				tools = append(tools, mcpPointTools()...)
-			}
-			response["result"] = mcpObject{"tools": tools}
-		case "tools/call":
-			var params struct {
-				Name      string                     `json:"name"`
-				Arguments map[string]json.RawMessage `json:"arguments"`
-			}
-			if json.Unmarshal(req.Params, &params) != nil {
-				response["error"] = mcpObject{"code": -32602, "message": "Invalid tool parameters"}
-				break
-			}
-			if confirmed != nil {
-				if result, rpcError, known := confirmed.call(r.Context(), token, params.Name, params.Arguments); known {
-					if rpcError != nil {
-						response["error"] = rpcError
-					} else {
-						response["result"] = result
-					}
-					break
-				}
-			}
-			var job jobRequest
-			for _, tool := range mcpJobTools {
-				if tool.name == params.Name {
-					job.Kind = tool.kind
-					break
-				}
-			}
-			if start != nil && job.Kind != "" {
-				expected := 2
-				if raw, given := params.Arguments["reason"]; given {
-					expected++
-					if json.Unmarshal(raw, &job.Reason) != nil {
-						response["error"] = mcpObject{"code": -32602, "message": "Expected the reason as text"}
-						break
-					}
-				}
-				if needsReason(job.Kind) && strings.TrimSpace(job.Reason) == "" {
-					response["error"] = mcpObject{"code": -32602, "message": "A restore beside the live data needs the person's reason"}
-					break
-				}
-				if job.Kind == stopRun {
-					if len(params.Arguments) != expected || json.Unmarshal(params.Arguments["namespace"], &job.Namespace) != nil ||
-						json.Unmarshal(params.Arguments["run"], &job.Run) != nil {
-						response["error"] = mcpObject{"code": -32602, "message": "Expected namespace and run"}
-						break
-					}
-					name, code := start(r.Context(), token, job)
-					if code != http.StatusAccepted {
-						response["result"] = mcpObject{"isError": true, "content": []mcpObject{{"type": "text", "text": http.StatusText(code)}}}
-						break
-					}
-					response["result"] = mcpObject{
-						"structuredContent": mcpObject{"namespace": job.Namespace, "name": name},
-						"content":           []mcpObject{{"type": "text", "text": "Asked the platform to stop " + job.Namespace + "/" + name}},
-					}
-					break
-				}
-				if pointMode(job.Kind) != "" {
-					expected++
-					if raw, given := params.Arguments["point"]; given {
-						expected++
-						if json.Unmarshal(raw, &job.Point) != nil {
-							response["error"] = mcpObject{"code": -32602, "message": "Expected point and requestName"}
-							break
-						}
-					}
-					if json.Unmarshal(params.Arguments["requestName"], &job.RequestName) != nil || (job.Point == "" && job.Kind != requestPointDrill) {
-						response["error"] = mcpObject{"code": -32602, "message": "Expected point and requestName"}
-						break
-					}
-				}
-				if len(params.Arguments) != expected || json.Unmarshal(params.Arguments["namespace"], &job.Namespace) != nil ||
-					json.Unmarshal(params.Arguments["dataSet"], &job.DataSet) != nil {
-					response["error"] = mcpObject{"code": -32602, "message": "Expected namespace and dataSet"}
-					break
-				}
-				name, code := start(r.Context(), token, job)
-				if code != http.StatusCreated {
-					response["result"] = mcpObject{"isError": true, "content": []mcpObject{{"type": "text", "text": http.StatusText(code)}}}
-					break
-				}
-				message := "Started Job "
-				details := mcpObject{"namespace": job.Namespace, "name": name}
-				if pointMode(job.Kind) != "" {
-					message = "Requested restore at " + job.Point + " in "
-					if job.Point == "" {
-						message = "Requested a restore test of the newest sealed point (backup_status names it) in "
-					}
-					if job.Point != "" {
-						details["requestedPoint"] = job.Point
-					}
-				}
-				response["result"] = mcpObject{
-					"structuredContent": details,
-					"content":           []mcpObject{{"type": "text", "text": message + job.Namespace + "/" + name}},
-				}
-				break
-			}
-			if points != nil && (params.Name == "list_point_files" || params.Name == "read_point_file") {
-				result, rpcError := points.call(r.Context(), token, params.Name, params.Arguments)
-				if rpcError != nil {
-					response["error"] = rpcError
-				} else {
-					response["result"] = result
-				}
-				break
-			}
-			if coverage != nil && params.Name == coverageToolName {
-				result, rpcError := callCoverage(r.Context(), coverage, token, params.Arguments)
-				if rpcError != nil {
-					response["error"] = rpcError
-				} else {
-					response["result"] = result
-				}
-				break
-			}
-			var namespace string
-			if params.Name != "backup_status" || len(params.Arguments) > 1 ||
-				(len(params.Arguments) == 1 && (json.Unmarshal(params.Arguments["namespace"], &namespace) != nil || !statusview.ValidNamespace(namespace))) {
-				response["error"] = mcpObject{"code": -32602, "message": "Unknown tool or invalid arguments"}
-				break
-			}
-			status, err := read(r.Context(), token, namespace)
-			if err != nil {
-				response["result"] = mcpObject{"isError": true, "content": []mcpObject{{
-					"type": "text", "text": "Backup status could not be read with the caller's Kubernetes identity.",
-				}}}
-				break
-			}
-			data, err := json.Marshal(status)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError)
-				return
-			}
-			response["result"] = mcpObject{"structuredContent": status, "content": []mcpObject{{"type": "text", "text": string(data)}}}
-		default:
-			response["error"] = mcpObject{"code": -32601, "message": "Method not found"}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(response)
+// ServeHTTP answers one JSON-RPC message.
+func (s mcpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if len(r.Header.Values("Origin")) != 0 {
+		writeError(w, http.StatusForbidden)
+		return
 	}
+	token := bearer(r.Header)
+	if token == "" {
+		writeError(w, http.StatusUnauthorized)
+		return
+	}
+	versions := r.Header.Values("MCP-Protocol-Version")
+	if len(versions) > 1 || (len(versions) == 1 && !supportedMCPVersion(versions[0])) {
+		writeError(w, http.StatusBadRequest)
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType)
+		return
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+	var req mcpRequest
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF || req.JSONRPC != "2.0" || req.Method == "" {
+		writeError(w, http.StatusBadRequest)
+		return
+	}
+	if len(req.ID) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if req.ID[0] != '"' && req.ID[0] != '-' && (req.ID[0] < '0' || req.ID[0] > '9') {
+		writeError(w, http.StatusBadRequest)
+		return
+	}
+
+	response := mcpObject{"jsonrpc": "2.0", "id": req.ID}
+	switch req.Method {
+	case "initialize":
+		var params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if json.Unmarshal(req.Params, &params) != nil || params.ProtocolVersion == "" {
+			response["error"] = mcpObject{"code": -32602, "message": "Expected a protocol version"}
+			break
+		}
+		version := mcpVersion
+		if supportedMCPVersion(params.ProtocolVersion) {
+			version = params.ProtocolVersion
+		}
+		response["result"] = mcpObject{
+			"protocolVersion": version,
+			"capabilities":    mcpObject{"tools": mcpObject{}},
+			"serverInfo":      mcpObject{"name": "yoink", "version": "1"},
+		}
+	case "ping":
+		response["result"] = mcpObject{}
+	case "tools/list":
+		response["result"] = mcpObject{"tools": s.list()}
+	case "tools/call":
+		var params struct {
+			Name      string                     `json:"name"`
+			Arguments map[string]json.RawMessage `json:"arguments"`
+		}
+		if json.Unmarshal(req.Params, &params) != nil {
+			response["error"] = invalidArguments("Invalid tool parameters")
+			break
+		}
+		result, rpcError := s.call(r.Context(), token, params.Name, params.Arguments)
+		if rpcError != nil {
+			response["error"] = rpcError
+		} else {
+			response["result"] = result
+		}
+	default:
+		response["error"] = mcpObject{"code": -32601, "message": "Method not found"}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+// invalidArguments is the JSON-RPC error of a call whose arguments a tool does not take.
+func invalidArguments(message string) mcpObject {
+	return mcpObject{"code": -32602, "message": message}
+}
+
+// toolError is a tool's own error, which the caller's client shows to its model.
+func toolError(message string) mcpObject {
+	return mcpObject{"isError": true, "content": []mcpObject{{"type": "text", "text": message}}}
+}
+
+// jsonResult is a tool's structured answer, with the same JSON as text for a client that reads only text.
+func jsonResult(answer any) (result, rpcError mcpObject) {
+	data, err := json.Marshal(answer)
+	if err != nil {
+		return nil, mcpObject{"code": -32603, "message": "The answer could not be encoded"}
+	}
+	return mcpObject{"structuredContent": answer, "content": []mcpObject{{"type": "text", "text": string(data)}}}, nil
+}
+
+// textArgument takes a text argument out of a call's arguments: "" when it is not given, and false when it is no text.
+func textArgument(arguments map[string]json.RawMessage, name string) (string, bool) {
+	raw, given := arguments[name]
+	if !given {
+		return "", true
+	}
+	delete(arguments, name)
+	var text *string
+	if json.Unmarshal(raw, &text) != nil || text == nil || *text == "" {
+		return "", false
+	}
+	return *text, true
+}
+
+// names are the server's clusters.
+func (s mcpServer) names() []string {
+	names := make([]string, len(s.clusters))
+	for i, c := range s.clusters {
+		names[i] = c.cluster
+	}
+	return names
+}
+
+// list describes the tools. Each takes the cluster: the tools that read every cluster may leave it out, and so may any
+// tool of a server with one cluster.
+func (s mcpServer) list() []mcpObject {
+	first := s.clusters[0]
+	overall := []mcpObject{statusTool(), coverageTool()}
+	single := slices.Concat(first.jobTools(), first.confirmed.list(), mcpPointTools())
+	for i, tool := range slices.Concat(overall, single) {
+		schema := tool["inputSchema"].(mcpObject)
+		words := "The cluster to act in."
+		if i < len(overall) {
+			words = "Limit the answer to this cluster; every cluster without it."
+		} else if len(s.clusters) > 1 {
+			schema["required"] = slices.Concat([]string{"cluster"}, schema["required"].([]string))
+		}
+		schema["properties"].(mcpObject)["cluster"] = mcpObject{"type": "string", "enum": s.names(), "description": words}
+	}
+	return slices.Concat(overall, single)
+}
+
+// call runs a tool: its result, or the JSON-RPC error of a call it does not take. A tool that changes something, or
+// that reads one data set, runs in the one cluster the call names.
+func (s mcpServer) call(ctx context.Context, token, name string, arguments map[string]json.RawMessage) (result, rpcError mcpObject) {
+	if !slices.ContainsFunc(s.list(), func(tool mcpObject) bool { return tool["name"] == name }) {
+		return nil, invalidArguments("Unknown tool " + name)
+	}
+	cluster, valid := textArgument(arguments, "cluster")
+	scope := s.clusters
+	if cluster != "" {
+		scope = slices.DeleteFunc(slices.Clone(scope), func(c *clusterTools) bool { return c.cluster != cluster })
+	}
+	known := strings.Join(s.names(), ", ")
+	if !valid || len(scope) == 0 {
+		return nil, invalidArguments("Expected one of the clusters " + known)
+	}
+	switch name {
+	case statusToolName:
+		return callStatus(ctx, scope, token, arguments)
+	case coverageToolName:
+		return callCoverage(ctx, scope, token, arguments)
+	}
+	if len(scope) > 1 {
+		return nil, invalidArguments(name + " needs cluster, one of " + known)
+	}
+	result, rpcError = scope[0].call(ctx, token, name, arguments)
+	if details, ok := result["structuredContent"].(mcpObject); ok {
+		details["cluster"] = scope[0].cluster
+	}
+	return result, rpcError
+}
+
+// call runs a tool of this cluster alone.
+func (c *clusterTools) call(ctx context.Context, token, name string, arguments map[string]json.RawMessage) (result, rpcError mcpObject) {
+	if c.confirmed != nil {
+		if result, rpcError, known := c.confirmed.call(ctx, token, name, arguments); known {
+			return result, rpcError
+		}
+	}
+	for _, tool := range mcpJobTools {
+		if tool.name == name {
+			return c.callJob(ctx, token, tool.kind, arguments)
+		}
+	}
+	return c.points.call(ctx, token, name, arguments)
 }

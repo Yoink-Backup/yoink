@@ -17,10 +17,10 @@ import (
 
 func TestMCPToolsAskForAReasonWhereAPersonMustGiveOne(t *testing.T) {
 	var got []jobRequest
-	h := statusMCP(nil, nil, func(_ context.Context, _ string, req jobRequest) (string, int) {
+	h := mcpServer{[]*clusterTools{{cluster: "cell", start: func(_ context.Context, _ string, req jobRequest) (string, int) {
 		got = append(got, req)
 		return "r", http.StatusCreated
-	}, nil, nil)
+	}}}}
 	call := func(body string) string {
 		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer staff-operator")
@@ -131,13 +131,15 @@ func TestTheLongestReasonFitsARequest(t *testing.T) {
 	}
 }
 
-// The tool calls a form offers to copy name no cluster, so each says at which path its MCP server takes them.
+// The tool calls a form offers to copy name their cluster, which the console's one MCP server needs.
 func TestAFormNamesTheMCPServerThatTakesItsToolCall(t *testing.T) {
-	for path, at := range map[string]place{"MCP (/mcp)": {Cluster: "alpha"}, "MCP (/clusters/alpha/mcp)": {Fleet: true, Cluster: "alpha"}} {
-		v := &dataSetPage{Record: dataSetRecord{DataSet: statusview.DataSet{Namespace: "shop", Name: "orders"}, Place: at}}
+	for _, at := range []place{{Cluster: "alpha"}, {Fleet: true, Cluster: "alpha"}} {
+		v := &dataSetPage{Record: dataSetRecord{DataSet: statusview.DataSet{Namespace: "shop", Name: "orders"}, Cluster: "alpha", Place: at}}
 		for _, kind := range []string{doBackup, doTest, doBeside} {
 			f := v.dataSetAction(kind, "", map[string]actionRight{}, "", nil, nil)
-			if !slices.ContainsFunc(f.Equivalents, func(e equivalent) bool { return e.Tool == path }) {
+			if !slices.ContainsFunc(f.Equivalents, func(e equivalent) bool {
+				return e.Tool == "MCP (/mcp)" && strings.Contains(e.Text, `{"cluster": "alpha", "namespace": "shop"`)
+			}) {
 				t.Errorf("%s of %+v: %+v", kind, at, f.Equivalents)
 			}
 		}

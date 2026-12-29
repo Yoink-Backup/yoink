@@ -324,6 +324,9 @@ func kubectlCreate(here place, namespace string, object map[string]any) string {
 	return here.kubectl(namespace) + " create -f - <<'EOF'\n" + toYAML(object, "") + "EOF"
 }
 
+// mcpTool names the MCP server that takes a form's tool call: the console's, which serves every cluster it shows.
+const mcpTool = "MCP (/mcp)"
+
 // mcpCall is an MCP tool call with its arguments.
 func mcpCall(tool string, args map[string]string) string {
 	keys := make([]string, 0, len(args))
@@ -331,7 +334,7 @@ func mcpCall(tool string, args map[string]string) string {
 		keys = append(keys, k)
 	}
 	// the arguments in the order a person reads them
-	order := []string{"namespace", "dataSet", "run", "point", "requestName", "reason"}
+	order := []string{"cluster", "namespace", "dataSet", "run", "point", "requestName", "reason"}
 	slices.SortFunc(keys, func(a, b string) int { return slices.Index(order, a) - slices.Index(order, b) })
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
@@ -353,8 +356,6 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 	d := v.Record
 	where := d.Namespace + "/" + d.Name
 	f := &actionForm{Kind: kind, Right: rights[kind], Cancel: v.TabHref(v.Tab), Post: prefix + "/jobs?" + url.Values{"namespace": {d.Namespace}}.Encode()}
-	// the tool call names no cluster: the MCP server's path does
-	mcpNote := d.Place.Prefix() + "/mcp"
 	switch kind {
 	case doBackup:
 		f.Title, f.Button = "Back up "+d.Name+" now", "Start backup"
@@ -367,8 +368,8 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 			{Tool: "Command line", Text: "yoink backup " + where + " --cluster " + d.Cluster + " --reason '<why>'"},
 			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
 		}
-		args := map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "reason": "<why>"}
-		f.Equivalents = append(f.Equivalents, equivalent{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("start_backup", args)})
+		args := map[string]string{"cluster": d.Cluster, "namespace": d.Namespace, "dataSet": d.Name, "reason": "<why>"}
+		f.Equivalents = append(f.Equivalents, equivalent{Tool: mcpTool, Text: mcpCall("start_backup", args)})
 	case doTest, doBeside:
 		mode, requestKind := api.ModeDrill, requestPointDrill
 		f.Title, f.Button = "Test a restore of "+d.Name, "Start restore test"
@@ -383,19 +384,19 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 		request := api.RequestedRunName(d.Name, kind+"-", time.Now())
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestKind}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
-		f.Equivalents = restoreEquivalents(d, mode, request, chosen, mcpNote)
+		f.Equivalents = restoreEquivalents(d, mode, request, chosen)
 	}
 	return f
 }
 
 // restoreEquivalents isolates the one changing argument in each command. A NUL marks its place while the
 // existing formatters build the command. The point follows all configurable context and namespace arguments.
-func restoreEquivalents(d dataSetRecord, mode, request, chosen, mcpNote string) []equivalent {
+func restoreEquivalents(d dataSetRecord, mode, request, chosen string) []equivalent {
 	const marker = "\x00"
 	object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
 		"spec": map[string]any{"mode": mode, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": marker}, "reason": "<why>"}}
 	cmd := "yoink restore " + d.Namespace + "/" + d.Name + " --cluster " + d.Cluster + " --mode " + mode + " --point " + shell.Word(marker) + " --request-name " + request + " --reason '<why>'"
-	call := mcpCall("request_point_"+mode, map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": marker, "requestName": request, "reason": "<why>"})
+	call := mcpCall("request_point_"+mode, map[string]string{"cluster": d.Cluster, "namespace": d.Namespace, "dataSet": d.Name, "point": marker, "requestName": request, "reason": "<why>"})
 	argument := func(tool, command, format, placeholder, value string) equivalent {
 		i := strings.LastIndex(command, placeholder)
 		return equivalent{Tool: tool, Text: command[:i], Format: format, Argument: value, Tail: command[i+len(placeholder):]}
@@ -404,7 +405,7 @@ func restoreEquivalents(d dataSetRecord, mode, request, chosen, mcpNote string) 
 	return []equivalent{
 		argument("Command line", cmd, "shell", shell.Word(marker), p.Shell()),
 		argument("kubectl", kubectlCreate(d.Place, d.Namespace, object), "json", jsonText(marker), p.JSON()),
-		argument("MCP ("+mcpNote+")", call, "json", jsonText(marker), p.JSON()),
+		argument(mcpTool, call, "json", jsonText(marker), p.JSON()),
 	}
 }
 
@@ -457,7 +458,7 @@ func runStop(v runPage, right actionRight, prefix, cancel string) *actionForm {
 	f.Equivalents = []equivalent{
 		{Tool: "Command line", Text: "yoink stop " + r.Namespace + "/" + r.Name + " --cluster " + r.Cluster + " --reason '<why>'"},
 		{Tool: "kubectl", Text: v.Run.Place.kubectl(r.Namespace) + " patch " + resource + " " + r.Name + ` --type merge -p '{"spec":{"stop":{"reason":"<why>"}}}'`},
-		{Tool: "MCP (" + v.Run.Place.Prefix() + "/mcp)", Text: mcpCall("stop_run", map[string]string{"namespace": r.Namespace, "run": r.Name, "reason": "<why>"})},
+		{Tool: mcpTool, Text: mcpCall("stop_run", map[string]string{"cluster": r.Cluster, "namespace": r.Namespace, "run": r.Name, "reason": "<why>"})},
 	}
 	return f
 }

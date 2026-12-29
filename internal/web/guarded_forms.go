@@ -79,7 +79,7 @@ func (v *dataSetPage) preserveForm(ctx context.Context, g *guarded, token, point
 	where := d.Namespace + "/" + d.Name
 	f.Equivalents = []equivalent{
 		{Tool: "Command line", Text: "yoink preserve " + where + " --cluster " + d.Cluster + " --point " + shell.Word(point) + " --reason '<why>'"},
-		{Tool: "MCP (" + d.Place.Prefix() + "/mcp)", Text: mcpCall("plan_preserve", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": point})},
+		{Tool: mcpTool, Text: mcpCall("plan_preserve", map[string]string{"cluster": d.Cluster, "namespace": d.Namespace, "dataSet": d.Name, "point": point})},
 	}
 	plan, err := g.planPreserve(ctx, token, preserveTarget{Namespace: d.Namespace, DataSet: d.Name, Point: point})
 	if err != nil {
@@ -202,7 +202,7 @@ func (v *dataSetPage) recoverForm(ctx context.Context, g *guarded, token, point,
 	where := d.Namespace + "/" + d.Name
 	f.Equivalents = []equivalent{
 		{Tool: "Command line", Text: "yoink restore " + where + " --cluster " + d.Cluster + " --mode recover --point " + shell.Word(point) + " --request-name <name> --reason '<why>'"},
-		{Tool: "MCP (" + d.Place.Prefix() + "/mcp)", Text: mcpCall("plan_recover", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": point})},
+		{Tool: mcpTool, Text: mcpCall("plan_recover", map[string]string{"cluster": d.Cluster, "namespace": d.Namespace, "dataSet": d.Name, "point": point})},
 	}
 	r, err := g.planRecover(ctx, token, recoverTarget{Namespace: d.Namespace, DataSet: d.Name, Point: point})
 	if err != nil {

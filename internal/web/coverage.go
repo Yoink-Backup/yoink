@@ -124,17 +124,16 @@ func coveragePage(names []string, consoles map[string]*clusterConsole, display *
 			result.Cluster, result.Place = name, consoles[name].place
 			group.Go(func() {
 				report, err := consoles[name].coverage(r.Context(), token, namespace)
-				switch {
-				case err == nil:
+				if err == nil {
 					result.Report = &report
-				case apierrors.IsForbidden(err):
-					result.State, result.Why = "Access denied", err.Error()
-				case apierrors.IsUnauthorized(err):
-					result.State = "Sign-in required"
+					return
+				}
+				result.State = readState(err)
+				switch {
 				case errors.Is(err, context.DeadlineExceeded):
-					result.State, result.Why = "Unavailable", "The cluster did not answer in time."
-				default:
-					result.State, result.Why = "Unavailable", err.Error()
+					result.Why = "The cluster did not answer in time."
+				case !apierrors.IsUnauthorized(err):
+					result.Why = err.Error()
 				}
 			})
 		}
