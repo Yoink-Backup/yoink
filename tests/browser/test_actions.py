@@ -94,9 +94,7 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     )
     expect(form.get_by_role("textbox", name="Reason")).not_to_have_attribute("required", "")
     expect(form.locator("label[for=action-reason] .field-flag")).to_have_text("optional")
-    expect(form.locator(".rights")).to_have_text(
-        "You may do this. It needs: create restores in namespace shop, and update postgresqldatabases/payments in namespace shop (its store)."
-    )
+    expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode drill --point {NEWEST_POINT} --request-name payments-test-"
     )
@@ -170,16 +168,16 @@ def test_the_restore_form_says_what_each_restore_does_and_asks_for_a_reason_when
 
 
 def test_a_restore_is_offered_only_to_who_the_clusters_admission_lets_restore(browser: Browser, console: Console) -> None:
-    """Admission refuses a person's restore of a store they may not update, and a separate copy without the right to
-    create a store of its kind. The forms ask the cluster for those rights too, lock what it would refuse and say which
-    right is missing: the right to create Restores alone restores nothing."""
+    """Admission refuses a person's separate copy of a store they may not update, or without the right to create a store
+    of its kind. The forms ask the cluster for those rights too, lock what it would refuse and say which right is
+    missing: the right to create Restores alone only tests a restore."""
     page = as_person(browser, console, RUN_CREATOR)
     page.goto(PAYMENTS)
     actions = page.locator(".heading .actions")
     expect(actions.get_by_role("link", name="Back up now")).not_to_have_attribute("aria-disabled", "true")
-    for name in ("Test a restore", "Restore a separate copy"):
-        expect(actions.get_by_role("link", name=name)).to_have_attribute("aria-disabled", "true")
-        expect(page.locator("#restore").get_by_role("link", name=name)).to_have_attribute("aria-disabled", "true")
+    for place in (actions, page.locator("#restore")):
+        expect(place.get_by_role("link", name="Test a restore")).not_to_have_attribute("aria-disabled", "true")
+        expect(place.get_by_role("link", name="Restore a separate copy")).to_have_attribute("aria-disabled", "true")
     page.goto(PAYMENTS + "?do=beside")
     form = page.get_by_role("dialog", name="Restore a separate copy of payments")
     expect(form.locator(".rights")).to_have_text(
@@ -191,11 +189,7 @@ def test_a_restore_is_offered_only_to_who_the_clusters_admission_lets_restore(br
     )
     expect(form.get_by_role("button", name="Restore a separate copy")).to_be_disabled()
     page.goto(PAYMENTS + "?do=test")
-    form = page.get_by_role("dialog", name="Test a restore of payments")
-    expect(form.locator(".rights")).to_contain_text(
-        "lacks: update postgresqldatabases/payments in namespace shop (its store). The console"
-    )
-    expect(form.get_by_role("button", name="Start restore test")).to_be_disabled()
+    expect(page.get_by_role("dialog").get_by_role("button", name="Start restore test")).to_be_enabled()
     page.context.close()
     # who may update the store but create none tests a restore, and gets no separate copy
     page = as_person(browser, console, STORE_UPDATER)

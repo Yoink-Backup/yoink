@@ -50,10 +50,11 @@ func TestAdmissionUsesTheAuthenticatedCallerAndResolvedResource(t *testing.T) {
 		status                          authorizationv1.SubjectAccessReviewStatus
 		unavailable, expectQuery, allow bool
 	}{
-		{"permitted", "drill", authorizationv1.SubjectAccessReviewStatus{Allowed: true}, false, true, true},
-		{"no grant", "beside", authorizationv1.SubjectAccessReviewStatus{}, false, true, false},
-		{"incomplete decision", "beside", authorizationv1.SubjectAccessReviewStatus{Allowed: true, EvaluationError: "error"}, false, true, false},
-		{"API unavailable", "drill", authorizationv1.SubjectAccessReviewStatus{}, true, true, false},
+		{"permitted", "recover", authorizationv1.SubjectAccessReviewStatus{Allowed: true}, false, true, true},
+		{"no grant", "recover", authorizationv1.SubjectAccessReviewStatus{}, false, true, false},
+		{"a restore test asks for no grant", "drill", authorizationv1.SubjectAccessReviewStatus{}, true, false, true},
+		{"incomplete decision", "recover", authorizationv1.SubjectAccessReviewStatus{Allowed: true, EvaluationError: "error"}, false, true, false},
+		{"API unavailable", "recover", authorizationv1.SubjectAccessReviewStatus{}, true, true, false},
 		{"cutover", "switch", authorizationv1.SubjectAccessReviewStatus{Allowed: true}, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,9 +75,9 @@ func TestAdmissionUsesTheAuthenticatedCallerAndResolvedResource(t *testing.T) {
 				if ns != "shop" || name != "orders" {
 					t.Fatalf("wrong DataSet %s/%s", ns, name)
 				}
-				return enrollment.RestoreSource{ResourceAttributes: attrs}, nil
+				return enrollment.RestoreSource{ResourceAttributes: attrs, RecoverAllowed: true}, nil
 			}
-			review.Request.Object.Raw = []byte(`{"apiVersion":"` + api.Group + `/v1alpha2","kind":"Restore","metadata":{"namespace":"shop"},"spec":{"mode":"` + tc.mode + `","dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sealed-id"}}}`)
+			review.Request.Object.Raw = []byte(`{"apiVersion":"` + api.Group + `/v1alpha2","kind":"Restore","metadata":{"namespace":"shop"},"spec":{"mode":"` + tc.mode + `","dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sealed-id"},"reason":"a deleted row"}}`)
 			raw, err := json.Marshal(review)
 			if err != nil {
 				t.Fatal(err)
@@ -215,7 +216,9 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 		{"the scheduler's restore test without its tier rule", scheduler, "drill", nil, false, false},
 		{"the scheduler's restore beside", scheduler, "beside", map[string]any{"schedule": rule, "reason": "r"}, false, false},
 		{"a step's restore test", "system:serviceaccount:shop:yoink-step", "drill", map[string]any{"schedule": rule}, false, false},
-		{"a person's restore test without the right", "requester", "drill", nil, false, false},
+		{"a person's restore test without the right to update the store", "requester", "drill", nil, false, true},
+		{"a person's restore beside without the right", "requester", "beside", map[string]any{"reason": "a deleted row"}, false, false},
+		{"a person's restore test without the right posing as the tier rule", "requester", "drill", map[string]any{"schedule": rule}, false, false},
 		{"a person's restore test", "requester", "drill", map[string]any{"reason": "after the upgrade"}, true, true},
 		{"a person's restore test posing as the tier rule", "requester", "drill", map[string]any{"schedule": rule}, true, false},
 		{"a person's restore beside with a reason", "requester", "beside", map[string]any{"reason": "a deleted row"}, true, true},
@@ -294,7 +297,8 @@ func TestTheReviewerKnowsEveryFieldOfARestore(t *testing.T) {
 	}
 }
 
-func TestAScheduledDrillTakesMetadataUpdatesFromWhoeverMayRestoreIt(t *testing.T) {
+// Kubernetes' right to update Restores is all a restore test's metadata update needs.
+func TestAScheduledDrillTakesMetadataUpdatesFromWhoeverMayUpdateRestores(t *testing.T) {
 	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
 	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Resource: "configmaps", Namespace: "shop", Name: "source"}, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders}
 	spec := map[string]any{"mode": "drill", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"},
@@ -306,7 +310,7 @@ func TestAScheduledDrillTakesMetadataUpdatesFromWhoeverMayRestoreIt(t *testing.T
 		name      string
 		permitted bool
 		allowed   bool
-	}{{"with the right", true, true}, {"without it", false, false}} {
+	}{{"with the right to update the store", true, true}, {"without it", false, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewClientset()
 			client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
@@ -331,8 +335,8 @@ func TestAScheduledDrillTakesMetadataUpdatesFromWhoeverMayRestoreIt(t *testing.T
 func TestWhoeverMayRestoreADataSetMayStopItsRestoreOnce(t *testing.T) {
 	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
 	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Resource: "configmaps", Namespace: "shop", Name: "source"}, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders}
-	spec := func(stop map[string]any) map[string]any {
-		s := map[string]any{"mode": "drill", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"},
+	specOf := func(mode string, stop map[string]any) map[string]any {
+		s := map[string]any{"mode": mode, "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"},
 			"schedule":      map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 1, "every": "24h", "select": "latest"},
 			"authorization": map[string]any{"cluster": "lab", "store": shopOrdersRef, "dataSetUID": "set-uid", "dataSetGeneration": 3, "subjectUID": "source-uid", "requestedBy": scheduler}}
 		if stop != nil {
@@ -340,6 +344,7 @@ func TestWhoeverMayRestoreADataSetMayStopItsRestoreOnce(t *testing.T) {
 		}
 		return s
 	}
+	spec := func(stop map[string]any) map[string]any { return specOf("drill", stop) }
 	restore := func(spec map[string]any) map[string]any {
 		return map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": "test", "namespace": "shop", "uid": "r1"}, "spec": spec}
 	}
@@ -351,7 +356,9 @@ func TestWhoeverMayRestoreADataSetMayStopItsRestoreOnce(t *testing.T) {
 		allowed   bool
 	}{
 		{"a stop added with the right", spec(nil), spec(stop), true, true},
-		{"a stop added without it", spec(nil), spec(stop), false, false},
+		{"a restore test's stop added without the right to update the store", spec(nil), spec(stop), false, true},
+		{"a recover's stop added with the right", specOf("recover", nil), specOf("recover", stop), true, true},
+		{"a recover's stop added without it", specOf("recover", nil), specOf("recover", stop), false, false},
 		{"a stop kept", spec(stop), spec(stop), true, true},
 		{"a stop changed", spec(stop), spec(map[string]any{"requestedBy": "operator", "reason": "other"}), true, false},
 		{"a stop withdrawn", spec(stop), spec(nil), true, false},
@@ -398,9 +405,9 @@ func TestAPointOfAnEarlierRegistrationIsAdmittedForWhoeverMayUpdateTheRecreatedS
 	// the store and its DataSet were recreated: the reviewer finds the new registration, and the point, whichever
 	// registration took it, restores into the store of the identity the reviewer stamps
 	recreated := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Version: "v1", Resource: "databases", Namespace: "shop", Name: "orders"},
-		Cluster: "lab", DataSetUID: "recreated", DataSetGeneration: 1, SubjectUID: "recreated-store", Identity: shopOrders}
+		Cluster: "lab", DataSetUID: "recreated", DataSetGeneration: 1, SubjectUID: "recreated-store", Identity: shopOrders, RecoverAllowed: true}
 	spec := func() map[string]any {
-		return map[string]any{"mode": "drill", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sha256:" + strings.Repeat("1", 64)}}
+		return map[string]any{"mode": "recover", "reason": "a deleted row", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sha256:" + strings.Repeat("1", 64)}}
 	}
 	for _, tc := range []struct {
 		name      string
@@ -758,14 +765,14 @@ func TestTheReviewerReadsAnImportFromTheAPIServer(t *testing.T) {
 	}
 }
 
-// The right to create Restores is not the right to restore: admission, not a client's form, refuses a person's Restore
-// of a store they may not update, whatever else they may do, a restore test and a separate copy beside the live data
-// alike: where the reviewer validates (without bindings) and where it binds.
-func TestAPersonsRestoreIsRefusedWithoutTheRightToUpdateTheStore(t *testing.T) {
+// The right to create Restores is the right to test one and not the right to restore: admission, not a client's form,
+// refuses a person's restore of a store they may not update, whatever else they may do. A restore test, which restores
+// into a private target, needs no right on the store: where the reviewer validates (without bindings) and where it binds.
+func TestAPersonsRestoreButNoRestoreTestNeedsTheRightToUpdateTheStore(t *testing.T) {
 	update := authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Version: "v1", Resource: "databases", Namespace: "shop", Name: "orders"}
 	source := enrollment.RestoreSource{ResourceAttributes: update, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders,
-		Procedure: enrollment.Procedure{Kind: "ClusterBackupProcedure", Name: "postgres-logical-v2"}, BesideAllowed: true}
-	for _, mode := range []string{api.ModeDrill, api.ModeBeside} {
+		Procedure: enrollment.Procedure{Kind: "ClusterBackupProcedure", Name: "postgres-logical-v2"}, BesideAllowed: true, RecoverAllowed: true}
+	for _, mode := range []string{api.ModeDrill, api.ModeBeside, api.ModeRecover} {
 		for _, path := range []string{"/validate-restore", "/bind-restore"} {
 			for _, mayUpdate := range []bool{false, true} {
 				client := fake.NewClientset()
@@ -779,7 +786,8 @@ func TestAPersonsRestoreIsRefusedWithoutTheRightToUpdateTheStore(t *testing.T) {
 				handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), path == "/bind-restore", "")
 				reply := review(t, handler, path, "requester", map[string]any{"mode": mode, "dataSetRef": map[string]string{"name": "orders"},
 					"recoveryPointRef": map[string]string{"id": "sealed"}, "reason": "a deleted row"})
-				if !asked || reply.Allowed != mayUpdate {
+				test := mode == api.ModeDrill
+				if asked == test || reply.Allowed != (test || mayUpdate) {
 					t.Errorf("%s on %s, may update the store %t: asked %t, admitted %t (%+v)", mode, path, mayUpdate, asked, reply.Allowed, reply.Result)
 				}
 			}
@@ -810,6 +818,10 @@ func TestARestoreOfAnExternalPointIsADrillOrABeside(t *testing.T) {
 	resolve := func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }
 	handler := Handler(resolve, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
 	for mode, allowed := range map[string]bool{"drill": true, "beside": true, "into": false} {
+		want := "update"
+		if mode == "drill" {
+			want = "" // a restore test needs no right on the store
+		}
 		asked = nil
 		reply := review(t, handler, "/bind-restore", "requester", spec(mode))
 		if reply.Allowed != allowed {
@@ -818,8 +830,8 @@ func TestARestoreOfAnExternalPointIsADrillOrABeside(t *testing.T) {
 		if !allowed && reply.Result.Message != errExternalMode.Error() {
 			t.Fatalf("%s: %q", mode, reply.Result.Message)
 		}
-		if allowed && strings.Join(asked, " ") != "update" {
-			t.Fatalf("%s asked for %v: the copy is made at the points' maker, so only the store's update is asked", mode, asked)
+		if allowed && strings.Join(asked, " ") != want {
+			t.Fatalf("%s asked for %v: the copy is made at the points' maker, so at most the store's update is asked", mode, asked)
 		}
 	}
 	observed := enrollment.NotRestorableError{Reason: "the ExternalPointPolicy snapshots names no restore credential (credentials.restoreSecretRef)"}

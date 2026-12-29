@@ -47,7 +47,9 @@ and installs both webhook configurations (`ValidatingWebhookConfiguration` and `
 
 1. Kubernetes first checks the caller's permission to create the request.
 2. The webhook resolves the DataSet's current subject and asks Kubernetes whether the same user, UID, groups and extra
-   claims may update that exact resource.
+   claims may update that exact resource. A restore test (`mode: drill`) skips this check: it restores into a private
+   target that is deleted afterwards and never touches the live data, so the permission to create Restores is enough.
+   The same holds for stopping one.
 3. The webhook checks enrollment again, so an instance opt-out, a source replacement or a conflicting registration
    takes effect before the next reconciliation.
 4. The webhook stamps `spec.authorization`.

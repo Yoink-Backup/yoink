@@ -38,9 +38,10 @@ NO_BACKUPS = "no-backups-token"
 # a backup operator, who may also start backups and restores: they may create Backups and Restores, and update and
 # create the stores a restore is of, which the cluster's admission asks of whoever restores
 BACKUP_OPERATOR = "backup-operator-token"
-# a person who may create Backups and Restores but has no right on the stores: admission refuses their restores
+# a person who may create Backups and Restores but has no right on the stores: they test restores, and admission
+# refuses every other restore of theirs
 RUN_CREATOR = "run-creator-token"
-# a person who may also update the stores, but create none: a restore test, yet no separate copy
+# a person who may also update the stores, but create none: no separate copy
 STORE_UPDATER = "store-updater-token"
 STORES = frozenset({"postgresqldatabases", "externalsecrets"})
 TOKENS: dict[str, frozenset[str] | None] = {

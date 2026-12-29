@@ -87,8 +87,8 @@ func TestARestoresFormAsksForTheStoreRightsAdmissionRequires(t *testing.T) {
 	}{
 		// nothing: every right is missing, so none is singled out
 		{"", false, false, "", "", ""},
-		// the right to create Restores alone is not the right to restore
-		{"create restores", false, false, update, update + ", and " + create, "store-owners"},
+		// the right to create Restores alone is the right to test a restore, not to keep one
+		{"create restores", true, false, "", update + ", and " + create, ""},
 		{"update databases", true, false, "", create, ""},
 		{"create databases", true, true, "", "", ""},
 	} {
@@ -100,14 +100,14 @@ func TestARestoresFormAsksForTheStoreRightsAdmissionRequires(t *testing.T) {
 		if test.May() != tc.test || beside.May() != tc.beside || test.Lacks != tc.lacksTest || beside.Lacks != tc.lacksBeside || (!tc.test && tc.grant != "" && test.Holder != tc.holderTest) {
 			t.Errorf("granted up to %q: a restore test %+v, a separate copy %+v", tc.grant, test, beside)
 		}
-		if want := "create restores in namespace shop, and " + update; test.Needs != want || beside.Needs != want+", and "+create {
+		if want := "create restores in namespace shop"; test.Needs != want || beside.Needs != want+", and "+update+", and "+create {
 			t.Errorf("the rights the forms name: %q and %q", test.Needs, beside.Needs)
 		}
 	}
 	// a store whose kind the cluster does not serve to the person is one they may not change
 	set.Binding.Subject.APIVersion = "gone.example.com/v1"
-	if rights := actionRights(t.Context(), core, jobs, set); rights[doTest].May() || rights[doTest].Lacks != "update the store Database orders" {
-		t.Errorf("a store of a kind the cluster does not serve: %+v", rights[doTest])
+	if rights := actionRights(t.Context(), core, jobs, set); !rights[doTest].May() || rights[doBeside].May() || !strings.HasPrefix(rights[doBeside].Lacks, "update the store Database orders") {
+		t.Errorf("a store of a kind the cluster does not serve: %+v", rights)
 	}
 }
 

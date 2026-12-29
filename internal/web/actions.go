@@ -84,7 +84,7 @@ func allOf(rights ...actionRight) actionRight {
 }
 
 // storeRights are the rights on a data set's store that the cluster's admission asks of a person who restores it: to
-// update the store, for every restore, and to create a store of its kind in its namespace, for a separate copy. The
+// update the store, for every restore but a restore test, and to create a store of its kind in its namespace, for a separate copy. The
 // console asks the cluster for both as the person, so that a form never offers what admission then refuses. A store
 // whose kind the cluster does not serve to the person is one they may not change.
 func storeRights(ctx context.Context, core kubernetes.Interface, holders RightHolders, set statusview.DataSet) (update, create actionRight) {
@@ -141,8 +141,8 @@ func discoverKind(ctx context.Context, core kubernetes.Interface, cache map[stri
 	return metav1.APIResource{}
 }
 
-// actionRights are the rights of a data set's actions: creating its Backups, and for its Restores creating them and
-// the rights on its store.
+// actionRights are the rights of a data set's actions: creating its Backups, creating its Restores for a restore test,
+// and for a separate copy the rights on its store as well.
 func actionRights(ctx context.Context, core kubernetes.Interface, jobs Jobs, set statusview.DataSet) map[string]actionRight {
 	rights := map[string]actionRight{}
 	if !jobs.Enabled || jobs.Origin == "" {
@@ -153,7 +153,7 @@ func actionRights(ctx context.Context, core kubernetes.Interface, jobs Jobs, set
 	rights[doBackup] = rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "backups")
 	restores := rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "restores")
 	update, create := storeRights(ctx, core, jobs.Holders, set)
-	rights[doTest] = allOf(restores, update)
+	rights[doTest] = restores
 	rights[doBeside] = allOf(restores, update, create)
 	return rights
 }

@@ -218,9 +218,9 @@ A chosen point is one of the data set's Backups or of the repositories. A form:
 A restore's form does more:
 
 - It asks the cluster for every right the restore admission asks of its requester, not only for creating Restores:
-  updating the data set's store for any restore, and creating a store of its kind in its namespace for a separate
-  copy. It stays locked and names the rights you lack when one is missing. Stopping a restore needs the right to
-  update the store as well.
+  for a separate copy, updating the data set's store and creating a store of its kind in its namespace. A restore
+  test needs only the right to create Restores. It stays locked and names the rights you lack when one is missing.
+  Stopping a restore needs the right to update the store as well, but stopping a restore test does not.
 - It names both kinds of restore (a restore test and a separate copy) with what each does and touches, so you can
   change from one to the other.
 - It lists the data set's sealed points to choose from, each with when it was sealed, its size and how its last
