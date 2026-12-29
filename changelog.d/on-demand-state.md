@@ -1,0 +1,1 @@
+- Where the coordinator runs with `--periodic-runs=false`, it records `status.onDemand` on the DataSets. The console, `backup_status` and `yoink status` then show **On demand** instead of Overdue and name no next backup or restore test. A failed backup or restore test still shows as failed.

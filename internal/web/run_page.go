@@ -951,12 +951,12 @@ func (v *runPage) keptLogs(ctx context.Context, dyn dynamic.Interface) []archive
 }
 
 // NextSlot is when the run's data set is due next, after now: as the scheduler records it on the data set, or the next
-// slot of its tier's cadence. A run's own slot plus the cadence would be long past for an older run.
+// slot of its tier's cadence; nil while no schedule backs the data set up. A run's own slot plus the cadence would be long past for an older run.
 func (v runPage) NextSlot() *meta.Time {
 	if v.Set != nil && v.Set.Schedule.NextBackup != nil && v.Set.Schedule.NextBackup.At.After(time.Now()) {
 		return &v.Set.Schedule.NextBackup.At
 	}
-	if v.Cadence <= 0 || v.Run.Trigger.Slot == nil {
+	if v.Cadence <= 0 || v.Run.Trigger.Slot == nil || (v.Set != nil && v.Set.Schedule.OnDemand) {
 		return nil
 	}
 	return nextSlot(time.Now(), v.Cadence)

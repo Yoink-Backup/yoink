@@ -105,6 +105,9 @@ see on them.
   original outcome.
 - **Overdue** is measured against the tier's cadence (`BackupTier` `captureEvery`). The next due times are those the
   coordinator records on the DataSet, in slots counted from midnight UTC.
+- **On demand** is the state of a data set in a cluster whose coordinator runs with
+  [`--periodic-runs=false`](procedure-runs.md#scheduling): no backup of it is due, so it is never overdue. A failed
+  backup or restore test of it still shows as failed.
 - **Backups refused** is the state of a data set whose backups a [quota](storage-quotas.md) refuses; it counts as
   failed. Sizes last measured over three hours ago are marked as not current.
 - **Finished restores** come from the [records](procedure-runs.md#restore-records) the DataSet's status keeps after

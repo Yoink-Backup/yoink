@@ -12,7 +12,7 @@ import (
 )
 
 // dataSetState is a data set's health in the console's words (Label: Protected, Backups refused, Backup failed,
-// Restore test failed, Overdue, Registration problem, No backup yet, Not readable), the sentence that says why, and the run that
+// Restore test failed, Overdue, On demand, Registration problem, No backup yet, Not readable), the sentence that says why, and the run that
 // decided it (RunName, "" for none). A run in progress is activity, never a state of its own.
 type dataSetState struct {
 	Tone, Label, Sentence, RunName string
@@ -20,7 +20,7 @@ type dataSetState struct {
 
 // State is the data set's health in the console's words, the first that applies: a registration that is not complete,
 // Backups the person may not read, a storage quota that refuses its backups, a failed backup, a failed restore test, no backup within the interval and a half, no
-// complete backup yet, and otherwise protected.
+// complete backup yet, no schedule that backs it up, and otherwise protected.
 func (r dataSetRecord) State() dataSetState {
 	now := time.Now()
 	h := r.Health
@@ -51,6 +51,10 @@ func (r dataSetRecord) State() dataSetState {
 		return dataSetState{"warn", "Overdue", r.lastGoodWords(now) + " " + r.cadenceWords() + ".", ""}
 	case h.LastGood == nil && h.Running:
 		return dataSetState{"off", "No backup yet", "Its first backup runs now.", ""}
+	case h.LastGood == nil && r.Schedule.OnDemand:
+		return dataSetState{"off", "No backup yet", onDemandWords, ""}
+	case r.Schedule.OnDemand:
+		return dataSetState{"off", "On demand", onDemandWords + " " + r.lastGoodWords(now), ""}
 	case h.LastGood == nil:
 		return dataSetState{"off", "No backup yet", "Registered " + age(&r.Created, now) + "; its first backup starts at its tier's next slot.", ""}
 	}
@@ -60,6 +64,9 @@ func (r dataSetRecord) State() dataSetState {
 	}
 	return dataSetState{"ok", "Protected", sentence, ""}
 }
+
+// onDemandWords is what the state of a data set without a schedule says.
+const onDemandWords = "No schedule backs it up: a backup runs only on request."
 
 // AttentionState leaves the age of a failed data set's last good backup to the
 // overview's separate time field and overdue badge.
@@ -173,10 +180,10 @@ func (r dataSetRecord) LastTestRun() *runView {
 }
 
 // NextBackupAt is when the schedule starts the data set's next backup: as its scheduler recorded it, or counted from its
-// tier's cadence; nil for a data set that is not registered and an unknown cadence.
+// tier's cadence; nil for a data set that is not registered, one backed up on demand only and an unknown cadence.
 func (r dataSetRecord) NextBackupAt() *metav1.Time {
-	// the scheduler serves a registered data set only
-	if r.Binding.State != "Registered" {
+	// the scheduler serves a registered data set only, and none where its periodic runs are off
+	if r.Binding.State != "Registered" || r.Schedule.OnDemand {
 		return nil
 	}
 	if next := r.Schedule.NextBackup; next != nil {

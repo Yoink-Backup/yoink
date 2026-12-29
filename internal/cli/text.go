@@ -113,6 +113,14 @@ func due(run *api.NextRun, now time.Time) string {
 	return "due"
 }
 
+// nextBackup is when a data set's next backup is due, or that none is because no schedule starts one.
+func nextBackup(schedule api.ScheduleStatus, now time.Time) string {
+	if schedule.OnDemand {
+		return "on demand"
+	}
+	return due(schedule.NextBackup, now)
+}
+
 // phaseTone is a run's phase as people read it; an unfinished one has no tone.
 func phaseTone(phase string) terminal.Tone {
 	switch phase {
@@ -175,7 +183,7 @@ func statusText(v statusview.Status, now time.Time, s terminal.Style) string {
 			if r := d.Schedule.RefusedRestoreTest; r != nil {
 				note(name, "the scheduled restore test was refused: "+r.Message)
 			}
-			table.Add(terminal.Cell{Text: name}, state, terminal.Cell{Text: d.Tier}, terminal.Cell{Text: due(d.Schedule.NextBackup, now)}, last, terminal.Cell{Text: stored})
+			table.Add(terminal.Cell{Text: name}, state, terminal.Cell{Text: d.Tier}, terminal.Cell{Text: nextBackup(d.Schedule, now)}, last, terminal.Cell{Text: stored})
 		}
 		b.WriteString(table.Render(s))
 	}

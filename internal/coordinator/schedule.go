@@ -227,7 +227,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			continue
 		}
 		if s.DisablePeriodicRuns {
-			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, api.ScheduleStatus{}))
+			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, api.ScheduleStatus{OnDemand: true}))
 			continue
 		}
 		if reg.Points == api.PointsExternal && ds.GetLabels()[LabelExternalPolicy] != "" && api.Decode(ds.Object, &reg, "spec") == nil {
@@ -470,6 +470,7 @@ func (s *Scheduler) record(ctx context.Context, ds *unstructured.Unstructured, b
 		return v
 	}
 	patch, err := json.Marshal(map[string]any{"status": map[string]any{
+		"onDemand":                field(now.OnDemand, now.OnDemand),
 		"nextBackup":              field(now.NextBackup, now.NextBackup != nil),
 		"nextRestoreTest":         field(now.NextRestoreTest, now.NextRestoreTest != nil),
 		"restoreTestCadences":     field(now.RestoreTestCadences, now.RestoreTestCadences != nil),
@@ -518,7 +519,7 @@ func sameSchedule(a, b api.ScheduleStatus) bool {
 	}
 	slot := func(x, y *api.BlockedSlot) bool { return (x == nil && y == nil) || sameSlot(x, y) }
 	refusal := func(x, y *api.RefusedRun) bool { return (x == nil && y == nil) || sameRefusal(x, y) }
-	return run(a.NextBackup, b.NextBackup) && run(a.NextRestoreTest, b.NextRestoreTest) && slot(a.WaitingSlot, b.WaitingSlot) &&
+	return a.OnDemand == b.OnDemand && run(a.NextBackup, b.NextBackup) && run(a.NextRestoreTest, b.NextRestoreTest) && slot(a.WaitingSlot, b.WaitingSlot) &&
 		slices.Equal(a.RestoreTestCadences, b.RestoreTestCadences) && slices.Equal(a.UnavailableRestoreTests, b.UnavailableRestoreTests) &&
 		slot(a.SkippedSlot, b.SkippedSlot) && refusal(a.RefusedRestoreTest, b.RefusedRestoreTest) && refusal(a.RefusedBackup, b.RefusedBackup)
 }

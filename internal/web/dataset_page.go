@@ -188,9 +188,9 @@ func nextSlot(now time.Time, every time.Duration) *meta.Time {
 	return &next
 }
 
-// NextBackup is when the schedule starts the data set's next backup; nil when the console cannot tell.
+// NextBackup is when the schedule starts the data set's next backup; nil when none does or the console cannot tell.
 func (v dataSetPage) NextBackup() *meta.Time {
-	if v.Tier == nil {
+	if v.Tier == nil || v.Record.Schedule.OnDemand {
 		return nil
 	}
 	return nextSlot(time.Now(), v.Tier.CaptureEvery)
@@ -226,9 +226,9 @@ func (v dataSetPage) TestRules() []testRule {
 }
 
 // NextTest is when a tier rule tests a restore of the data set next: the soonest next slot of a rule the coordinator
-// runs, while the data set has a point to test; nil otherwise.
+// runs, while the data set has a schedule and a point to test; nil otherwise.
 func (v dataSetPage) NextTest() *meta.Time {
-	if v.Tier == nil || v.Record.Procedure.Sealed == nil {
+	if v.Tier == nil || v.Record.Schedule.OnDemand || v.Record.Procedure.Sealed == nil {
 		return nil
 	}
 	var soonest *meta.Time

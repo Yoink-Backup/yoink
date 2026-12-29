@@ -141,6 +141,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.nextRestoreTest.select` | string | A restore test's rule: the points it selects, such as latest. |
 | `status.nextRestoreTest.tier` | string | The tier whose rule decides it. Required. |
 | `status.observedGeneration` | integer (int64) | The generation the status is of. |
+| `status.onDemand` | boolean | True while the coordinator starts no scheduled backup or restore test (--periodic-runs=false): only a request or a change test starts one, so no next run is due. Unset otherwise. |
 | `status.refusedBackup` | object | The newest scheduled backup the platform refused to start, such as under an exceeded quota that refuses captures, until one starts again. |
 | `status.refusedBackup.class` | string | Why it was refused, as a class of yoink's failure catalog, such as StorageQuotaExceeded. Required. |
 | `status.refusedBackup.message` | string | The refusal's own message. Required. |

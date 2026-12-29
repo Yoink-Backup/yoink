@@ -256,6 +256,10 @@ type DataSetStatus struct {
 	// it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
 	// +optional
 	NextRestoreTest *DataSetNextBackup `json:"nextRestoreTest,omitempty"`
+	// True while the coordinator starts no scheduled backup or restore test (--periodic-runs=false): only a request or
+	// a change test starts one, so no next run is due. Unset otherwise.
+	// +optional
+	OnDemand bool `json:"onDemand,omitempty"`
 	// The generation the status is of.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
