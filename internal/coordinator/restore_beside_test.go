@@ -263,6 +263,37 @@ func TestARestoreBesideWaitsUntilItsStoreIsReady(t *testing.T) {
 	}
 }
 
+// A new store may connect before its controller first reports a condition. If the live store reports a Ready condition,
+// the new one of its kind will too: the into steps wait for it. If the live store reports none, there is none to wait for.
+func TestARestoreBesideWaitsForTheConditionItsLiveStoreReports(t *testing.T) {
+	for _, reports := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the live store reports Ready: %t", reports), func(t *testing.T) {
+			e, restore, cat := besideEnv(t)
+			if reports {
+				e.reg.subject.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}
+			}
+			run := intoRun{t: t, e: e, restore: restore, cat: cat}
+			uid := string(restore.GetUID())
+			run.reconcile()
+			run.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
+			run.reconcile()
+			connect(t, e, besideStoreOf)
+			run.reconcile()
+			want := api.Succeeded
+			if reports {
+				want = api.Running
+			}
+			if s := run.status(); stepState(s, BesideStoreStep) != want {
+				t.Fatalf("the store step of a new store without a condition is %s: %+v", want, s.Steps)
+			}
+			_, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "i1"), metav1.GetOptions{})
+			if apierrors.IsNotFound(err) != reports {
+				t.Fatalf("the into step before the new store reports a condition: %v", err)
+			}
+		})
+	}
+}
+
 // A new store that connects but never becomes Ready fails the beside as a timeout that says why it is not Ready.
 func TestARestoreBesideWhoseStoreNeverBecomesReadyTimesOut(t *testing.T) {
 	e, restore, cat := besideEnv(t)
