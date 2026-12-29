@@ -76,8 +76,7 @@ func besideCause(err error, status restoreStatus) error {
 
 // besideStore creates the beside's new store once and records it (status.target), then reports whether it connects:
 // whether the grant of every into binding resolves on it to Secrets and ConfigMaps that hold their keys, and the store is
-// Ready if it reports a Ready condition. A store that does not connect within the step deadline fails the beside as a
-// timeout.
+// Ready (besideNotReady). A store that does not connect within the step deadline fails the beside as a timeout.
 func (r *Runner) besideStore(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, c enrollment.CaptureCatalog, beside enrollment.BesideStore, status *restoreStatus) (bool, error) {
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	id := spec.Authorization.Store
@@ -137,8 +136,8 @@ func (r *Runner) besideStore(ctx context.Context, restore *unstructured.Unstruct
 	if waiting == "" {
 		// a provisioner may write the connection before the store's user may use it, such as a database whose owner is
 		// granted it last
-		if ready := readinessOf(store, r.Now()); !ready.Ready {
-			waiting = "it is not Ready: " + ready.Why
+		if waiting, err = r.besideNotReady(ctx, ns, spec, store); err != nil {
+			return false, err
 		}
 	}
 	if waiting != "" {
@@ -150,6 +149,27 @@ func (r *Runner) besideStore(ctx context.Context, restore *unstructured.Unstruct
 	}
 	setStep(status, BesideStoreStep, api.Succeeded, fmt.Sprintf("%s %s connects", status.Target.Kind, status.Target.Name), r.Now())
 	return true, nil
+}
+
+// besideNotReady says why a beside's new store is not Ready, empty once it is. A store that reports no Ready condition is
+// Ready, unless the live store of its kind reports one: then the new store's controller has not reported its own yet. A
+// live store that is gone by now says nothing.
+func (r *Runner) besideNotReady(ctx context.Context, ns string, spec restoreSpec, store *unstructured.Unstructured) (string, error) {
+	if ready := readinessOf(store, r.Now()); !ready.Ready {
+		return "it is not Ready: " + ready.Why, nil
+	}
+	if reportsReady(store) {
+		return "", nil
+	}
+	id := spec.Authorization.Store
+	live, err := r.Registrations.BindingSource(ctx, ns, id.APIVersion, id.Kind, id.Name, types.UID(spec.Authorization.SubjectUID))
+	switch {
+	case err != nil && transient(err):
+		return "", err
+	case err == nil && reportsReady(live):
+		return fmt.Sprintf("it reports no Ready condition yet, which %s %s reports", id.Kind, id.Name), nil
+	}
+	return "", nil
 }
 
 // besideTarget is the store a beside created, as its status records it: the object of the recorded UID, which the beside

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +83,15 @@ func readinessOf(obj *unstructured.Unstructured, now time.Time) readiness {
 		return readiness{Why: why}
 	}
 	return readiness{Ready: true, Since: now}
+}
+
+// reportsReady reports whether an object has a Ready condition, whatever its status.
+func reportsReady(obj *unstructured.Unstructured) bool {
+	conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	return slices.ContainsFunc(conditions, func(c any) bool {
+		m, ok := c.(map[string]any)
+		return ok && m["type"] == "Ready"
+	})
 }
 
 // rolloutPending says why a workload of Kubernetes' own kinds, which report no Ready condition, has not rolled out, as

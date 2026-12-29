@@ -114,8 +114,8 @@ nothing (`InvalidProcedure`), and the CRD's validation refuses it.
 2. Step `store`: it creates the store and records it in the Restore's `status.target` (`apiVersion`, `kind`, `name`,
    `uid`) as soon as it exists. The step then waits until the store connects, that is until the grant of every into
    binding that the into steps bind resolves on the new store to Secrets and ConfigMaps that hold the granted keys,
-   and until the store is Ready if it reports a `Ready` condition: a provisioner may write the connection before the
-   store's user may use the store.
+   and until the store is Ready if it or the live store reports a `Ready` condition: a provisioner may write the
+   connection before the store's user may use the store, and before the new store reports any condition.
 3. The into steps write the point into the new store through grants on it and report what they checked
    (`status.checked`).
 4. The Restore succeeds as `Restored`, naming the store.
