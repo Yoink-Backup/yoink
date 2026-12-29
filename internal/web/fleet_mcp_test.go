@@ -149,6 +149,19 @@ func TestAFleetsMCPServerStartsAndStopsRunsOfItsClusterAsTheCaller(t *testing.T)
 	}
 }
 
+// The fleet's MCP server is the only one: no cluster has its own below its path.
+func TestAFleetHasOneMCPServer(t *testing.T) {
+	h := mcpFleet(t, web.Jobs{Enabled: true}, &mcpCluster{name: "alpha"})
+	r := httptest.NewRequest(http.MethodPost, "/clusters/alpha/mcp", strings.NewReader(toolList))
+	r.Header.Set("Authorization", "Bearer operator")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("got %d %s", w.Code, w.Body)
+	}
+}
+
 // The API server decides: its refusal of the caller comes back as the tool's error.
 func TestAFleetsMCPServerPassesOnTheAPIsRefusal(t *testing.T) {
 	for _, run := range runCalls {
