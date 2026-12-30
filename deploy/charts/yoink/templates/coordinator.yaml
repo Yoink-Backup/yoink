@@ -243,6 +243,12 @@ spec:
             - {{ printf "--transfer-cpu-request=%s" (toString .) | quote }}
             {{- end }}
             - {{ printf "--placement-deadline=%s" .placementDeadline | quote }}
+            {{- if $.Values.broker.testSites }}
+            {{- /* a copy arrives within the copier's budget for each write on its way: at most one per copy of a plan but the first */}}
+            {{- $writes := 1 }}
+            {{- range $.Values.storageCatalog.plans }}{{ $writes = max $writes (sub (len .copies) 1) }}{{ end }}
+            - {{ printf "--copy-wait=%ds" (mul $writes (int $.Values.copier.copyBudgetSeconds)) | quote }}
+            {{- end }}
             - {{ printf "--every=%s" .every | quote }}
             - --listen=:9090
             {{- range .isolationProbes }}

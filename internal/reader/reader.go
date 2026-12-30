@@ -741,7 +741,8 @@ func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, 
 
 // serveRestores replaces the restore series with each data set's newest finished restore test and restore
 // (Restored), keyed data set|type, and how often its restore test is due (RestoreTests); a test that selects another
-// point than the newest has series of its own (label select). They lie in no location: the journal is the cluster's. A
+// point than the newest has series of its own (label select), and so has one of the copy at a site its rule names
+// (label location). The others lie in no location: the journal is the cluster's. A
 // restore whose record knows no duration or data age, as one that failed before it found its point, has no series of
 // that.
 func (r *Reader) serveRestores() {
@@ -751,8 +752,8 @@ func (r *Reader) serveRestores() {
 	values := map[*metrics.Family]map[string]float64{r.restoreTime: {}, r.restoreAge: {}, r.restorePassed: {}, r.restoreFinished: {}}
 	labels := map[string]map[string]string{}
 	for _, rec := range r.Restored {
-		k := rec.DataSet + "|" + rec.Type + "|" + rec.Select
-		labels[k] = selected(map[string]string{"dataset": rec.DataSet, "type": rec.Type, "tier": rec.Tier}, rec.Select)
+		k := rec.DataSet + "|" + rec.Type + "|" + rec.Select + "|" + rec.Site
+		labels[k] = tested(map[string]string{"dataset": rec.DataSet, "type": rec.Type, "tier": rec.Tier}, rec.Select, rec.Site)
 		values[r.restorePassed][k], values[r.restoreFinished][k] = boolValue(rec.Passed), float64(rec.Finished.Unix())
 		if rec.Seconds != nil {
 			values[r.restoreTime][k] = float64(*rec.Seconds)
@@ -766,8 +767,8 @@ func (r *Reader) serveRestores() {
 	}
 	every, everyLabels := map[string]float64{}, map[string]map[string]string{}
 	for _, t := range r.RestoreTests {
-		k := t.DataSet + "|" + t.Select
-		every[k], everyLabels[k] = t.Every.Seconds(), selected(map[string]string{"dataset": t.DataSet, "tier": t.Tier}, t.Select)
+		k := t.DataSet + "|" + t.Select + "|" + t.Site
+		every[k], everyLabels[k] = t.Every.Seconds(), tested(map[string]string{"dataset": t.DataSet, "tier": t.Tier}, t.Select, t.Site)
 	}
 	r.restoreTestEvery.Replace(every, everyLabels)
 }
@@ -792,11 +793,15 @@ func (r *Reader) Unread(locations ...string) {
 	}
 }
 
-// selected names on a restore test's series the selection it is of, where it is not the newest point: the series of the
-// newest point carry no select label.
-func selected(labels map[string]string, selection string) map[string]string {
+// tested names on a restore test's series the selection it is of, where it is not the newest point, and the site whose
+// copy it reads, where its rule names one: the series of the newest point carry no select label, and those of a rule
+// without a site no location label.
+func tested(labels map[string]string, selection, site string) map[string]string {
 	if selection != "" {
 		labels["select"] = selection
+	}
+	if site != "" {
+		labels["location"] = site
 	}
 	return labels
 }

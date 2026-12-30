@@ -219,7 +219,7 @@ func (v dataSetPage) TestRules() []testRule {
 	var rules []testRule
 	for _, rule := range v.Tier.RestoreTests {
 		for _, sel := range rule.Select {
-			rules = append(rules, testRule{every(rule.Every), selection(sel), runnableSelection(sel)})
+			rules = append(rules, testRule{every(rule.Every), selection(sel) + atSite(rule.Site), runnableSelection(sel)})
 		}
 	}
 	return rules
@@ -386,6 +386,14 @@ func selection(sel string) string {
 		return words
 	}
 	return "the points “" + sel + "” selects"
+}
+
+// atSite names, after a selection's words, the site whose copy a restore test reads; nothing for one that names none.
+func atSite(site string) string {
+	if site == "" {
+		return ""
+	}
+	return " from its copy at site " + site
 }
 
 // onlyOnce says whether a query holds no other keys than the given ones, each at most once.

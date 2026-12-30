@@ -749,6 +749,11 @@ spec:
                     maxLength: 32
                     minLength: 1
                     type: string
+                  site:
+                    description: 'A restore test''s rule: the site whose copy it reads,
+                      where it names one.'
+                    maxLength: 253
+                    type: string
                   tier:
                     description: The tier whose rule decides it.
                     maxLength: 253
@@ -783,6 +788,11 @@ spec:
                       as latest.'
                     maxLength: 32
                     minLength: 1
+                    type: string
+                  site:
+                    description: 'A restore test''s rule: the site whose copy it reads,
+                      where it names one.'
+                    maxLength: 253
                     type: string
                   tier:
                     description: The tier whose rule decides it.
@@ -860,8 +870,8 @@ spec:
                 type: object
               restoreTestCadences:
                 description: |-
-                  How often each selection of the tier's restore-test rules is tested, the shortest cadence of each, where they
-                  select more than the newest point; unset otherwise.
+                  How often each selection of the tier's restore-test rules is tested at each site they name, the shortest cadence
+                  of each, where they select more than the newest point or name a site; unset otherwise.
                 items:
                   description: DataSetRestoreTestCadence is how often the tier's rules
                     test one selection of a data set's points.
@@ -874,6 +884,11 @@ spec:
                       description: 'The selection: latest, oldest or random.'
                       maxLength: 32
                       type: string
+                    site:
+                      description: The site whose copy is tested, where the rules
+                        name one.
+                      maxLength: 253
+                      type: string
                     tier:
                       description: The tier.
                       maxLength: 253
@@ -883,14 +898,14 @@ spec:
                   - select
                   - tier
                   type: object
-                maxItems: 8
+                maxItems: 96
                 type: array
                 x-kubernetes-list-type: atomic
               restores:
                 description: |-
                   The newest finished restores of the data set, oldest first: restore tests and restores a person asked for,
                   with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside
-                  the newest 10 it keeps the newest restore test, of each selection, and the newest restore of a person when they are older. They
+                  the newest 10 it keeps the newest restore test, of each selection and site, and the newest restore of a person when they are older. They
                   stay when their Restores are deleted; the journal keeps the full records.
                 items:
                   description: |-
@@ -975,6 +990,11 @@ spec:
                       maxItems: 8
                       type: array
                       x-kubernetes-list-type: atomic
+                    site:
+                      description: The site whose copy a scheduled restore test read,
+                        where its rule names one.
+                      maxLength: 253
+                      type: string
                     tier:
                       description: 'The tier whose recovery targets it is held to:
                         the rule''s of a scheduled restore test, else the data set''s.'
@@ -990,7 +1010,7 @@ spec:
                   - phase
                   - restore
                   type: object
-                maxItems: 15
+                maxItems: 110
                 type: array
                 x-kubernetes-list-type: atomic
               skippedSlot:
@@ -1193,13 +1213,18 @@ spec:
                       description: The selection.
                       maxLength: 32
                       type: string
+                    site:
+                      description: The site whose copy the rule tests, where it names
+                        one.
+                      maxLength: 253
+                      type: string
                   required:
                   - message
                   - reason
                   - rule
                   - select
                   type: object
-                maxItems: 16
+                maxItems: 96
                 type: array
                 x-kubernetes-list-type: atomic
               waitingSlot:

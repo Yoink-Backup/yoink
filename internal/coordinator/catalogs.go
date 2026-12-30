@@ -31,6 +31,12 @@ func (b BrokerCatalogs) PointCatalog(ctx context.Context, namespace, dataSet, po
 	return b.catalog(ctx, broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point})
 }
 
+// CopyCatalog returns what the point's copy at a site declares, checked as PointCatalog checks the capture site's: a
+// MissingPoint when the site holds no such copy. An answer that is not of that site is none.
+func (b BrokerCatalogs) CopyCatalog(ctx context.Context, site, namespace, dataSet, point string) (PointDeclarations, error) {
+	return b.catalog(ctx, broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point, Site: site})
+}
+
 // ImportCatalog returns the point of another cluster's data set through a ClusterBackupImport, checked as PointCatalog
 // checks a point of the cluster's own.
 func (b BrokerCatalogs) ImportCatalog(ctx context.Context, name, namespace, dataSet, point string) (PointDeclarations, error) {
@@ -46,6 +52,9 @@ func (b BrokerCatalogs) catalog(ctx context.Context, in broker.CatalogRequest) (
 	var answer broker.CatalogAnswer
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return PointDeclarations{}, err
+	}
+	if err := broker.AnswersFor(in.Site, answer.Site); err != nil {
+		return PointDeclarations{}, Retryable{err} // until the broker's rollout replaced its earlier version
 	}
 	if repository.PointID(answer.Manifest) != point {
 		return PointDeclarations{}, fmt.Errorf("the broker answered with another point's manifest")
@@ -68,14 +77,20 @@ func (b BrokerCatalogs) catalog(ctx context.Context, in broker.CatalogRequest) (
 }
 
 // Chain returns a chained data set's links around a point (broker.ChainAnswer): with no point, where its newest point
-// ends.
-func (b BrokerCatalogs) Chain(ctx context.Context, namespace, dataSet, point string) (broker.ChainAnswer, error) {
-	raw, err := b.post(ctx, "/v1/chain", broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point}, 64<<10)
+// ends; with a site, as the copies there say it.
+func (b BrokerCatalogs) Chain(ctx context.Context, namespace, dataSet, point, site string) (broker.ChainAnswer, error) {
+	raw, err := b.post(ctx, "/v1/chain", broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point, Site: site}, 64<<10)
 	if err != nil {
 		return broker.ChainAnswer{}, err
 	}
 	var answer broker.ChainAnswer
-	return answer, json.Unmarshal(raw, &answer)
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return broker.ChainAnswer{}, err
+	}
+	if err := broker.AnswersFor(site, answer.Site); err != nil {
+		return broker.ChainAnswer{}, Retryable{err}
+	}
+	return answer, nil
 }
 
 // PickPoint has the broker pick a data set's oldest kept point or one by chance (broker.PickRequest); "" with why when
@@ -148,10 +163,19 @@ func (b BrokerCatalogs) post(ctx context.Context, path string, in any, limit int
 		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 			return nil, Retryable{err}
 		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, MissingPoint{err}
+		}
 		return nil, err
 	}
 	return raw, nil
 }
+
+// MissingPoint marks the broker's answer that the repository it was asked about holds no such point.
+type MissingPoint struct{ Err error }
+
+func (m MissingPoint) Error() string { return m.Err.Error() }
+func (m MissingPoint) Unwrap() error { return m.Err }
 
 // Retryable marks an error that a later attempt can overcome: the broker was unreachable, restarting or overloaded.
 type Retryable struct{ Err error }

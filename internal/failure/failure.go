@@ -56,6 +56,8 @@ const (
 	AdmissionRefused Class = "AdmissionRefused"
 	// Unschedulable: a Pod of the run found no node with room for it within the placement deadline.
 	Unschedulable Class = "Unschedulable"
+	// CopyUnavailable: the site a restore test names does not hold the point, or its copy there could not be read.
+	CopyUnavailable Class = "CopyUnavailable"
 )
 
 // The classes a procedure may declare for its tool's messages.
@@ -162,6 +164,10 @@ var catalog = map[Class]entry{
 	Unschedulable: {transient: true, Explanation: Explanation{
 		Summary: "A Pod of the run found no node with room for it within the placement deadline, so the run ended without a result. Nothing was deleted.",
 		Action:  "Read in the message which Pod waited where and the scheduler's reasons. Give the cluster room for the run's Pods, such as a larger node pool limit or fewer requests on the nodes; the next run tries again.",
+	}},
+	CopyUnavailable: {Explanation: Explanation{
+		Summary: "The copy of the recovery point at the site the restore test names was missing or could not be read, so nothing was restored. No other copy was tested in its place.",
+		Action:  "Read in the message which site and why. For a missing copy look at the copier's last runs and the point's age at that site; for a missing key have the platform's operators give the broker the site's read-only key.",
 	}},
 	AuthenticationFailed: {declarable: true, Explanation: Explanation{
 		Summary: "The step could not sign in to the data store.",

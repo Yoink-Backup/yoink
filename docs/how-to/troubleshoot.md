@@ -14,6 +14,7 @@ are. You use it when a run failed, an alert fired or a status names a reason you
 | What you see | Cause | What to do |
 | --- | --- | --- |
 | A restore test fails with `TargetNotIsolated` | The network plugin does not enforce the isolation provider's policies, or a probe reached something | Fix the provider (`networkPolicy.provider`) or the plugin, never the check |
+| A restore test fails with `CopyUnavailable` | The copy at the site its rule names is missing or could not be read. No other copy is tested instead | For a missing copy, read the copier's last runs. For a missing key, give the broker the site's read-only key (`keys.testReader`, [keys](../hosting-contract.md#keys)) |
 | A first backup ends `SubjectNotReady` (alert `YoinkBackupSubjectNotReady`) | The store never reported Ready before the slot passed. The Backup's `status.message` names the subject's condition that is not Ready | Make the store Ready. Each next slot's Backup waits for the subject again and runs once the subject is Ready ([the subject's readiness](../reference/copier-and-age-reader.md#the-subjects-readiness)) |
 | `status.refusedBackup` names `NamespaceHeld` | The namespace has the label `yoink-backup.org/hold` | Remove the label once the hold is over ([held namespaces](../reference/copier-and-age-reader.md#held-namespaces)) |
 | `StorageQuotaExceeded`, state **Backups refused** | A storage quota with `enforcement: Refuse` is exceeded | Raise the quota or let points expire ([set storage quotas](set-storage-quotas.md#handle-an-exceeded-quota)) |

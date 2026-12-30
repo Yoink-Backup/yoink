@@ -133,12 +133,14 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.nextBackup.every` | string | The cadence as the tier names it. Required. |
 | `status.nextBackup.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.nextBackup.select` | string | A restore test's rule: the points it selects, such as latest. |
+| `status.nextBackup.site` | string | A restore test's rule: the site whose copy it reads, where it names one. |
 | `status.nextBackup.tier` | string | The tier whose rule decides it. Required. |
 | `status.nextRestoreTest` | object | When the next scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects. |
 | `status.nextRestoreTest.at` | string (date-time) | When the run is due. Required. |
 | `status.nextRestoreTest.every` | string | The cadence as the tier names it. Required. |
 | `status.nextRestoreTest.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.nextRestoreTest.select` | string | A restore test's rule: the points it selects, such as latest. |
+| `status.nextRestoreTest.site` | string | A restore test's rule: the site whose copy it reads, where it names one. |
 | `status.nextRestoreTest.tier` | string | The tier whose rule decides it. Required. |
 | `status.observedGeneration` | integer (int64) | The generation the status is of. |
 | `status.onDemand` | boolean | True while the coordinator starts no scheduled backup or restore test (--periodic-runs=false): only a request or a change test starts one, so no next run is due. Unset otherwise. |
@@ -152,11 +154,12 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.refusedRestoreTest.message` | string | The refusal's own message. Required. |
 | `status.refusedRestoreTest.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.refusedRestoreTest.slot` | string (date-time) | The slot the refused run was due at. Required. |
-| `status.restoreTestCadences` | list of object | How often each selection of the tier's restore-test rules is tested, the shortest cadence of each, where they select more than the newest point; unset otherwise. |
+| `status.restoreTestCadences` | list of object | How often each selection of the tier's restore-test rules is tested at each site they name, the shortest cadence of each, where they select more than the newest point or name a site; unset otherwise. |
 | `status.restoreTestCadences[].every` | string | The rules' cadence as the tier names it. Required. |
 | `status.restoreTestCadences[].select` | string | The selection: latest, oldest or random. Required. |
+| `status.restoreTestCadences[].site` | string | The site whose copy is tested, where the rules name one. |
 | `status.restoreTestCadences[].tier` | string | The tier. Required. |
-| `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test, of each selection, and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
+| `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test, of each selection and site, and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
 | `status.restores[].check` | string | "replacement" for a replacement check: a restore test of an older point with the procedure that replaces its frozen one, whose series carry type="replacement", apart from the restore tests'. "olderPoint" for a restore test a person asked for whose point was not the newest one at the request, which has no series. One of `replacement`, `olderPoint`. |
 | `status.restores[].class` | string | Its outcome's class: Verified or RestoredNothing for a restore test that succeeded, Stopped, or the failure's class in the failure catalog. Unset for a restore shown by a version that did not write it. |
 | `status.restores[].copy` | string | The copy the restore made: a separate copy's new store, or an external point's copy at its maker's. |
@@ -172,6 +175,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.restores[].restore` | string | The Restore's name. Required. |
 | `status.restores[].seconds` | integer (int64) | How long it took, from its request to its end. |
 | `status.restores[].selects` | list of string | What a scheduled restore test selected, where that was more than the newest point: latest, oldest or random; several where they came to the same point. |
+| `status.restores[].site` | string | The site whose copy a scheduled restore test read, where its rule names one. |
 | `status.restores[].tier` | string | The tier whose recovery targets it is held to: the rule's of a scheduled restore test, else the data set's. |
 | `status.restores[].unreleased` | string | Why an external point's copy may still exist at the points' maker. |
 | `status.skippedSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
@@ -206,6 +210,7 @@ What the platform records of the data set: its enrollment, its next and refused 
 | `status.unavailableRestoreTests[].reason` | string | NoEligiblePoint, PickFailed or UnsupportedSelection. Required. |
 | `status.unavailableRestoreTests[].rule` | integer (int64) | The tier's rule, from 1. Required. |
 | `status.unavailableRestoreTests[].select` | string | The selection. Required. |
+| `status.unavailableRestoreTests[].site` | string | The site whose copy the rule tests, where it names one. |
 | `status.waitingSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
 | `status.waitingSlot.blockedBy` | string | The Backup whose unfinished run holds the slot up. Required. |
 | `status.waitingSlot.slot` | string (date-time) | The slot's time. Required. |

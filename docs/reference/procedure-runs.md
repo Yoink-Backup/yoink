@@ -326,10 +326,10 @@ the whole of it.
 
 ## A Restore
 
-For every tier rule `restoreTests: [{every, select: [...]}]` the coordinator creates one `Restore` in mode `drill`
-per slot and selection, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission accepts these from the
-coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same way. The modes `beside`
-and `recover` are described with [restore admission](procedure-restore-admission.md).
+For every tier rule `restoreTests: [{every, select: [...], siteRef}]` the coordinator creates one `Restore` in mode
+`drill` per slot and selection, labelled `yoink-backup.org/scheduled: restore-test`. Restore admission accepts these
+from the coordinator's identity (`restore-admission --scheduler`). A person's restore test runs the same way. The modes
+`beside` and `recover` are described with [restore admission](procedure-restore-admission.md).
 
 ### Which point a restore test restores
 
@@ -349,20 +349,49 @@ A point's objects stay locked for a number of days from its run, after which the
 passes that number to the broker (`--backup-lock-days`): the capture site's points store's lock, and no more than its
 objects store's lock less 30 days. A broker without it picks no point.
 
-Where a tier's rules select more than `latest`:
+Where a tier's rules select more than `latest` or name a site:
 
 - A data set's scheduled restore tests run one after the other, the longest waiting slot first. A test that waits
   past its slot is not created: the next slot's is. Change tests, replacement checks and a person's restores do not
   wait.
-- A test can stay unfinished without end, as while its target cannot be removed. The `latest` test therefore waits
-  for a quarter of its slot at most, and then runs beside it.
-- Selections that come to the same point become one Restore. `spec.schedule.covers` names the others and their slots,
-  and the result counts for each.
+- A test can stay unfinished without end, as while its target cannot be removed. The `latest` test of the rules that
+  name no site therefore waits for a quarter of its slot at most, and then runs beside it.
+- Selections that come to the same point at the same site become one Restore. `spec.schedule.covers` names the others
+  and their slots, and the result counts for each.
 
-A selection that cannot be tested is in the DataSet's `status.unavailableRestoreTests` with its `select`, `rule`,
+A selection that cannot be tested is in the DataSet's `status.unavailableRestoreTests` with its `select`, `site`, `rule`,
 `reason` (`NoEligiblePoint`, `PickFailed`, `UnsupportedSelection`) and `message`. The other selections' tests go on.
 A point whose manifest or catalog cannot be read is `PickFailed` and named by its run: no other point is picked in its
 place. A pick that found no point or failed is tried again after 5 minutes.
+
+### Which copy a restore test reads
+
+A restore test reads the capture site's copy of its point, unless its rule names another `BackupSite` with `siteRef`.
+Name one to prove that the copies there restore, not only that they arrived:
+
+```yaml
+restoreTests:
+  - {every: 7d, select: [latest], copies: onlineOnly}
+  - {every: 7d, select: [latest], copies: onlineOnly, siteRef: <site>}
+```
+
+- **The point** is selected as for any other rule, without a look at the site. A point whose copy is missing there is
+  therefore tested, and not another one that the site holds.
+- **The site** is part of the Restore's `spec.schedule`, which only the scheduler writes and nothing changes
+  afterwards. A person's restore test cannot name one.
+- **No other copy** stands in. A test whose copy is not there yet waits for the copier until `--copy-wait` after its
+  request (the chart passes `copier.copyBudgetSeconds`, times the writes a copy may need), and so does one whose site
+  does not answer. After that the test fails with the class `CopyUnavailable`. Without a key for the site it fails
+  at once.
+- **The result** counts for the copy alone: its record, its [series](copier-and-age-reader.md#restores-and-restore-tests)
+  and its alerts name the site.
+
+The broker needs the site's repositories and a read-only key
+([copies at other sites](broker-and-workers.md#copies-at-other-sites)). In the chart, `broker.testSites` and
+`keys.testReader` give it both, and a tier's `siteRestoreTests` makes the rule. Rendering fails for a rule that could
+never pass, such as one whose plan keeps no copy at the site.
+
+### What a restore test does
 
 1. **Catalog.** The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`, its own identity
    only).
@@ -459,7 +488,7 @@ coordinator writes the record into the journal and only then reports the end in 
 | Fields of a record | Say |
 | --- | --- |
 | `restore`, `uid`, `namespace`, `dataSet`, `mode` | Which Restore |
-| `requestedBy` or `schedule`, `reason` | Who asked, or the tier rule, and why |
+| `requestedBy` or `schedule`, `reason` | Who asked, or the tier rule with its selection and site, and why |
 | `check` | `replacement` for a replacement check, `olderPoint` for a person's restore test of a point that was not the newest one at the request ([reader](copier-and-age-reader.md#restores-and-restore-tests)) |
 | `tier` | The tier its times are held to: the rule's, else the data set's |
 | `started`, `finished`, `seconds` | The request, the end and the seconds between them |
@@ -470,10 +499,10 @@ coordinator writes the record into the journal and only then reports the end in 
 | The whole `status.external` | For an external point ([external points](external-points.md)) |
 
 The DataSet's `status.restores` shows the newest 10 in short (`restore`, `mode`, `requestedBy`, `reason`, `tier`,
-`finished`, `phase`, `class`, `point`, `seconds`, `dataAgeSeconds`, `copy`, and `selects` for a scheduled restore test
-of more than the newest point) and, when they are older than those, the newest restore test of each selection and the
-newest restore a person asked for. The console lists them on the data set's page under
-**Finished restores**.
+`finished`, `phase`, `class`, `point`, `seconds`, `dataAgeSeconds`, `copy`, `selects` for a scheduled restore test of
+more than the newest point and `site` for one whose rule names it) and, when they are older than those, the newest
+restore test of each selection and site and the newest restore a person asked for. The console lists them on the data
+set's page under **Finished restores**.
 
 No restore writes a record object into a repository. When the coordinator starts, it writes the record of every
 finished Restore that has none, such as one that ended under an earlier version, with the time its outcome was recorded
@@ -642,6 +671,7 @@ A failed step, Backup and procedure Restore each name a class of the platform's 
 | `OutOfMemory`, `Evicted`, `ImageUnavailable`, `Timeout` | What Kubernetes saw of the step's Pod; `Timeout` is a Job's deadline |
 | `QuotaExceeded` | A full ResourceQuota |
 | `Unschedulable` | A run's stream server or a step Pod beside it that found no node with room within the placement deadline ([streams](#streams)) |
+| `CopyUnavailable` | The copy at the site a restore test names, which was missing or could not be read ([which copy](#which-copy-a-restore-test-reads)) |
 | `VerifyMismatch` | Data that is not what its record says |
 | `InvalidDeclaration` | A declaration that does not resolve |
 | `InputMissing` | A granted Secret, ConfigMap or key that did not appear within the step deadline |

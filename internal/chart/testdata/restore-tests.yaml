@@ -120,3 +120,39 @@ tests:
         alertname: YoinkRestoreTestMissing
         exp_alerts:
           - exp_labels: {dataset: shop/audit, tier: t1, select: oldest, severity: warning}
+  # a rule that names a site: the reader serves the tests of its copies apart, with a location label
+  - interval: 1m
+    input_series:
+      # the capture site's tests pass and keep arriving; those of the copies at site-b fail, then stop arriving
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/orders", tier="t1"}'
+        values: '3600x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/orders", tier="t1", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_passed{dataset="shop/orders", tier="t1", type="drill"}'
+        values: '1x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/orders", tier="t1", location="site-b"}'
+        values: '86400x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/orders", tier="t1", location="site-b", type="drill"}'
+        values: '0x3600'
+      - series: 'yoink_restore_passed{dataset="shop/orders", tier="t1", location="site-b", type="drill"}'
+        values: '0x3600'
+      # the capture site's tests finished; none of the copies at site-b ever did
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/users", tier="t1"}'
+        values: '3600x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/users", tier="t1", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/users", tier="t1", location="site-b"}'
+        values: '86400x3600'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: YoinkRestoreTestFailed
+        exp_alerts:
+          - exp_labels: {dataset: shop/orders, tier: t1, location: site-b, severity: warning}
+      - eval_time: 31h
+        alertname: YoinkRestoreTestMissing
+        exp_alerts:
+          - exp_labels: {dataset: shop/orders, tier: t1, location: site-b, severity: warning}
+      - eval_time: 25h
+        alertname: YoinkRestoreTestNeverFinished
+        exp_alerts:
+          - exp_labels: {dataset: shop/users, tier: t1, location: site-b, severity: warning}

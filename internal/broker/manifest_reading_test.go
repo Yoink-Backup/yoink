@@ -22,7 +22,7 @@ func (i benchImports) Place(context.Context, string) (ImportPlace, error) { retu
 
 type imported struct{ benchCluster }
 
-func (imported) Fetchable(context.Context, string, string, string) (Source, error) {
+func (imported) Fetchable(context.Context, string, string, string, string) (Source, error) {
 	return Source{Import: "old", DataSet: "web/db", To: "web/db"}, nil
 }
 

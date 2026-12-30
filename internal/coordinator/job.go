@@ -602,8 +602,10 @@ type FetchJob struct {
 	Owner                 metav1.OwnerReference
 	PlatformImage, Broker string
 	DataSet, Point        string
-	RunVolumeClaim        string
-	Deadline              time.Duration
+	// Site is the site whose copy of the point the fetch and its server read, where the Restore's schedule names one.
+	Site           string
+	RunVolumeClaim string
+	Deadline       time.Duration
 	// VerifyArtifacts has the fetch read and check every chunk of the point's artifacts before its steps start, for a
 	// Restore that writes a store people use.
 	VerifyArtifacts bool
@@ -621,13 +623,17 @@ func (f FetchJob) Build() (*batch.Job, error) {
 	if f.VerifyArtifacts {
 		args = append(args, "--verify-artifacts")
 	}
+	// the point's artifacts stream to the steps from the repository, never from the run volume
+	server := []string{"worker", "serve", "--data-set", f.DataSet, "--broker", f.Broker, "--recovery-point", f.Point, "--streams", api.StreamDir}
+	if f.Site != "" {
+		args, server = append(args, "--site", f.Site), append(server, "--site", f.Site)
+	}
 	return platformJob{
 		Namespace: f.Namespace, Name: f.Name, Labels: f.Labels, Owner: f.Owner, Image: f.PlatformImage, Account: FetchAccount, Process: "fetch",
-		Args:    args,
-		Mounts:  []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: api.FetchDir, SubPath: "fetch"}},
-		Volumes: []core.Volume{runVolume(f.RunVolumeClaim, false)},
-		// the point's artifacts stream to the steps from the repository, never from the run volume
-		Server:     []string{"worker", "serve", "--data-set", f.DataSet, "--broker", f.Broker, "--recovery-point", f.Point, "--streams", api.StreamDir},
+		Args:       args,
+		Mounts:     []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: api.FetchDir, SubPath: "fetch"}},
+		Volumes:    []core.Volume{runVolume(f.RunVolumeClaim, false)},
+		Server:     server,
 		ServerName: "serve", ServerMounts: []core.VolumeMount{{Name: "run", MountPath: api.StreamDir, SubPath: streamSubPath}},
 		Deadline: f.Deadline, Resources: f.Resources,
 	}.build()

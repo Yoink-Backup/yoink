@@ -263,14 +263,14 @@ type DataSetStatus struct {
 	// The generation the status is of.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-	// How often each selection of the tier's restore-test rules is tested, the shortest cadence of each, where they
-	// select more than the newest point; unset otherwise.
-	// +kubebuilder:validation:MaxItems=8
+	// How often each selection of the tier's restore-test rules is tested at each site they name, the shortest cadence
+	// of each, where they select more than the newest point or name a site; unset otherwise.
+	// +kubebuilder:validation:MaxItems=96
 	// +listType=atomic
 	// +optional
 	RestoreTestCadences []DataSetRestoreTestCadence `json:"restoreTestCadences,omitempty"`
 	// The selections of the tier's restore-test rules that cannot be tested now, and why.
-	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:MaxItems=96
 	// +listType=atomic
 	// +optional
 	UnavailableRestoreTests []DataSetUnavailableRestoreTest `json:"unavailableRestoreTests,omitempty"`
@@ -283,9 +283,9 @@ type DataSetStatus struct {
 	RefusedRestoreTest *DataSetRefusedRun `json:"refusedRestoreTest,omitempty"`
 	// The newest finished restores of the data set, oldest first: restore tests and restores a person asked for,
 	// with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside
-	// the newest 10 it keeps the newest restore test, of each selection, and the newest restore of a person when they are older. They
+	// the newest 10 it keeps the newest restore test, of each selection and site, and the newest restore of a person when they are older. They
 	// stay when their Restores are deleted; the journal keeps the full records.
-	// +kubebuilder:validation:MaxItems=15
+	// +kubebuilder:validation:MaxItems=110
 	// +listType=atomic
 	// +optional
 	Restores []DataSetRestore `json:"restores,omitempty"`
@@ -457,6 +457,10 @@ type DataSetNextBackup struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	Select string `json:"select,omitempty"`
+	// A restore test's rule: the site whose copy it reads, where it names one.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Site string `json:"site,omitempty"`
 	// The tier whose rule decides it.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -809,6 +813,10 @@ type DataSetRestore struct {
 	// +listType=atomic
 	// +optional
 	Selects []string `json:"selects,omitempty"`
+	// The site whose copy a scheduled restore test read, where its rule names one.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Site string `json:"site,omitempty"`
 	// The tier whose recovery targets it is held to: the rule's of a scheduled restore test, else the data set's.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
@@ -829,6 +837,10 @@ type DataSetRestoreTestCadence struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Select string `json:"select,omitempty"`
+	// The site whose copy is tested, where the rules name one.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Site string `json:"site,omitempty"`
 	// The tier.
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -852,4 +864,8 @@ type DataSetUnavailableRestoreTest struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Select string `json:"select,omitempty"`
+	// The site whose copy the rule tests, where it names one.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Site string `json:"site,omitempty"`
 }

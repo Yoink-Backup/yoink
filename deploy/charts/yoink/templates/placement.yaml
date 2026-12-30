@@ -7,10 +7,13 @@ where and how long each tier's points lie.
   storageCatalog.restoreBinding;
 - the plans and retention strategies, as written;
 - a BackupTier per tier: it captures every interval, places and keeps its points by its planRef and retentionRef, and
-  tests the restore of its restoreTest.select every restoreTest.interval.
+  tests the restore of its restoreTest.select every restoreTest.interval, and that of each of its siteRestoreTests from
+  the copy at that rule's site.
 A plan's copy must name a site and store class rendered here, its copies' sites must span requiredIndependentDomains
 failure domains, and a tier's strategy must keep a copy of its plan no longer than that copy's store's lock, after which
-the storage's lifecycle deletes it.
+the storage's lifecycle deletes it. A site of siteRestoreTests must hold a copy of the tier's plan in the class of points
+the broker reads, be the capture site or one of broker.testSites, and keep a point no shorter than the capture site, by
+whose locks the broker picks the oldest and the random point.
 */ -}}
 {{- with .Values.storageCatalog }}
 {{- $reader := required "storageCatalog.verifierBinding: the identity that verifies every object's lock" .verifierBinding }}
@@ -100,6 +103,8 @@ metadata:
 spec: {{ toJson $strategy }}
 {{- end }}
 {{- $catalog := . }}
+{{- $captureSite := include "yoink.captureSite" $ | fromJson }}
+{{- $testable := set (include "yoink.testSites" $ | fromJson) $captureSite.name $captureSite }}
 {{- $tiers := dict }}
 {{- range $key, $spec := .tiers }}
 {{- $_ := set $tiers $key (dict "key" (printf "storageCatalog.tiers.%s" $key) "spec" $spec) }}
@@ -143,5 +148,25 @@ spec:
     - every: {{ required (printf "%s.restoreTest.interval" $tier) $spec.restoreTest.interval }}
       select: {{ toJson (required (printf "%s.restoreTest.select" $tier) $spec.restoreTest.select) }}
       copies: onlineOnly
+    {{- range $spec.siteRestoreTests }}
+    {{- $siteRef := required (printf "%s.siteRestoreTests: siteRef" $tier) .siteRef }}
+    {{- if not (hasKey $testable $siteRef) }}
+    {{- fail (printf "%s.siteRestoreTests: the broker reads no copies at site %s: name it in broker.testSites and give keys.testReader its read-only key" $tier $siteRef) }}
+    {{- end }}
+    {{- $placed := false }}
+    {{- range $plan.copies }}{{ if and (eq .siteRef $siteRef) (eq .storeClass $.Values.broker.pointsClass) }}{{ $placed = true }}{{ end }}{{ end }}
+    {{- if not $placed }}
+    {{- fail (printf "%s.siteRestoreTests: plan %s keeps no copy at site %s in the store class %s (broker.pointsClass)" $tier $planRef $siteRef $.Values.broker.pointsClass) }}
+    {{- end }}
+    {{- $select := required (printf "%s.siteRestoreTests: the select of site %s" $tier $siteRef) .select }}
+    {{- $kept := include "yoink.keptDays" (dict "root" $ "site" (get $testable $siteRef)) | int }}
+    {{- if and (or (has "oldest" $select) (has "random" $select)) (lt $kept (include "yoink.keptDays" (dict "root" $ "site" $captureSite) | int)) }}
+    {{- fail (printf "%s.siteRestoreTests: site %s keeps a point for %d days only, shorter than the capture site, so the oldest or a random point can be gone there: select latest" $tier $siteRef $kept) }}
+    {{- end }}
+    - every: {{ required (printf "%s.siteRestoreTests: the interval of site %s" $tier $siteRef) .interval }}
+      select: {{ toJson $select }}
+      copies: onlineOnly
+      siteRef: {{ $siteRef }}
+    {{- end }}
 {{- end }}
 {{- end }}

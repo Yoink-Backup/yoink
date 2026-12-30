@@ -372,6 +372,11 @@ func TestTheStatusKeepsTheNewestRestoreTestOfEachSelection(t *testing.T) {
 	if s := summaryOf(shown[2]); s.Selects != nil {
 		t.Fatalf("a test of the newest point is the plain restore test: %+v", s)
 	}
+	// the newest test at each site stays as well, however many of the capture site's follow it
+	shown = shownRecords(append([]RestoreRecord{record("orders-test-latest-site-b", -1, map[string]any{"select": "latest", "site": "site-b"})}, records...))
+	if s := summaryOf(shown[0]); s.Restore != "orders-test-latest-site-b" || s.Site != "site-b" || s.Selects != nil {
+		t.Fatalf("the newest restore test at site-b went from the status: %+v", shown[0])
+	}
 	// only the scheduler writes a select, so covers without one says nothing
 	if got := summaryOf(record("x", 0, map[string]any{"covers": []any{map[string]any{"select": "oldest"}}})); got.Selects != nil {
 		t.Fatalf("a person's covers counted: %+v", got)

@@ -24,9 +24,12 @@ const answerLimit = 64 << 20
 
 // Job is one run of a worker.
 type Job struct {
-	Broker   *broker.Client
-	HTTP     *http.Client // for the grants: object storage, without a key
-	DataSet  string
+	Broker  *broker.Client
+	HTTP    *http.Client // for the grants: object storage, without a key
+	DataSet string
+	// Site is the site whose copy of the point a fetch and its stream server read, where the Restore's schedule names
+	// one; empty for the capture site's.
+	Site     string
 	Tier     string
 	Interval time.Duration
 	Version  string

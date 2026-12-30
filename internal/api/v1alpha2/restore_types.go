@@ -311,6 +311,12 @@ type RestoreSchedule struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Select string `json:"select,omitempty"`
+	// The BackupSite whose copy of the point the test reads, where the rule names one (siteRef). The broker grants the
+	// test reads of that copy alone.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Site string `json:"site,omitempty"`
 	// The slot's start.
 	// +kubebuilder:validation:Format=date-time
 	// +required

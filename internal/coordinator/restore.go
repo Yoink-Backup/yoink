@@ -53,11 +53,13 @@ type Catalogs interface {
 	// ImportCatalog reads the point of another cluster's data set (namespace and dataSet as that cluster names them)
 	// through the ClusterBackupImport name, which lists it.
 	ImportCatalog(ctx context.Context, name, namespace, dataSet, point string) (PointDeclarations, error)
+	// CopyCatalog reads the point's copy at a site, and no other.
+	CopyCatalog(ctx context.Context, site, namespace, dataSet, point string) (PointDeclarations, error)
 }
 
 // Chains reads a chained data set's links around a point from the repository's manifests, through the broker.
 type Chains interface {
-	Chain(ctx context.Context, namespace, dataSet, point string) (broker.ChainAnswer, error)
+	Chain(ctx context.Context, namespace, dataSet, point, site string) (broker.ChainAnswer, error)
 }
 
 // PointDeclarations are what a point holds in clear beside its manifest, which vouches for both: the repository run, the
@@ -84,6 +86,8 @@ type restoreSpec struct {
 	Stop          *api.RunStop             `json:"stop"`
 	// Import is an into's from another cluster's backups: the import, its data set and the point.
 	Import api.RestoreImport `json:"import"`
+	// Schedule is a scheduled restore test's, zero for any other Restore. Its Site is where every read of the point goes.
+	Schedule api.RunSchedule `json:"schedule"`
 	// FinalPoint is a recover's: Skip takes no final point of the subject before it is overwritten.
 	FinalPoint string `json:"finalPoint"`
 	// ChangeTest is a change test's (ChangeTester): the digest it proves and the platform image its steps run with.
@@ -252,7 +256,7 @@ type stepAction struct {
 // the point must start where that one ends; the first point the repository holds, with none before it (the chain's
 // first, or the oldest a retention kept), starts where its capture said. A gap or an overlap fails the Restore before
 // it fetches anything, whatever its mode.
-func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point string, c enrollment.CaptureCatalog) error {
+func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point, site string, c enrollment.CaptureCatalog) error {
 	var proc procedureSpec
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil || proc.Chain == nil {
 		return err
@@ -260,7 +264,7 @@ func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point strin
 	if r.Chains == nil {
 		return declaration(errors.New("the coordinator reads no chains: a chained procedure needs the broker"))
 	}
-	answer, err := r.Chains.Chain(ctx, namespace, dataSet, point)
+	answer, err := r.Chains.Chain(ctx, namespace, dataSet, point, site)
 	if err != nil {
 		return err
 	}
@@ -334,9 +338,12 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 			return err
 		}
 	}
-	declared, err := r.Catalogs.PointCatalog(ctx, restore.GetNamespace(), spec.DataSetRef.Name, spec.RecoveryPointRef.ID)
+	declared, err := r.declarations(ctx, restore, spec)
 	run, catalog := declared.Run, declared.Catalog
 	if err != nil {
+		if spec.Schedule.Site != "" {
+			return r.copyUnread(ctx, restore, status, spec.Schedule.Site, err)
+		}
 		return r.restoreError(ctx, restore, status, fmt.Errorf("read the point's catalog: %w", err))
 	}
 	// a point restores into the data set of its identity, whichever registration of it took the point
@@ -348,7 +355,7 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 		return r.restoreError(ctx, restore, status, err)
 	}
 	r.recordStepImage(restore, c, &status)
-	if err := r.checkChain(ctx, restore.GetNamespace(), spec.DataSetRef.Name, spec.RecoveryPointRef.ID, c); err != nil {
+	if err := r.checkChain(ctx, restore.GetNamespace(), spec.DataSetRef.Name, spec.RecoveryPointRef.ID, spec.Schedule.Site, c); err != nil {
 		if transient(err) {
 			return r.restoreError(ctx, restore, status, err)
 		}
@@ -524,7 +531,7 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 	want, err := FetchJob{
 		Namespace: ns, Name: name, Owner: owner(restore), PlatformImage: r.platformImageOf(restore), Broker: r.Broker,
 		// it serves while every step of the Restore may run
-		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline * time.Duration(1+restoreSteps(c)),
+		DataSet: dataSet, Point: point, Site: requestOf(restore).Schedule.Site, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline * time.Duration(1+restoreSteps(c)),
 		// a Restore that writes a store people use checks the whole point before its first step, so it never writes
 		// part of a point found broken; a restore test's private target streams in one pass
 		VerifyArtifacts: requestOf(restore).Mode != api.ModeDrill,

@@ -132,7 +132,8 @@ A **site** is a failure domain: a region, a zone or another provider.
 
 | Identity | Needs | Must not |
 | --- | --- | --- |
-| Broker (writer) | Put objects in the capture site's repositories | Delete objects or change locks |
+| Broker (writer) | Put objects in the capture site's repositories | Delete objects or change locks, reach another site |
+| Broker (test reader), only for restore tests of the copies at another site | List and read the points and objects repositories of that site | Write |
 | Copier | Read the sources of its copies, put objects at the copies' sites; on preservation buckets also read objects and their locks | Delete objects or change locks |
 | Reader | List, read and HEAD objects and their locks, on preservation buckets too | Write |
 | Archive API catalog identity | List and read the repositories | Read the log bucket |
@@ -146,6 +147,7 @@ get there is the hosting's choice: an external secrets operator, a sealed secret
 | --- | --- | --- |
 | `keys.writer` | `yoink-writer-key` | `<site>_access_key` and `<site>_secret_key`, for the capture site only |
 | `keys.copier`, `keys.reader`, `keys.catalog` | `yoink-copier-key`, `yoink-reader-key`, `yoink-catalog-key` | `<site>_access_key` and `<site>_secret_key` for each site the identity reaches, by the site's name |
+| `keys.testReader` | None; set it together with `broker.testSites` | `<site>_access_key` and `<site>_secret_key` for each site of `broker.testSites`, an identity of its own and not the writer's |
 | `keys.master` | `yoink-restore-master` | `master`, the restore master, at least 32 bytes |
 | `keys.archiveSeed` | `yoink-archive-seed` | `seed`, the seed of the archive API's identity |
 | `keys.archive` | `yoink-archive-key` | The log bucket's key as the capture site's driver needs it: `access_key` and `secret_key`, or an Azure identity's `tenant_id`, `client_id` and `client_secret` |

@@ -52,6 +52,8 @@ type Restored struct {
 	Type    string // drill or restore
 	// Select is what a restore test selected where it is not the newest point, such as random.
 	Select string
+	// Site is the site whose copy a restore test read, where its rule named one.
+	Site string
 	// Tier is the tier whose recovery targets the restore is held to; "" for a data set without one.
 	Tier     string
 	Passed   bool
@@ -69,7 +71,9 @@ type RestoreTest struct {
 	Tier    string
 	// Select is the selection the cadence is of where it is not the newest point.
 	Select string
-	Every  time.Duration
+	// Site is the site whose copy the rule tests, where it names one.
+	Site  string
+	Every time.Duration
 }
 
 // Observed is what the reader takes from the cluster's DataSets: the External ones it serves an age for (Sources,
@@ -118,8 +122,8 @@ func Sources(ctx context.Context, client dynamic.Interface) (Observed, error) {
 		due := restoreTestsOf(name, ds.Object)
 		tests = append(tests, due...)
 		for _, r := range restoredOf(name, ds.Object) {
-			// a selection no rule tests any more has no expectation left that its last result could fail
-			if r.Select == "" || slices.ContainsFunc(due, func(t RestoreTest) bool { return t.Select == r.Select }) {
+			// a selection no rule tests any more, or not at that site, has no expectation left that its last result could fail
+			if (r.Select == "" && r.Site == "") || slices.ContainsFunc(due, func(t RestoreTest) bool { return t.Select == r.Select && t.Site == r.Site }) {
 				restored = append(restored, r)
 			}
 		}
@@ -153,9 +157,9 @@ func Sources(ctx context.Context, client dynamic.Interface) (Observed, error) {
 	return Observed{Sources: out, Listed: listed, Restored: restored, RestoreTests: tests}, errors.Join(errs...)
 }
 
-// restoreTestsOf is how often a DataSet's restore tests are due: from status.restoreTestCadences, one per selection,
-// where its tier's rules select more than the newest point, else from status.nextRestoreTest; none for a data set the
-// scheduler tests on no rule.
+// restoreTestsOf is how often a DataSet's restore tests are due: from status.restoreTestCadences, one per selection and
+// site, where its tier's rules select more than the newest point or name a site, else from status.nextRestoreTest; none
+// for a data set the scheduler tests on no rule.
 func restoreTestsOf(name string, ds map[string]any) []RestoreTest {
 	var status struct {
 		NextRestoreTest     *api.TestCadence  `json:"nextRestoreTest"`
@@ -174,7 +178,7 @@ func restoreTestsOf(name string, ds map[string]any) []RestoreTest {
 		if err != nil || every <= 0 {
 			continue
 		}
-		out = append(out, RestoreTest{DataSet: name, Tier: c.Tier, Select: plainSelection(c.Select), Every: every})
+		out = append(out, RestoreTest{DataSet: name, Tier: c.Tier, Select: plainSelection(c.Select), Site: c.Site, Every: every})
 	}
 	return out
 }
@@ -187,13 +191,15 @@ func plainSelection(selection string) string {
 	return selection
 }
 
-// restoredOf is what a DataSet's status.restores says of its newest finished restore test of each selection, its newest
-// finished restore of a person and its newest replacement check; none before its first restore ended.
+// restoredOf is what a DataSet's status.restores says of its newest finished restore test of each selection at each site
+// a rule names, its newest finished restore of a person and its newest replacement check; none before its first restore
+// ended.
 func restoredOf(name string, ds map[string]any) []Restored {
 	var status struct {
 		Restores []struct {
 			Mode           string   `json:"mode"`
 			Selects        []string `json:"selects"`
+			Site           string   `json:"site"`
 			Check          string   `json:"check"`
 			Tier           string   `json:"tier"`
 			Phase          string   `json:"phase"`
@@ -205,7 +211,9 @@ func restoredOf(name string, ds map[string]any) []Restored {
 	if err := api.Decode(ds, &status, "status"); err != nil {
 		return nil
 	}
-	newest := map[[2]string]Restored{} // by type and selection; the status lists them oldest first
+	type test struct{ kind, selection, site string }
+	newest := map[test]Restored{} // the status lists them oldest first
+	sites := []string{""}
 	for _, s := range status.Restores {
 		finished, err := time.Parse(time.RFC3339, s.Finished)
 		if err != nil {
@@ -228,12 +236,18 @@ func restoredOf(name string, ds map[string]any) []Restored {
 		}
 		for _, sel := range selections {
 			selection := plainSelection(sel)
-			newest[[2]string{kind, selection}] = Restored{DataSet: name, Type: kind, Select: selection, Tier: s.Tier, Passed: s.Phase == api.Succeeded, Finished: finished,
+			newest[test{kind, selection, s.Site}] = Restored{DataSet: name, Type: kind, Select: selection, Site: s.Site, Tier: s.Tier, Passed: s.Phase == api.Succeeded, Finished: finished,
 				Seconds: s.Seconds, DataAgeSeconds: s.DataAgeSeconds}
 		}
+		sites = append(sites, s.Site)
+	}
+	slices.Sort(sites)
+	var order []test
+	for _, site := range slices.Compact(sites) {
+		order = append(order, test{"drill", "", site}, test{"drill", api.SelectOldest, site}, test{"drill", api.SelectRandom, site})
 	}
 	var out []Restored
-	for _, key := range [][2]string{{"drill"}, {"drill", api.SelectOldest}, {"drill", api.SelectRandom}, {"restore"}, {"replacement"}} {
+	for _, key := range append(order, test{kind: "restore"}, test{kind: api.CheckReplacement}) {
 		if r, ok := newest[key]; ok {
 			out = append(out, r)
 		}

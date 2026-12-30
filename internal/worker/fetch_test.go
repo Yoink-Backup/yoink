@@ -16,11 +16,16 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
-// restorable holds the points an open procedure Restore asks for, by namespace/dataSet/point.
+// restorable holds the points an open procedure Restore asks for, by namespace/dataSet/point, and @site for one whose
+// schedule names a site.
 type restorable map[string]bool
 
-func (r restorable) Fetchable(_ context.Context, namespace, dataSet, point string) (broker.Source, error) {
-	if !r[namespace+"/"+dataSet+"/"+point] {
+func (r restorable) Fetchable(_ context.Context, namespace, dataSet, point, site string) (broker.Source, error) {
+	key := namespace + "/" + dataSet + "/" + point
+	if site != "" {
+		key += "@" + site
+	}
+	if !r[key] {
 		return broker.Source{}, os.ErrNotExist
 	}
 	return broker.Source{}, nil

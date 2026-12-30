@@ -234,7 +234,7 @@ The reader serves each data set's newest finished run of each type from the
 
 | `type` | The newest finished |
 | --- | --- |
-| `drill` | Restore test: a scheduled one, a change test's, or a person's of the newest point, per selection of the tier's rules |
+| `drill` | Restore test: a scheduled one, a change test's, or a person's of the newest point, per selection and site of the tier's rules |
 | `restore` | Restore a person asked for: a separate copy or an `into` |
 | `replacement` | Replacement check: a restore test of an older point with the procedure that replaces its frozen one. It never counts as the data set's restore test |
 
@@ -251,15 +251,16 @@ when the test starts. Without a known newest point, a person's restore test coun
 | `yoink_restore_data_age_seconds` | How old the restored data was at the request, from the point's time: the data a restore at that moment loses |
 | `yoink_restore_test_interval_seconds{dataset, tier}` | How often the data set's restore test is due: the cadence of the tier rule the scheduler runs for it, from the DataSet's `status.restoreTestCadences`, else `status.nextRestoreTest`. A data set no rule tests has none |
 
-- The first four carry `dataset`, `type` and `tier` (the tier the record names) and no `location`: the journal is the
-  cluster's.
+- The first four carry `dataset`, `type` and `tier` (the tier the record names).
+- A restore test whose rule [names a site](procedure-runs.md#which-copy-a-restore-test-reads) has series of its own:
+  all five carry the site as `location`. Every other restore and restore test carries no `location`.
 - A scheduled restore test of the oldest or a random point has series of its own: all five carry `select="oldest"` or
   `select="random"`. Restore tests of the newest point, a person's, change tests, restores and replacement checks carry
   no `select` label. A test that covers several selections counts for each of their series.
-- The series with `select` exist only while a rule of the tier selects it: the interval from the data set's first
-  sealed point, the four others from the first finished test.
+- The series with `select` or `location` exist only while a rule of the tier asks for them: the interval from the data
+  set's first sealed point, the four others from the first finished test.
 - The data of an oldest or random point is old on purpose. A recovery point objective on
-  `yoink_restore_data_age_seconds` selects `select=""`.
+  `yoink_restore_data_age_seconds` selects `select=""`, and `location=""` where a rule names a site.
 - The coordinator writes the record before the Restore reports its end, so the series follow at the reader's next
   poll.
 - A restore whose record holds no duration or data age, such as one that failed before it found its point, has no

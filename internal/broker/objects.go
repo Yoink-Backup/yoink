@@ -24,10 +24,12 @@ type ObjectRef struct {
 }
 
 // Objects asks for a read grant of each of these parts. A Restore's fetch Job (the fetch account) names the
-// procedure point an open Restore of its namespace asks for, and gets grants only of parts that point references.
+// procedure point an open Restore of its namespace asks for, and gets grants only of parts that point references, at
+// the site the Restore names (Read).
 type Objects struct {
 	DataSet string      `json:"dataSet"`
 	Point   string      `json:"point,omitempty"`
+	Site    string      `json:"site,omitempty"`
 	Objects []ObjectRef `json:"objects"`
 }
 
@@ -35,6 +37,7 @@ type Objects struct {
 type ObjectsAnswer struct {
 	Grants   map[string]store.Grant `json:"grants"`
 	Identity string                 `json:"identity"`
+	Site     string                 `json:"site,omitempty"` // the request's, as in ReadAnswer
 }
 
 // MaxObjects bounds the parts of one read request.
@@ -63,22 +66,23 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	if in.Point == "" {
 		return ObjectsAnswer{}, refuse(http.StatusBadRequest, "point", "the fetch account names the point whose objects it reads")
 	}
-	src, err := s.fetchable(ctx, namespace, in.DataSet, in.Point)
+	src, err := s.fetchable(ctx, namespace, in.DataSet, in.Point, in.Site)
 	if err != nil {
-		return ObjectsAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
+		return ObjectsAnswer{}, err
 	}
 	if src.Import != "" {
 		return s.importedObjects(ctx, src, in)
 	}
-	c, err := s.writer(s.Config.BackupBucket)
+	c, err := s.backupsAt(in.Site)
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	objects, err := s.writer(s.Config.ObjectBucket)
+	objects, err := s.objectsAt(in.Site)
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	key := "local\x00" + s.Config.BackupBucket + "\x00" + d.Cluster + "\x00" + d.String() + "\x00" + in.Point
+	// a copy's references are read from that copy's own manifest
+	key := "local\x00" + in.Site + "\x00" + s.Config.BackupBucket + "\x00" + d.Cluster + "\x00" + d.String() + "\x00" + in.Point
 	refs := s.points.get(key, s.Now())
 	if refs == nil {
 		var references []repository.Reference
@@ -100,9 +104,9 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	answer := ObjectsAnswer{Grants: map[string]store.Grant{}}
+	answer := ObjectsAnswer{Grants: map[string]store.Grant{}, Site: in.Site}
 	for i, key := range keys {
-		g, err := objects.GrantGet(key, in.Objects[i].VersionID, s.Config.ReadFor)
+		g, err := objects.GrantGet(key, s.versionAt(in.Site, in.Objects[i].VersionID), s.Config.ReadFor)
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}

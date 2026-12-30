@@ -69,6 +69,7 @@ The request: the data set, the point, the mode and target, who asked for it and 
 | `spec.schedule.every` | string | The rule's cadence as the tier names it. Required. |
 | `spec.schedule.rule` | integer | The rule's number in the tier's restoreTests, from 1. Required. |
 | `spec.schedule.select` | string | Which point the rule selected: latest, oldest or random. Required. |
+| `spec.schedule.site` | string | The BackupSite whose copy of the point the test reads, where the rule names one (siteRef). The broker grants the test reads of that copy alone. |
 | `spec.schedule.slot` | string (date-time) | The slot's start. Required. |
 | `spec.schedule.tier` | string | The tier. Required. |
 | `spec.stop` | object | A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes what the run made and records the run as Stopped by them. requestedBy is the person as the API server authenticated them; admission stamps it and refuses another. |

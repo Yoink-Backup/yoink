@@ -10,8 +10,8 @@ networkPolicy.provider names:
   is the only guarantee against a namespace's own policy.
 - yoink-step and yoink-prepare: step and prepare Pods reach the API server, to claim their tickets, and step Pods a
   Restore's targets on their ports. What else a step reaches (its DataSet's database) its namespace's own policies open.
-- yoink-point-transfer: seal and fetch Pods reach the broker, the capture site's object storage and the cluster's DNS,
-  never a target.
+- yoink-point-transfer: seal and fetch Pods reach the broker, the object storage of the capture site and of
+  broker.testSites and the cluster's DNS, never a target.
 - backup-broker-point-jobs: the broker takes the seal and fetch Pods' requests.
 
 The admin and kubernetes providers select Pods by the label app.kubernetes.io/name, which the coordinator sets to the
@@ -30,7 +30,9 @@ The step, prepare, seal and fetch Pods never run in the system's or the platform
 {{- $label := "app.kubernetes.io/name" }}
 {{- $capture := include "yoink.captureSite" . | fromJson }}
 {{- $s3host := regexReplaceAll "^https?://([^/:]+).*$" $capture.endpoint "${1}" }}
-{{- $s3hosts := concat (list $s3host) ($np.objectStorage.hosts | default list) | uniq }}
+{{- $s3hosts := concat (list $s3host) ($np.objectStorage.hosts | default list) }}
+{{- range (include "yoink.testSites" . | fromJson) }}{{ $s3hosts = append $s3hosts (regexReplaceAll "^https?://([^/:]+).*$" .endpoint "${1}") }}{{ end }}
+{{- $s3hosts = $s3hosts | uniq }}
 {{- /* an empty list would leave a rule without destinations, which allows every destination (NetworkPolicy) or which the
 API server rejects (AdminNetworkPolicy); `required` lets an empty list through */ -}}
 {{- $apiServer := $np.apiServer.cidrs }}
@@ -218,7 +220,7 @@ metadata:
   name: yoink-point-transfer
   labels: {{- include "yoink.labels" . | nindent 4 }}
 spec:
-  description: "Yoink! seal and fetch Pods: out to the broker, the capture site's object storage and the cluster's DNS"
+  description: "Yoink! seal and fetch Pods: out to the broker, the object storage of the sites they transfer points of and the cluster's DNS"
   endpointSelector:
     matchExpressions:
       - {key: io.cilium.k8s.policy.serviceaccount, operator: In, values: [yoink-seal, yoink-fetch]}

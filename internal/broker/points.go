@@ -20,19 +20,21 @@ const FetchWorker = "yoink-fetch"
 
 type fetchWorkerContextKey struct{}
 
-// FetchablePoints resolves the procedure-bound DataSet whose point an open Restore of the namespace asks for, and
-// where that point lies.
+// FetchablePoints resolves the procedure-bound DataSet whose point an open Restore of the namespace asks for at the
+// site its schedule names, empty for one that names none, and where that point lies.
 type FetchablePoints interface {
-	Fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error)
+	Fetchable(ctx context.Context, namespace, dataSet, point, site string) (Source, error)
 }
 
 // CatalogRequest asks for the frozen catalog of one procedure point: of the cluster's own data set, or with Import of
-// the data set of another cluster that the import lists (Namespace and DataSet then name that data set).
+// the data set of another cluster that the import lists (Namespace and DataSet then name that data set). With Site it
+// is the copy at that site, which an open Restore must ask for there.
 type CatalogRequest struct {
 	Namespace string `json:"namespace"`
 	DataSet   string `json:"dataSet"`
 	Point     string `json:"point"`
 	Import    string `json:"import,omitempty"`
+	Site      string `json:"site,omitempty"`
 }
 
 // Limits of what a catalog answer carries, as stored: a manifest, a catalog and a file list. MaxCatalogAnswer bounds
@@ -51,6 +53,7 @@ type CatalogAnswer struct {
 	Manifest []byte `json:"manifest"`
 	Catalog  []byte `json:"catalog"`
 	Evidence []byte `json:"evidence"`
+	Site     string `json:"site,omitempty"` // the request's, as in ReadAnswer
 }
 
 // findPoint finds the run of a data set whose manifest has the point's SHA-256, newest first: a scheduled test asks for
@@ -97,14 +100,14 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 	if err := d.Validate(); err != nil {
 		return ReadAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
-	src, err := s.fetchable(ctx, namespace, in.DataSet, in.Point)
+	src, err := s.fetchable(ctx, namespace, in.DataSet, in.Point, in.Site)
 	if err != nil {
-		return ReadAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
+		return ReadAnswer{}, err
 	}
 	if src.Import != "" {
 		return s.readImported(ctx, src, in.Point)
 	}
-	c, err := s.writer(s.Config.BackupBucket)
+	c, err := s.backupsAt(in.Site)
 	if err != nil {
 		return ReadAnswer{}, err
 	}
@@ -112,7 +115,9 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	return s.readAnswer(c, namespace, d, b, data, m)
+	answer, err := s.readAnswer(c, namespace, d, b, data, m)
+	answer.Site = in.Site
+	return answer, err
 }
 
 // catalog serves a procedure point's frozen catalog to the coordinator's ServiceAccount (Config.Coordinator) only: the
@@ -173,6 +178,7 @@ type ChainLink struct {
 type ChainAnswer struct {
 	Point    *ChainLink `json:"point,omitempty"`
 	Previous *ChainLink `json:"previous,omitempty"`
+	Site     string     `json:"site,omitempty"` // the request's, as in ReadAnswer
 }
 
 // pointChain serves the coordinator a chained data set's links around a point (repository.Chain), read from the
@@ -186,7 +192,7 @@ func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer
 	if in.Point != "" && (!strings.HasPrefix(in.Point, "sha256:") || len(in.Point) != len("sha256:")+64) {
 		return ChainAnswer{}, refuse(http.StatusBadRequest, "point", "a point is named by its manifest's sha256:<hex>")
 	}
-	c, err := s.writer(s.Config.BackupBucket)
+	c, err := s.copyFor(ctx, in)
 	if err != nil {
 		return ChainAnswer{}, err
 	}
@@ -196,7 +202,7 @@ func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer
 	}
 	backups := slices.Clone(repository.Catalog(objects)[d])
 	slices.SortFunc(backups, func(a, b repository.Backup) int { return strings.Compare(b.Run, a.Run) })
-	var answer ChainAnswer
+	answer := ChainAnswer{Site: in.Site}
 	found := in.Point == ""
 	for _, b := range backups {
 		data, err := c.Get(ctx, b.Dir+repository.ManifestName, "", "", maxManifest)
@@ -227,6 +233,17 @@ func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer
 	return answer, nil
 }
 
+// copyFor opens the repository whose copy of a point the coordinator asks about: the capture site's, or that of the site
+// the request names, where an open Restore must ask for the point.
+func (s *Server) copyFor(ctx context.Context, in CatalogRequest) (store.Store, error) {
+	if in.Site != "" {
+		if _, err := s.fetchable(ctx, in.Namespace, in.DataSet, in.Point, in.Site); err != nil {
+			return nil, err
+		}
+	}
+	return s.backupsAt(in.Site)
+}
+
 func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAnswer, error) {
 	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: in.Namespace, Name: in.DataSet}
 	if err := d.Validate(); err != nil {
@@ -251,7 +268,7 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 		}
 		c, b, data, m, d = p.backups, p.backup, p.manifest, p.m, p.dataSet
 	} else {
-		if c, err = s.writer(s.Config.BackupBucket); err != nil {
+		if c, err = s.copyFor(ctx, in); err != nil {
 			return CatalogAnswer{}, err
 		}
 		if b, data, m, err = s.findPoint(ctx, c, d, in.Point, repository.ReadManifestHeader); err != nil {
@@ -273,7 +290,7 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 		return CatalogAnswer{}, refuse(http.StatusConflict, "evidence", "the file list of %s differs from its manifest", in.Point)
 	}
 	s.Log.Info("catalog", "dataSet", d.String(), "run", b.Run)
-	return CatalogAnswer{Run: b.Run, Manifest: data, Catalog: catalog, Evidence: evidence}, nil
+	return CatalogAnswer{Run: b.Run, Manifest: data, Catalog: catalog, Evidence: evidence, Site: in.Site}, nil
 }
 
 // readNewestPoint grants a seal the reads of its DataSet's newest procedure point, whose chunks it may reuse

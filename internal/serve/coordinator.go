@@ -65,6 +65,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	transferCPURequest := fs.String("transfer-cpu-request", "", "CPU request of the seal, stream and fetch workers' containers, a positive quantity such as 1 or 500m: "+
 		"the scheduler places a worker where this much CPU is free, and a large restore's stream server uses about a core. Empty: "+coordinator.TransferResources.Requests.Cpu().String())
 	placement := fs.Duration("placement-deadline", coordinator.DefaultPlacementDeadline, "how long a run's stream server and the step Pods beside it may stay unschedulable before the server moves or the run fails")
+	copyWait := fs.Duration("copy-wait", coordinator.DefaultCopyWait, "how long after its request a restore test waits for the point's copy at the site its rule names, before it fails")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
 	changeImage := fs.String("change-test-platform-image", "", "the platform image, repository@sha256, whose program the change tests' steps run "+
@@ -81,7 +82,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		return err
 	}
 	size, err := resource.ParseQuantity(*volume)
-	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || *placement <= 0 || fs.NArg() != 0 {
+	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || *placement <= 0 || *copyWait < 0 || fs.NArg() != 0 {
 		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
 	}
 	transfer, err := TransferResources(*transferMemory, *transferCPU, *transferCPURequest)
@@ -145,7 +146,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	runner := &coordinator.Runner{
 		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
-		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, PlacementDeadline: *placement, Now: time.Now, Log: log,
+		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, PlacementDeadline: *placement, CopyWait: *copyWait, Now: time.Now, Log: log,
 		StepResources: coordinator.DefaultStepResources, TransferResources: transfer, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
 		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass,
 	}

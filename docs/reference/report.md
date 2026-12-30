@@ -27,7 +27,7 @@ is compliant only on facts that were read and are current: a fact that is missin
 | `newestPointAge` | The newest complete point is at most the tier's `captureEvery` old, plus a quarter of it and at least an hour | RecoveryPoints of the [archive API](archive-api.md) |
 | `retentionAndLocks` | Every point inside a retention window has each copy of its plan, locked until the window ends, and every object lock the [age reader](copier-and-age-reader.md) read is its store's | BackupPlan, BackupStore, RetentionStrategy, RecoveryPoints, the reader's findings |
 | `independentCopies` | The newest point has complete copies in the plan's `requiredIndependentDomains` | BackupPlan, BackupSite, RecoveryPoints |
-| `restoreTest` | For each point selection of the tier's `restoreTests`, its last restore test restored and verified data, and is at most that selection's shortest interval old, plus the same allowance | `status.restores`, retained Restores, BackupTier |
+| `restoreTest` | For each point selection of the tier's `restoreTests`, and each site whose copy a rule names, its last restore test restored and verified data, and is at most that selection's shortest interval old, plus the same allowance | `status.restores`, retained Restores, BackupTier |
 
 A point may still be on its way to a copy for the copy budget per copier write after capture. The budget is the chart's
 `copier.copyBudgetSeconds`, which the age reader states with its findings; `--copy-budget` overrides it, and without
@@ -49,7 +49,8 @@ A restore test a person asked for of an older point
 
 `restoreTest` is as bad as the worst of the selections (`latest`, `oldest`, `random`), and a selection listed in the
 DataSet's `status.unavailableRestoreTests` is never compliant: its message is in the reason. Where the tier tests more
-than the newest point, `restoreTestSelections` holds the status, reason, limit and test of each.
+than the newest point, or a copy at a site its rule names, `restoreTestSelections` holds the status, reason, limit and
+test of each.
 
 `restoreTest` reports the test's Restore, when it finished, the point, the duration, the age of the restored data and
 the ConfigMap that holds the [full record](procedure-runs.md#restore-records). The platform records a restore test as
@@ -89,7 +90,7 @@ changes the version.
 `limitSeconds`, `copyBudgetSeconds`, `copyBudgetSource` (`option`, `ageReader` or `default`), `pointsChecked`, `locks[]` (`site`, `polled`, `wrong`, `unread`), `findings` (the first 20 violations
 and gaps), `failureDomains`, `requiredFailureDomains` and `restoreTest` (`restore`, `record`, `finished`, `phase`,
 `class`, `point`, `durationSeconds`, `restoredDataAgeSeconds`, `requestedBy`, `targetRemoved`). `restoreTestSelections` holds `select`,
-`status`, `reason`, `limitSeconds` and `restoreTest` per selection.
+`site`, `status`, `reason`, `limitSeconds` and `restoreTest` per selection and site whose copy a tier's rule names.
 
 ## Exit codes
 
