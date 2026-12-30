@@ -4293,8 +4293,9 @@ spec:
             properties:
               conditions:
                 description: |-
-                  ReplacementsVerified: True once a restore test of the oldest and the newest retained point of each replaced
-                  generation or image of each data set passed, False naming the failed ones, Unknown while they run.
+                  ReplacementsVerified: True once a restore test of the oldest stored and the newest retained point of each replaced
+                  generation or image of each data set passed, False naming the failed ones, Unknown while they run or while the
+                  stored points cannot be read.
                 items:
                   properties:
                     lastTransitionTime:
@@ -4381,8 +4382,8 @@ spec:
                       - Skipped
                       type: string
                     which:
-                      description: oldest or newest of the replaced generation's or
-                        image's retained points.
+                      description: oldest of the replaced generation's or image's
+                        stored points, or newest of its retained ones.
                       enum:
                       - oldest
                       - newest

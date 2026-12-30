@@ -110,7 +110,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, out
 // is sent again. Any other request, such as a run's begin, is sent again only when it never reached the broker.
 var repeatable = map[string]bool{
 	"/v1/read": true, "/v1/objects": true, "/v1/upload": true, "/v1/uploads": true, "/v1/written": true,
-	"/v1/catalog": true, "/v1/chain": true, "/v1/pick": true,
+	"/v1/catalog": true, "/v1/chain": true, "/v1/pick": true, "/v1/oldest": true,
 }
 
 // unreached is a failure to connect, before the broker could read a byte of the request: trying again repeats nothing.

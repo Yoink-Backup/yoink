@@ -102,9 +102,9 @@ database plus the changed chunks.
     procedure or a DataSet chooses within it ([reference](reference/repository.md#chunks-and-compression)).
 
 A procedure or a runtime that changes may declare its earlier generations or images replaced (`replaces`), so the points
-taken with them restore with the new one. The coordinator verifies each replacement: it restore-tests the oldest and the
-newest retained point of every replaced generation or image of every data set, one at a time, and records the results on
-the declaration's status (condition `ReplacementsVerified`).
+taken with them restore with the new one. The coordinator verifies each replacement: it restore-tests the oldest stored
+and the newest retained point of every replaced generation or image of every data set, one at a time, and records the
+results on the declaration's status (condition `ReplacementsVerified`).
 
 ## Where backups go
 

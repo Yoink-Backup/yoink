@@ -4,15 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/broker"
+	drills "github.com/Yoink-Backup/yoink/internal/drill"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
+	"github.com/Yoink-Backup/yoink/internal/repository"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,22 +43,46 @@ const (
 const replacementLabel = "replacement-check"
 
 // Replacements proves replacements (spec.replaces) on the points they take over. Whenever a procedure or a runtime
-// declares a replacement, new or changed (its generation), the coordinator lists, per data set, the retained points
-// (succeeded Backups) frozen with each replaced procedure generation or runtime image and starts a restore test (a
-// Restore of mode `drill` into the isolated target, as the tiers' tests) of the oldest and the newest of them, one at a
-// time in the cluster. A data set whose tier runs no restore tests is skipped, as the tier decides. The declaration's
+// declares a replacement, new or changed (its generation), the coordinator lists, per data set, the points frozen with
+// each replaced procedure generation or runtime image and starts a restore test (a Restore of mode `drill` into the
+// isolated target, as the tiers' tests) of the oldest stored one (StoredPoints) and of the newest one of a succeeded
+// Backup, one at a time in the cluster. A data set whose tier runs no restore tests is skipped, as the tier decides.
+// While the oldest stored points cannot be read, no check of the declaration starts. The declaration's
 // status records each check and the condition ReplacementsVerified; the metric yoink_replacement_checks_failed counts
 // the failed ones per declaration.
 type Replacements struct {
 	*Runner
 	Failed     *metrics.Family
+	Points     StoredPoints
 	objectSets map[string]bool // by frozen procedure spec digest, for as long as a point retains it
+	stored     map[string]storedAnswer
 }
+
+// storedAnswer is what the broker last said of a data set's (<namespace>/<name>) stored points.
+type storedAnswer struct {
+	at     time.Time
+	points []frozenPoint // oldest first
+	why    string
+	err    error
+}
+
+// storedFresh is how long the broker's answer about a data set serves: for one, the broker reads each kept catalog.
+const storedFresh = time.Hour
+
+// unstored begins what the condition ReplacementsVerified adds where a check's oldest point is that of the Backups
+// alone.
+const unstored = " The oldest points checked are those of the Backup runs, not of the stored points: "
 
 // NewReplacementMetrics registers the replacement checks' family.
 func NewReplacementMetrics(reg *metrics.Registry) *metrics.Family {
 	return reg.New("yoink_replacement_checks_failed", "gauge",
 		"Per procedure or runtime that declares replacements, the restore tests of points it takes over that failed.")
+}
+
+// StoredPoints names, of the sealed points a data set's repository surely keeps long enough for a restore test, the oldest
+// of each set of frozen declarations; why is why it cannot tell (BrokerCatalogs.OldestPoints).
+type StoredPoints interface {
+	OldestPoints(ctx context.Context, namespace, dataSet string) (points []broker.OldestPoint, why string, err error)
 }
 
 // replacer is a procedure or runtime that declares replacements, as the checks read it.
@@ -67,11 +95,12 @@ func (d replacer) key() string {
 	return d.obj.GetKind() + "/" + d.obj.GetNamespace() + "/" + d.obj.GetName()
 }
 
-// frozenPoint is a succeeded Backup's sealed point with what it froze.
+// frozenPoint is a sealed point with what it froze: a succeeded Backup's, or one the broker names (stored).
 type frozenPoint struct {
 	namespace, dataSet, id, run string
 	started                     time.Time
 	status                      RunStatus
+	stored                      bool
 }
 
 // Pass moves the checks once: it records ended Restores, plans the checks of new declarations and starts the next one.
@@ -92,7 +121,7 @@ func (r *Replacements) Pass(ctx context.Context) error {
 		}
 	}
 	if len(decls) == 0 {
-		r.objectSets = nil
+		r.objectSets, r.stored = nil, nil
 		r.Failed.Replace(nil, nil)
 		return nil
 	}
@@ -100,16 +129,23 @@ func (r *Replacements) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	testing, err := r.testingTiers(ctx)
+	testing, sealed, err := r.testingTiers(ctx)
 	if err != nil {
 		return err
 	}
 	running := false
 	statuses := make([]api.ReplacementStatusView, len(decls))
+	notes, unpicked := make([]string, len(decls)), make([]string, len(decls))
 	for i, d := range decls {
 		statuses[i] = r.read(d)
 		if statuses[i].ObservedGeneration != d.obj.GetGeneration() {
-			statuses[i] = api.ReplacementStatusView{ObservedGeneration: d.obj.GetGeneration(), ReplacementChecks: r.plan(ctx, d, points, testing)}
+			var checks []api.ReplacementCheckView
+			checks, notes[i], unpicked[i] = r.plan(ctx, d, points, testing, sealed)
+			statuses[i] = api.ReplacementStatusView{ObservedGeneration: d.obj.GetGeneration(), ReplacementChecks: checks}
+			if unpicked[i] != "" {
+				// no generation observed: the next pass plans again
+				statuses[i] = api.ReplacementStatusView{}
+			}
 		} else {
 			if err := r.progress(ctx, &statuses[i]); err != nil {
 				return err
@@ -136,7 +172,7 @@ func (r *Replacements) Pass(ctx context.Context) error {
 		}
 		values[d.key()] = float64(failed)
 		labelSets[d.key()] = map[string]string{"kind": d.obj.GetKind(), "namespace": d.obj.GetNamespace(), "name": d.obj.GetName()}
-		if err := r.write(ctx, d, statuses[i]); err != nil {
+		if err := r.write(ctx, d, statuses[i], notes[i], unpicked[i]); err != nil {
 			r.Log.Error("the replacement checks' status", "declaration", d.key(), "error", err)
 		}
 	}
@@ -179,14 +215,16 @@ func (r *Replacements) points(ctx context.Context) ([]frozenPoint, error) {
 	return out, nil
 }
 
-// testingTiers are the data sets (<namespace>/<name>) whose tier runs restore tests.
-func (r *Replacements) testingTiers(ctx context.Context) (map[string]bool, error) {
+// testingTiers are the data sets (<namespace>/<name>) whose tier runs restore tests, and of those the ones with sealed
+// points, whose repository the broker reads.
+func (r *Replacements) testingTiers(ctx context.Context) (map[string]bool, []string, error) {
 	sets, err := r.Platform.Resource(api.DataSets).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tiers := map[string]bool{}
 	out := map[string]bool{}
+	var sealed []string
 	for _, ds := range sets.Items {
 		tier, _, _ := unstructured.NestedString(ds.Object, "status", "enrollment", "tier")
 		if tier == "" {
@@ -196,7 +234,7 @@ func (r *Replacements) testingTiers(ctx context.Context) (map[string]bool, error
 		if !seen {
 			t, err := r.Platform.Resource(api.BackupTiers).Get(ctx, tier, metav1.GetOptions{})
 			if err != nil && !apierrors.IsNotFound(err) {
-				return nil, err
+				return nil, nil, err
 			}
 			if t != nil {
 				rules, _, _ := unstructured.NestedSlice(t.Object, "spec", "restoreTests")
@@ -204,9 +242,43 @@ func (r *Replacements) testingTiers(ctx context.Context) (map[string]bool, error
 			}
 			tiers[tier] = tests
 		}
-		out[ds.GetNamespace()+"/"+ds.GetName()] = tests
+		name := ds.GetNamespace() + "/" + ds.GetName()
+		out[name] = tests
+		if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); tests && points != api.PointsExternal {
+			sealed = append(sealed, name)
+		}
 	}
-	return out, nil
+	return out, sealed, nil
+}
+
+// oldestStored is what the broker says of a data set's (<namespace>/<name>) stored points, asked again after
+// storedFresh, and after pickRetry when it failed.
+func (r *Replacements) oldestStored(ctx context.Context, dataSet string) storedAnswer {
+	a, ok := r.stored[dataSet]
+	fresh := storedFresh
+	if a.err != nil {
+		fresh = pickRetry
+	}
+	if ok && r.Now().Sub(a.at) < fresh {
+		return a
+	}
+	namespace, name, _ := strings.Cut(dataSet, "/")
+	points, why, err := r.Points.OldestPoints(ctx, namespace, name)
+	a = storedAnswer{at: r.Now(), why: why, err: err}
+	if err != nil {
+		r.Log.Error("the oldest stored points", "dataSet", dataSet, "error", err)
+	}
+	for _, p := range points {
+		started, _ := repository.RunTime(p.Run)
+		a.points = append(a.points, frozenPoint{namespace: namespace, dataSet: name, id: p.Point, run: p.Run, started: started, stored: true,
+			status: RunStatus{Procedure: p.Procedure, Runtimes: p.Runtimes}})
+	}
+	slices.SortFunc(a.points, func(a, b frozenPoint) int { return a.started.Compare(b.started) })
+	if r.stored == nil {
+		r.stored = map[string]storedAnswer{}
+	}
+	r.stored[dataSet] = a
+	return a
 }
 
 // objectSetPoint recognizes the retired archive format by the artifact that made the seal write
@@ -244,52 +316,112 @@ func (r *Replacements) objectSetPoint(ctx context.Context, p frozenPoint) bool {
 // stillTakenOver keeps the recorded checks of a declaration whose generation is unchanged that test a point it still
 // takes over, or that are running (their Restore ends first). A check of a point it no longer takes over, recorded by
 // an earlier build's matching or of a point gone since, says nothing about the declaration any more and is dropped,
-// so its failure stops counting; no check is added.
+// so its failure stops counting; no check is added. An oldest point outlives its Backup: a passed check of it stays, a
+// failed one while the repository still holds the point as the oldest, and a pending one moves to the point that is the
+// oldest now.
 func (r *Replacements) stillTakenOver(ctx context.Context, d replacer, points []frozenPoint, checks []api.ReplacementCheckView) []api.ReplacementCheckView {
-	return slices.DeleteFunc(checks, func(c api.ReplacementCheckView) bool {
+	var kept []api.ReplacementCheckView
+	for _, c := range checks {
 		if c.Result == CheckRunning {
-			return false
+			kept = append(kept, c)
+			continue
 		}
-		return !slices.ContainsFunc(points, func(p frozenPoint) bool {
-			return p.namespace+"/"+p.dataSet == c.DataSet && p.id == c.Point && r.replaced(d, p) == c.Replaced && !r.objectSetPoint(ctx, p)
-		})
-	})
+		if i := slices.IndexFunc(points, func(p frozenPoint) bool { return p.namespace+"/"+p.dataSet == c.DataSet && p.id == c.Point }); i >= 0 {
+			if r.replaced(d, points[i]) == c.Replaced && !r.objectSetPoint(ctx, points[i]) {
+				kept = append(kept, c)
+			}
+			continue
+		}
+		if c.Which != "oldest" || c.Result == CheckSkipped {
+			continue
+		}
+		if c.Result != CheckSucceeded {
+			a := r.oldestStored(ctx, c.DataSet)
+			// a broker that cannot be read proves no point gone
+			if a.err == nil {
+				i := slices.IndexFunc(a.points, func(p frozenPoint) bool { return r.replaced(d, p) == c.Replaced })
+				if i < 0 || c.Result == CheckFailed && a.points[i].id != c.Point {
+					continue
+				}
+				c.Point = a.points[i].id
+			}
+		}
+		kept = append(kept, c)
+	}
+	return kept
 }
 
-// plan lists the checks of a declaration: per data set and replaced generation or image, the oldest and the newest
-// retained point it takes over.
-func (r *Replacements) plan(ctx context.Context, d replacer, points []frozenPoint, testing map[string]bool) []api.ReplacementCheckView {
+// plan lists the checks of a declaration: per data set and replaced generation or image, the oldest stored point it
+// takes over and the newest of a succeeded Backup. note is what the condition adds when an oldest point is that of the
+// Backups alone. unpicked is why nothing is planned: a data set's stored points could not be read.
+func (r *Replacements) plan(ctx context.Context, d replacer, points []frozenPoint, testing map[string]bool, sealed []string) (checks []api.ReplacementCheckView, note, unpicked string) {
+	var all []frozenPoint
+	for _, dataSet := range sealed {
+		if namespace, _, _ := strings.Cut(dataSet, "/"); d.obj.GetNamespace() != "" && namespace != d.obj.GetNamespace() {
+			continue
+		}
+		a := r.oldestStored(ctx, dataSet)
+		if a.err != nil {
+			why := "the broker could not be read; the coordinator's log says why"
+			if unreadable := UnreadablePoint(""); errors.As(a.err, &unreadable) {
+				why = string(unreadable)
+			}
+			return nil, "", fmt.Sprintf("No restore test starts until the oldest stored point of %s is known: %s.", dataSet, why)
+		}
+		if a.why != "" {
+			note = unstored + firstCharacters(a.why, 512) + "."
+		}
+		all = append(all, a.points...)
+	}
+	all = append(all, points...)
+	slices.SortStableFunc(all, func(a, b frozenPoint) int { return a.started.Compare(b.started) })
 	type group struct{ replaced, dataSet string }
-	byGroup := map[group][]frozenPoint{}
+	type candidates struct {
+		stored *frozenPoint // the oldest the repository holds
+		runs   []frozenPoint
+	}
+	byGroup := map[group]*candidates{}
 	var order []group
-	for _, p := range points {
+	for _, p := range all {
 		replaced := r.replaced(d, p)
 		if replaced == "" {
 			continue
 		}
 		g := group{replaced, p.namespace + "/" + p.dataSet}
-		if _, ok := byGroup[g]; !ok {
-			order = append(order, g)
+		c, ok := byGroup[g]
+		if !ok {
+			c = &candidates{}
+			byGroup[g], order = c, append(order, g)
 		}
-		byGroup[g] = append(byGroup[g], p)
+		switch {
+		case !p.stored:
+			c.runs = append(c.runs, p)
+		case c.stored == nil:
+			c.stored = &p
+		}
 	}
-	var checks []api.ReplacementCheckView
 	for _, g := range order {
-		ps := byGroup[g]
+		ps, oldest := byGroup[g].runs, byGroup[g].stored
 		for len(ps) > 0 && r.objectSetPoint(ctx, ps[0]) {
 			ps = ps[1:]
-		}
-		if len(ps) == 0 {
-			continue
 		}
 		for len(ps) > 1 && r.objectSetPoint(ctx, ps[len(ps)-1]) {
 			ps = ps[:len(ps)-1]
 		}
+		if oldest == nil {
+			if len(ps) == 0 {
+				continue
+			}
+			oldest = &ps[0]
+			if testing[g.dataSet] && note == "" {
+				note = unstored + fmt.Sprintf("the repository surely keeps none of them for another %s.", drills.TestMargin)
+			}
+		}
 		picks := []struct {
 			which string
 			p     frozenPoint
-		}{{"oldest", ps[0]}}
-		if len(ps) > 1 {
+		}{{"oldest", *oldest}}
+		if len(ps) > 0 && ps[len(ps)-1].id != oldest.id {
 			picks = append(picks, struct {
 				which string
 				p     frozenPoint
@@ -306,7 +438,8 @@ func (r *Replacements) plan(ctx context.Context, d replacer, points []frozenPoin
 			break
 		}
 	}
-	return checks
+	// the status takes 256 (ReplacementStatus)
+	return checks[:min(len(checks), 256)], note, ""
 }
 
 // replaced names what of a point the declaration replaces, "" when it replaces nothing of it.
@@ -453,8 +586,8 @@ func (r *Replacements) read(d replacer) api.ReplacementStatusView {
 	return s
 }
 
-// write records the checks and the condition ReplacementsVerified, only when they changed.
-func (r *Replacements) write(ctx context.Context, d replacer, s api.ReplacementStatusView) error {
+// write records the checks and the condition ReplacementsVerified, only when they changed; note and unpicked are plan's.
+func (r *Replacements) write(ctx context.Context, d replacer, s api.ReplacementStatusView, note, unpicked string) error {
 	status, reason, message := metav1.ConditionTrue, "AllPassed", "Every restore test of a point this declaration takes over passed."
 	var failed []string
 	pending := 0
@@ -467,6 +600,8 @@ func (r *Replacements) write(ctx context.Context, d replacer, s api.ReplacementS
 		}
 	}
 	switch {
+	case unpicked != "":
+		status, reason, message = metav1.ConditionUnknown, api.ReasonPickFailed, firstCharacters(unpicked, 1024)
 	case len(failed) > 0:
 		status, reason = metav1.ConditionFalse, "RestoreTestsFailed"
 		message = firstCharacters("Restore tests of points this declaration takes over failed: "+strings.Join(failed, "; "), 1024)
@@ -477,6 +612,13 @@ func (r *Replacements) write(ctx context.Context, d replacer, s api.ReplacementS
 	}
 	before := r.read(d)
 	previous := slices.IndexFunc(before.Conditions, func(c api.ConditionView) bool { return c.Type == "ReplacementsVerified" })
+	// later passes of the generation plan nothing and keep what its plan noted
+	if note == "" && previous >= 0 && before.ObservedGeneration == s.ObservedGeneration {
+		if _, why, ok := strings.Cut(before.Conditions[previous].Message, unstored); ok {
+			note = unstored + why
+		}
+	}
+	message = firstCharacters(message, 1024-len(note)) + note
 	cond := api.ConditionView{Type: "ReplacementsVerified", Status: string(status), Reason: reason, Message: message,
 		ObservedGeneration: d.obj.GetGeneration(), LastTransitionTime: r.Now().UTC().Format(time.RFC3339)}
 	if previous >= 0 && before.Conditions[previous].Status == cond.Status {

@@ -141,3 +141,74 @@ func TestTheBrokerNamesAPointItCannotRead(t *testing.T) {
 		t.Fatalf("damaged %d: %d %+v", damaged, code, answer)
 	}
 }
+
+// For the replacement checks the broker names the oldest kept point of each procedure generation and set of runtimes.
+func TestTheBrokerNamesTheOldestKeptPointOfEachFrozenDeclaration(t *testing.T) {
+	p, point := sealPlatform(t)
+	p.server.Config.Coordinator = "backup/yoink-coordinator"
+	p.server.Config.LockDays = 30
+	p.server.Reviewer = reviewer{"web-app-seal": "web-app/yoink-seal", "coordinator": "backup/yoink-coordinator"}
+	day := time.Now().UTC().Truncate(time.Hour).Add(-6 * time.Hour)
+	catalog := func(generation int, image, artifact string) string {
+		return fmt.Sprintf(`{"version":1,"procedure":{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"ClusterBackupProcedure","metadata":{"name":"postgres","uid":"u","generation":%d},"spec":{"artifacts":{"a":{"type":%q}}}},`+
+			`"runtimes":[{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"ClusterBackupRuntime","metadata":{"name":"client"},"spec":{"image":{"digest":%q}}}]}`, generation, artifact, image)
+	}
+	var sealed []worker.Sealed
+	for i, c := range []string{
+		catalog(1, "sha256:a", "versionedObjectSet"), // a format no restore reads
+		catalog(1, "sha256:a", "file"),
+		catalog(1, "sha256:a", "file"),
+		catalog(2, "sha256:a", "file"),
+		catalog(2, "sha256:b", "file"),
+	} {
+		sealed = append(sealed, sealPicked(t, p, point, c, day.Add(time.Duration(i)*time.Hour)))
+	}
+	p.server.Now = time.Now
+	oldest := func(token string) (int, broker.OldestAnswer) {
+		code, body := call(t, p, token, "/v1/oldest", broker.OldestRequest{Namespace: "web-app", DataSet: "orders"})
+		var answer broker.OldestAnswer
+		if code == http.StatusOK {
+			if err := json.Unmarshal([]byte(body), &answer); err != nil {
+				t.Fatalf("answer %s: %v", body, err)
+			}
+		}
+		return code, answer
+	}
+	code, answer := oldest("coordinator")
+	if code != http.StatusOK || len(answer.Points) != 3 {
+		t.Fatalf("%d %+v", code, answer)
+	}
+	for i, want := range []struct {
+		sealed     worker.Sealed
+		generation int64
+		image      string
+	}{{sealed[1], 1, "sha256:a"}, {sealed[3], 2, "sha256:a"}, {sealed[4], 2, "sha256:b"}} {
+		got := answer.Points[i]
+		if got.Point != want.sealed.Point || got.Run != want.sealed.Run || got.Procedure.Generation != want.generation ||
+			got.Procedure.Name != "postgres" || got.Procedure.UID != "u" || len(got.Runtimes) != 1 || got.Runtimes[0].Digest != want.image {
+			t.Fatalf("point %d: %+v", i, got)
+		}
+	}
+	if code, _ := oldest("web-app-seal"); code != http.StatusForbidden {
+		t.Fatalf("the seal account listed the points: %d", code)
+	}
+	// a point whose lock ends within a day is gone for a restore test
+	p.server.Now = func() time.Time { return day.Add(time.Hour).AddDate(0, 0, 29).Add(time.Minute) }
+	if _, answer := oldest("coordinator"); answer.Points[0].Point != sealed[2].Point {
+		t.Fatalf("the oldest point expires within a day: %+v", answer)
+	}
+	p.server.Now = time.Now
+	p.server.Config.LockDays = 0
+	if code, answer := oldest("coordinator"); code != http.StatusOK || len(answer.Points) != 0 || !strings.Contains(answer.Why, "--backup-lock-days") {
+		t.Fatalf("a broker that does not know the lock names none: %d %+v", code, answer)
+	}
+	p.server.Config.LockDays = 30
+	for _, key := range p.srv.Keys(siteABackups) {
+		if strings.Contains(key, sealed[1].Run) && strings.HasSuffix(key, repository.CatalogName) {
+			p.srv.Store(siteABackups, key, []byte("damaged"), day, nil)
+		}
+	}
+	if code, answer := oldest("coordinator"); code != http.StatusOK || len(answer.Points) != 0 || answer.Failed != "the catalog of the point of run "+sealed[1].Run+" cannot be read" {
+		t.Fatalf("%d %+v", code, answer)
+	}
+}

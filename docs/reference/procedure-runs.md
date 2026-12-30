@@ -528,23 +528,36 @@ also tests that the replacement restores the points it takes over:
    and spec SHA-256), `status.runtimes` (each frozen runtime's kind, namespace, name and image digest) and
    `status.runtimeImages`.
 2. Whenever a procedure or runtime declares replacements, new or changed (its generation), the coordinator lists per
-   data set the retained points (succeeded Backups) whose frozen generation or image the declaration replaces, as a
-   restore would decide it. A runtime takes over only the points frozen with itself (its kind, namespace and name),
-   never those of another runtime that shares the image. Before choosing the oldest and newest points, the coordinator
-   excludes points whose frozen procedure declares a `versionedObjectSet` artifact. Yoink! can no longer restore that
-   archive format. The coordinator also drops earlier checks of these points once their Restores have ended.
+   data set the points whose frozen generation or image the declaration replaces, as a restore would decide it. A
+   runtime takes over only the points frozen with itself (its kind, namespace and name), never those of another runtime
+   that shares the image. The coordinator excludes points whose frozen procedure declares a `versionedObjectSet`
+   artifact. Yoink! can no longer restore that archive format. The coordinator also drops earlier checks of these points
+   once their Restores have ended.
 3. It starts a restore test of the oldest and of the newest point of each replaced generation or image. The Restore's
    `spec.replacementCheck` holds the declaration's kind, namespace, name and generation, what it replaces and which
    point; restore admission admits it from the coordinator only, never beside a tier rule.
 4. One check runs at a time in the cluster. A data set whose tier runs no restore tests (`restoreTests` empty) is
    skipped, as its tier decides.
 
+The two points come from different places:
+
+| Point | Where the coordinator finds it |
+| --- | --- |
+| Oldest | The oldest point of the generation or image that the capture site's repository surely keeps for another 24 hours, whether or not the cluster still holds its Backup. The broker names it (`POST /v1/oldest`, from the listing, catalogs and manifests of the repository) |
+| Newest | The newest retained point, that of a succeeded Backup |
+
+While the broker cannot be read, or cannot read a point of a data set whose tier runs restore tests, no check of the
+declaration starts: its condition is Unknown with the reason `PickFailed`, and the coordinator asks again after 5
+minutes. A broker of an earlier version, which has no `POST /v1/oldest`, counts as one that cannot be read. Where the
+broker names no oldest point, because it has no `--backup-lock-days` or the repository surely keeps none, the check
+restores the oldest point of the Backups, and the condition's message says so.
+
 A point the check restored stays as it was: the check restores into an isolated target as every restore test does.
 
 | Where | What it shows |
 | --- | --- |
-| The declaration's `status.replacementChecks` | Each check: `replaced`, `dataSet`, `point`, `which`, `restore`, `result` (`Pending`, `Running`, `Succeeded`, `Failed` or `Skipped`), `message`. A check of a point the declaration no longer takes over is dropped at the next pass, and every check of a declaration that no longer declares a replacement |
-| The declaration's condition `ReplacementsVerified` | True once every check passed (or none was needed), False naming the failed ones, Unknown while some still run; removed with the checks of a declaration that no longer declares a replacement |
+| The declaration's `status.replacementChecks` | Each check: `replaced`, `dataSet`, `point`, `which`, `restore`, `result` (`Pending`, `Running`, `Succeeded`, `Failed` or `Skipped`), `message`. A check of a point the declaration no longer takes over is dropped at the next pass, and every check of a declaration that no longer declares a replacement. A check of an oldest point whose Backup is gone stays once it succeeded; a failed one stays while the point is still the oldest stored one, and a pending one moves to the point that is the oldest stored one |
+| The declaration's condition `ReplacementsVerified` | True once every check passed (or none was needed), False naming the failed ones, Unknown while some still run or while the stored points cannot be read; removed with the checks of a declaration that no longer declares a replacement |
 | `yoink_replacement_checks_failed{kind, namespace, name}` | Served by the leader. The chart's alert `YoinkReplacementCheckFailed` (`metrics.prometheusRules`) fires while one is above zero |
 
 ## Change tests

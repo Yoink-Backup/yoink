@@ -210,7 +210,7 @@ func refuse(status int, reason string, format string, args ...any) error {
 	return &refusal{status, reason, fmt.Errorf(format, args...)}
 }
 
-// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/written, /v1/read, /v1/objects, /v1/catalog and /v1/chain (the coordinator), /v1/download (the archive API); GET /healthz.
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/written, /v1/read, /v1/objects, /v1/catalog, /v1/chain, /v1/pick and /v1/oldest (the coordinator), /v1/download (the archive API); GET /healthz.
 func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -227,6 +227,7 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/download", s.download)
 	mux.HandleFunc("POST /v1/chain", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "chain", s.pointChain) })
 	mux.HandleFunc("POST /v1/pick", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "pick", s.pickPoint) })
+	mux.HandleFunc("POST /v1/oldest", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "oldest", s.oldestPoints) })
 	return mux
 }
 

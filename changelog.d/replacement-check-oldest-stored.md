@@ -1,0 +1,1 @@
+- A replacement check restores the oldest point of each replaced generation or image that the repository surely keeps for another 24 hours, also when the cluster no longer holds its Backup; while the broker cannot name it, as during an upgrade, no check of the declaration starts and its condition `ReplacementsVerified` is Unknown with the reason `PickFailed`.
