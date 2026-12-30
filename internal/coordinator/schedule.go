@@ -415,43 +415,58 @@ func nextTest(now time.Time, tier string, rules []tierTest, latest string) *api.
 	}
 	var next *api.NextRun
 	var cadence time.Duration // the next's
-	for _, sel := range runnable {
-		for i, rule := range rules {
-			every, err := api.ParseCadence(rule.Every)
-			if err != nil || !slices.Contains(rule.Select, sel) {
-				continue
-			}
-			at := Slot(now, every).Add(every)
-			// of rules due together the more frequent one is the next: its cadence is the one the tests are expected at
-			if next == nil || at.Before(next.At.Time) || (at.Equal(next.At.Time) && every < cadence) {
-				next, cadence = &api.NextRun{At: metav1.NewTime(at), Tier: tier, Every: rule.Every, Rule: i + 1, Select: sel}, every
+	for _, site := range testedSites(rules) {
+		for _, sel := range runnable {
+			for i, rule := range rules {
+				every, err := api.ParseCadence(rule.Every)
+				if err != nil || rule.SiteRef != site || !slices.Contains(rule.Select, sel) {
+					continue
+				}
+				at := Slot(now, every).Add(every)
+				// of rules due together the more frequent one is the next: its cadence is the one the tests are expected at
+				if next == nil || at.Before(next.At.Time) || (at.Equal(next.At.Time) && every < cadence) {
+					next, cadence = &api.NextRun{At: metav1.NewTime(at), Tier: tier, Every: rule.Every, Rule: i + 1, Select: sel, Site: site}, every
+				}
 			}
 		}
 	}
 	return next
 }
 
-// testCadences is how often each selection of a tier's rules is tested, the shortest cadence of each, once the DataSet
-// has a sealed point. A tier whose rules test the newest point alone has none: nextRestoreTest says its cadence.
+// testedSites are the sites a tier's rules name, sorted, those that name none ("") first.
+func testedSites(rules []tierTest) []string {
+	sites := make([]string, len(rules))
+	for i, rule := range rules {
+		sites[i] = rule.SiteRef
+	}
+	slices.Sort(sites)
+	return slices.Compact(sites)
+}
+
+// testCadences is how often each selection of a tier's rules is tested at each site they name, the shortest cadence of
+// each, once the DataSet has a sealed point. A tier whose rules test the newest point alone and name no site has none:
+// nextRestoreTest says its cadence.
 func testCadences(tier string, rules []tierTest, latest string) []api.TestCadence {
 	if latest == "" {
 		return nil
 	}
 	var out []api.TestCadence
-	for _, sel := range runnable {
-		shortest := api.TestCadence{Tier: tier, Select: sel}
-		var cadence time.Duration
-		for _, rule := range rules {
-			every, err := api.ParseCadence(rule.Every)
-			if err == nil && slices.Contains(rule.Select, sel) && (shortest.Every == "" || every < cadence) {
-				shortest.Every, cadence = rule.Every, every
+	for _, site := range testedSites(rules) {
+		for _, sel := range runnable {
+			shortest := api.TestCadence{Tier: tier, Select: sel, Site: site}
+			var cadence time.Duration
+			for _, rule := range rules {
+				every, err := api.ParseCadence(rule.Every)
+				if err == nil && rule.SiteRef == site && slices.Contains(rule.Select, sel) && (shortest.Every == "" || every < cadence) {
+					shortest.Every, cadence = rule.Every, every
+				}
+			}
+			if shortest.Every != "" {
+				out = append(out, shortest)
 			}
 		}
-		if shortest.Every != "" {
-			out = append(out, shortest)
-		}
 	}
-	if len(out) == 1 && out[0].Select == api.SelectLatest {
+	if len(out) == 1 && out[0].Select == api.SelectLatest && out[0].Site == "" {
 		return nil
 	}
 	return out
@@ -515,7 +530,7 @@ func sameSchedule(a, b api.ScheduleStatus) bool {
 		if x == nil || y == nil {
 			return x == y
 		}
-		return x.At.Equal(&y.At) && x.Tier == y.Tier && x.Every == y.Every && x.Rule == y.Rule && x.Select == y.Select
+		return x.At.Equal(&y.At) && x.Tier == y.Tier && x.Every == y.Every && x.Rule == y.Rule && x.Select == y.Select && x.Site == y.Site
 	}
 	slot := func(x, y *api.BlockedSlot) bool { return (x == nil && y == nil) || sameSlot(x, y) }
 	refusal := func(x, y *api.RefusedRun) bool { return (x == nil && y == nil) || sameRefusal(x, y) }
@@ -585,16 +600,19 @@ func registeredStoreTiers(sets []unstructured.Unstructured) map[string]string {
 	return out
 }
 
-// tierTest is one restore-test rule of a tier: how often, and which points.
+// tierTest is one restore-test rule of a tier: how often, which points and, where it names one, the site whose copy of
+// them it tests.
 type tierTest struct {
-	Every  string   `json:"every"`
-	Select []string `json:"select"`
+	Every   string   `json:"every"`
+	Select  []string `json:"select"`
+	SiteRef string   `json:"siteRef"`
 }
 
 // dueTest is a selection's restore test of the current slot of a tier rule.
 type dueTest struct {
 	selection  string
-	rule       int // from 1
+	site       string // the rule's siteRef
+	rule       int    // from 1
 	every      string
 	slot, ends time.Time
 	name       string
@@ -607,11 +625,14 @@ type scheduled struct {
 	unavailable []api.UnavailableTest
 }
 
-// scheduleTests creates the restore tests that are due: one per selection and slot of the tier's rules, its Restore
-// named after both and holding the point it restores, chosen when it is created (pickPoint) and by no later pass.
-// Where a rule selects more than the newest point, a DataSet's scheduled restore tests run one after the other, the
-// longest waiting slot first; since a test may never end, the newest point's waits for a quarter of its slot at most,
-// and selections that come to the same point become one test that says it covers them all.
+// scheduleTests creates the restore tests that are due: one per selection, site and slot of the tier's rules, its
+// Restore named after all three and holding the point it restores, chosen when it is created (pickPoint) and by no
+// later pass. A rule's site says where the test reads the point, never which point it selects, so that a point whose
+// copy the site lacks is tested, and not one the site happens to hold.
+// Where a rule selects more than the newest point or names a site, a DataSet's scheduled restore tests run one after
+// the other, the longest waiting slot first; since a test may never end, the newest point's of the rules that name no
+// site waits for a quarter of its slot at most, and selections that come to the same point at the same site become one
+// test that says it covers them all.
 // A DataSet without a sealed point gets no restore test until it has one. A selection that cannot be tested is returned
 // for the DataSet's status, and so is a restore test the cluster's admission refuses: the refusal names what to fix, and
 // every other test and DataSet goes on.
@@ -619,7 +640,7 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 	var out scheduled
 	var errs []error
 	var due []dueTest
-	ordered := false // whether a rule selects more than the newest point
+	ordered := false // whether a rule selects more than the newest point or names a site
 	for i, rule := range rules {
 		every, err := api.ParseCadence(rule.Every)
 		if err != nil {
@@ -628,24 +649,30 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 		}
 		for _, sel := range rule.Select {
 			if !slices.Contains(runnable, sel) {
-				out.unavailable = append(out.unavailable, api.UnavailableTest{Select: sel, Rule: i + 1, Reason: api.ReasonUnsupportedSelection,
+				out.unavailable = append(out.unavailable, api.UnavailableTest{Select: sel, Site: rule.SiteRef, Rule: i + 1, Reason: api.ReasonUnsupportedSelection,
 					Message: fmt.Sprintf("this build of the platform cannot run the selection %q", sel)})
 				continue
 			}
-			ordered = ordered || sel != api.SelectLatest
+			ordered = ordered || sel != api.SelectLatest || rule.SiteRef != ""
 			slot := Slot(s.Now(), every)
-			if latest == "" || slices.ContainsFunc(due, func(t dueTest) bool { return t.selection == sel && t.slot.Equal(slot) }) {
+			if latest == "" || slices.ContainsFunc(due, func(t dueTest) bool {
+				return t.selection == sel && t.site == rule.SiteRef && t.slot.Equal(slot)
+			}) {
 				continue
 			}
-			name, err := s.slotName(ctx, Restores, ds, ds.GetName()+"-test-"+sel, slot)
+			stem := ds.GetName() + "-test-" + sel
+			if rule.SiteRef != "" {
+				stem += "-" + rule.SiteRef
+			}
+			name, err := s.slotName(ctx, Restores, ds, stem, slot)
 			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			due = append(due, dueTest{selection: sel, rule: i + 1, every: rule.Every, slot: slot, ends: slot.Add(every), name: name})
+			due = append(due, dueTest{selection: sel, site: rule.SiteRef, rule: i + 1, every: rule.Every, slot: slot, ends: slot.Add(every), name: name})
 		}
 	}
-	busy, covered := false, []api.CoveredTest{}
+	busy, covered := false, []coveredTest{}
 	if ordered && len(due) > 0 {
 		var err error
 		if busy, covered, err = s.testsOf(ctx, ds); err != nil {
@@ -654,7 +681,9 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 	}
 	var pending []dueTest
 	for _, t := range due {
-		if slices.ContainsFunc(covered, func(c api.CoveredTest) bool { return c.Select == t.selection && c.Slot.Time.Equal(t.slot) }) {
+		if slices.ContainsFunc(covered, func(c coveredTest) bool {
+			return c.Select == t.selection && c.site == t.site && c.Slot.Time.Equal(t.slot)
+		}) {
 			continue
 		}
 		// the slot's Restore holds its choice: a later pass chooses nothing
@@ -669,16 +698,16 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 	if busy {
 		// nothing is chosen while a test runs, so what was found of the waiting ones stays
 		for _, u := range previous {
-			if slices.ContainsFunc(pending, func(t dueTest) bool { return t.selection == u.Select }) {
+			if slices.ContainsFunc(pending, func(t dueTest) bool { return t.selection == u.Select && t.site == u.Site }) {
 				out.unavailable = append(out.unavailable, u)
 			}
 		}
 		pending = slices.DeleteFunc(pending, func(t dueTest) bool {
-			return t.selection != api.SelectLatest || s.Now().Before(t.slot.Add(t.ends.Sub(t.slot)/4))
+			return t.selection != api.SelectLatest || t.site != "" || s.Now().Before(t.slot.Add(t.ends.Sub(t.slot)/4))
 		})
 	}
 	slices.SortStableFunc(pending, func(a, b dueTest) int {
-		return cmp.Or(a.slot.Compare(b.slot), cmp.Compare(slices.Index(runnable, a.selection), slices.Index(runnable, b.selection)))
+		return cmp.Or(a.slot.Compare(b.slot), cmp.Compare(a.site, b.site), cmp.Compare(slices.Index(runnable, a.selection), slices.Index(runnable, b.selection)))
 	})
 	chosen := pending[:0]
 	for _, t := range pending {
@@ -693,11 +722,11 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 		}
 	}
 	for len(chosen) > 0 {
-		// the tests of one point become one, named after the one whose slot lasts longest: the Restore is kept while its
-		// slot runs, and with it what it covers
+		// the tests of one point at one site become one, named after the one whose slot lasts longest: the Restore is kept
+		// while its slot runs, and with it what it covers. The same point at two sites is two tests
 		var same, rest []dueTest
 		for _, t := range chosen {
-			if t.point == chosen[0].point {
+			if t.point == chosen[0].point && t.site == chosen[0].site {
 				same = append(same, t)
 			} else {
 				rest = append(rest, t)
@@ -715,19 +744,25 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 		}
 	}
 	slices.SortFunc(out.unavailable, func(a, b api.UnavailableTest) int {
-		return cmp.Or(cmp.Compare(a.Select, b.Select), cmp.Compare(a.Rule, b.Rule))
+		return cmp.Or(cmp.Compare(a.Select, b.Select), cmp.Compare(a.Site, b.Site), cmp.Compare(a.Rule, b.Rule))
 	})
 	return out, errors.Join(errs...)
 }
 
+// coveredTest is a selection and slot a scheduled restore test covers besides its own, at the site whose copy it reads.
+type coveredTest struct {
+	api.CoveredTest
+	site string
+}
+
 // testsOf is what a DataSet's scheduled restore tests say: whether one has not finished, and the selections and slots
 // they cover besides their own.
-func (s *Scheduler) testsOf(ctx context.Context, ds *unstructured.Unstructured) (bool, []api.CoveredTest, error) {
+func (s *Scheduler) testsOf(ctx context.Context, ds *unstructured.Unstructured) (bool, []coveredTest, error) {
 	list, err := s.Platform.Resource(Restores).Namespace(ds.GetNamespace()).List(ctx, metav1.ListOptions{LabelSelector: api.Key("scheduled") + "=restore-test"})
 	if err != nil {
 		return false, nil, err
 	}
-	busy, covered := false, []api.CoveredTest{}
+	busy, covered := false, []coveredTest{}
 	for _, r := range list.Items {
 		var spec restoreSpec
 		var status restoreStatus
@@ -738,13 +773,9 @@ func (s *Scheduler) testsOf(ctx context.Context, ds *unstructured.Unstructured) 
 			continue
 		}
 		busy = busy || !api.RestoreFinished(status.Phase)
-		var recorded struct {
-			Schedule api.RunSchedule `json:"schedule"`
+		for _, c := range spec.Schedule.Covers {
+			covered = append(covered, coveredTest{c, spec.Schedule.Site})
 		}
-		if err := api.Decode(r.Object, &recorded, "spec"); err != nil {
-			return false, nil, err
-		}
-		covered = append(covered, recorded.Schedule.Covers...)
 	}
 	return busy, covered, nil
 }
@@ -752,7 +783,7 @@ func (s *Scheduler) testsOf(ctx context.Context, ds *unstructured.Unstructured) 
 // createTest creates the Restore of a due test that also stands for covered; it says whether it did, or why the cluster
 // refused.
 func (s *Scheduler) createTest(ctx context.Context, ds *unstructured.Unstructured, tier string, t dueTest, covered []dueTest) (bool, *api.RefusedRun, error) {
-	schedule := api.RunSchedule{Slot: metav1.NewTime(t.slot), Tier: tier, Every: t.every, Rule: t.rule, Select: t.selection}
+	schedule := api.RunSchedule{Slot: metav1.NewTime(t.slot), Tier: tier, Every: t.every, Rule: t.rule, Select: t.selection, Site: t.site}
 	for _, c := range covered {
 		schedule.Covers = append(schedule.Covers, api.CoveredTest{Select: c.selection, Slot: metav1.NewTime(c.slot)})
 	}

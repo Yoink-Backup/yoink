@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,14 +60,56 @@ func TestOnlyThePointOfAnUnfinishedRestoreIsFetchable(t *testing.T) {
 		api.DataSets: "DataSetList", api.DataSets.GroupVersion().WithResource("restores"): "RestoreList",
 	}, ds, restore("open", point, "Running"), restore("done", "sha256:"+strings.Repeat("b", 64), api.Succeeded),
 		restore("stopped", "sha256:"+strings.Repeat("d", 64), api.RunStopped)))}
-	if _, err := k.Fetchable(t.Context(), "shop", "orders", point); err != nil {
+	if _, err := k.Fetchable(t.Context(), "shop", "orders", point, ""); err != nil {
 		t.Fatal(err)
 	}
 	// a stopped Restore has finished as well: the coordinator never runs it again
 	for _, p := range []string{"sha256:" + strings.Repeat("b", 64), "sha256:" + strings.Repeat("c", 64), "sha256:" + strings.Repeat("d", 64)} {
-		if _, err := k.Fetchable(t.Context(), "shop", "orders", p); err == nil {
+		if _, err := k.Fetchable(t.Context(), "shop", "orders", p, ""); err == nil {
 			t.Fatalf("fetched %s, which no unfinished Restore asks for", p)
 		}
+	}
+}
+
+// Two unfinished restore tests of one point can name different copies: each site's copy is fetchable only while a test
+// whose schedule names that site is unfinished, and a Restore that names none fetches at no site but the capture site.
+func TestACopyIsFetchableOnlyForATestWhoseScheduleNamesItsSite(t *testing.T) {
+	point := "sha256:" + strings.Repeat("a", 64)
+	ds := obj("DataSet", "shop", "orders", map[string]any{"procedureRef": map[string]any{"name": "postgres"}}, map[string]any{"enrollment": map[string]any{"state": "Registered"}})
+	test := func(name, site, phase string) *unstructured.Unstructured {
+		spec := map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"}, "recoveryPointRef": map[string]any{"id": point}}
+		if name != "persons" {
+			spec["schedule"] = map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "every": "7d", "rule": int64(1), "select": "latest"}
+		}
+		if site != "" {
+			spec["schedule"].(map[string]any)["site"] = site
+		}
+		return obj("Restore", "shop", name, spec, map[string]any{"phase": phase})
+	}
+	for name, tc := range map[string]struct {
+		restores []*unstructured.Unstructured
+		sites    []string
+	}{
+		"a test that names site-b":      {[]*unstructured.Unstructured{test("b", "site-b", "Running")}, []string{"site-b"}},
+		"a test that names no site":     {[]*unstructured.Unstructured{test("plain", "", "Running")}, []string{""}},
+		"a person's":                    {[]*unstructured.Unstructured{test("persons", "", "Running")}, []string{""}},
+		"both":                          {[]*unstructured.Unstructured{test("plain", "", "Running"), test("b", "site-b", "Running")}, []string{"", "site-b"}},
+		"the one of site-b is finished": {[]*unstructured.Unstructured{test("plain", "", "Running"), test("b", "site-b", api.Succeeded)}, []string{""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objects := []runtime.Object{ds}
+			for _, r := range tc.restores {
+				objects = append(objects, r)
+			}
+			k := KubeFetchable{Dyn: sealAPI.Dynamic(dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+				api.DataSets: "DataSetList", api.DataSets.GroupVersion().WithResource("restores"): "RestoreList",
+			}, objects...))}
+			for _, site := range []string{"", "site-b", "site-c"} {
+				if _, err := k.Fetchable(t.Context(), "shop", "orders", point, site); (err == nil) != slices.Contains(tc.sites, site) {
+					t.Errorf("site %q: %v", site, err)
+				}
+			}
+		})
 	}
 }
 
@@ -82,10 +125,10 @@ func TestTheFinalPointOfAnUnfinishedRestoreIntoAnotherStoreIsFetchable(t *testin
 	k := KubeFetchable{Dyn: sealAPI.Dynamic(dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		api.DataSets: "DataSetList", api.DataSets.GroupVersion().WithResource("restores"): "RestoreList",
 	}, ds, into("moving", api.ModeInto, "Running")))}
-	if _, err := k.Fetchable(t.Context(), "shop", "orders", final); err != nil {
+	if _, err := k.Fetchable(t.Context(), "shop", "orders", final, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.Fetchable(t.Context(), "shop", "orders", other); err == nil {
+	if _, err := k.Fetchable(t.Context(), "shop", "orders", other, ""); err == nil {
 		t.Fatal("fetched a point the Restore did not take")
 	}
 	// only an into names its point in its status; a finished one hands out nothing
@@ -93,7 +136,7 @@ func TestTheFinalPointOfAnUnfinishedRestoreIntoAnotherStoreIsFetchable(t *testin
 		k := KubeFetchable{Dyn: sealAPI.Dynamic(dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 			api.DataSets: "DataSetList", api.DataSets.GroupVersion().WithResource("restores"): "RestoreList",
 		}, ds, r))}
-		if _, err := k.Fetchable(t.Context(), "shop", "orders", final); err == nil {
+		if _, err := k.Fetchable(t.Context(), "shop", "orders", final, ""); err == nil {
 			t.Fatalf("%s: fetched a point no unfinished into took", r.GetName())
 		}
 	}
@@ -109,11 +152,11 @@ func TestTheImportsPointOfAnUnfinishedRestoreIsFetchableFromTheImport(t *testing
 	k := KubeFetchable{Dyn: sealAPI.Dynamic(dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		api.DataSets: "DataSetList", api.DataSets.GroupVersion().WithResource("restores"): "RestoreList",
 	}, ds, r))}
-	src, err := k.Fetchable(t.Context(), "shop", "orders", point)
+	src, err := k.Fetchable(t.Context(), "shop", "orders", point, "")
 	if err != nil || src != (Source{Import: "sw-1", DataSet: "app/orders", To: "shop/orders"}) {
 		t.Fatalf("%+v %v", src, err)
 	}
-	if _, err := k.Fetchable(t.Context(), "shop", "orders", other); err == nil {
+	if _, err := k.Fetchable(t.Context(), "shop", "orders", other, ""); err == nil {
 		t.Fatal("an import's Restore fetched a point of this cluster")
 	}
 }

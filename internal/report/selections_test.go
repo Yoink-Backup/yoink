@@ -142,3 +142,49 @@ func TestAPersonsFailedTestOfAnOlderPointIsNotTheNewestPoints(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// atSiteB is selecting with a weekly rule for the newest point's copy at site-b, whose test passed in time.
+func atSiteB() Facts {
+	f := selecting()
+	tier := f.Declared.Tiers["gold"]
+	tier.RestoreTests = append(tier.RestoreTests, statusview.TierTest{Every: 7 * day, Select: []string{"latest"}, Site: "site-b"})
+	f.Declared.Tiers["gold"] = tier
+	f.DataSets[0].Schedule.RestoreTestCadences = append(f.DataSets[0].Schedule.RestoreTestCadences, api.TestCadence{Tier: "gold", Select: "latest", Every: "168h", Site: "site-b"})
+	f.DataSets[0].Finished = append(f.DataSets[0].Finished,
+		statusview.FinishedRestore{Restore: "orders-latest-b", Mode: "drill", Phase: "Succeeded", Class: "Verified", Finished: ago(3 * day), Site: "site-b"})
+	return f
+}
+
+// A test of the copy at a site is judged apart from the same selection's at the capture site: neither one's pass
+// stands for the other's.
+func TestACopysRestoreTestIsJudgedApart(t *testing.T) {
+	c := control(t, atSiteB(), ControlRestoreTest)
+	if n := len(c.Evidence.Selections); c.Status != Compliant || n != 4 || c.Evidence.RestoreTest.Restore != "orders-latest" || !strings.Contains(c.Reason, "latest at site site-b") {
+		t.Fatalf("%+v", c)
+	}
+	if s := c.Evidence.Selections[3]; s.Select != "latest" || s.Site != "site-b" || s.RestoreTest == nil || s.RestoreTest.Restore != "orders-latest-b" || s.LimitSeconds <= int64((7*day).Seconds()) {
+		t.Fatalf("%+v", s)
+	}
+	for name, tc := range map[string]struct {
+		brk  func(*Facts)
+		says string
+	}{
+		"never run at the site":     {func(f *Facts) { without(f, "orders-latest-b") }, "latest at site site-b: no restore test"},
+		"failed at the site":        {func(f *Facts) { r := finished(f, "orders-latest-b"); r.Phase, r.Class = "Failed", "CopyUnavailable" }, "latest at site site-b: the last restore test, orders-latest-b, failed"},
+		"overdue at the site":       {func(f *Facts) { finished(f, "orders-latest-b").Finished = ago(30 * day) }, "latest at site site-b: the last restore test passed"},
+		"run at another site":       {func(f *Facts) { finished(f, "orders-latest-b").Site = "site-c" }, "latest at site site-b: no restore test"},
+		"only the site's test left": {func(f *Facts) { without(f, "orders-latest") }, "no restore test is recorded"},
+		"failed at the site, not yet in the records": {func(f *Facts) {
+			f.Restores = []statusview.Restore{{Namespace: "shop", Name: "orders-b-2", DataSet: "orders", Mode: "drill", Created: *ago(time.Hour),
+				Schedule: &api.RunSchedule{Select: "latest", Site: "site-b"}, Outcome: statusview.Condition{Status: metav1.ConditionFalse, Reason: "CopyUnavailable"}}}
+		}, "latest at site site-b: restore test orders-b-2 did not pass"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := atSiteB()
+			tc.brk(&f)
+			if c := control(t, f, ControlRestoreTest); c.Status != NonCompliant || !strings.HasPrefix(c.Reason, tc.says) {
+				t.Fatalf("%s (%s), want %s (%s)", c.Status, c.Reason, NonCompliant, tc.says)
+			}
+		})
+	}
+}

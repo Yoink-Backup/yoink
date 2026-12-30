@@ -85,7 +85,8 @@ A failed run names a class of the failure catalog in `reason` (for example `OutO
 
 7. To hold a tier to its recovery objectives, add alerts on `yoink_restore_seconds` and
    `yoink_restore_data_age_seconds` by `tier` with your own thresholds. Take `select=""` for a recovery point
-   objective: restore tests of the oldest or a random point restore old data on purpose. The chart's rules judge the
+   objective: restore tests of the oldest or a random point restore old data on purpose. Take `location=""` as well where
+   a rule names a site, unless the objective covers a restore from that site. The chart's rules judge the
    restore tests' outcome and arrival, not your recovery objectives.
 
 8. Watch what your object storage holds:

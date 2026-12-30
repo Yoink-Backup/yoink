@@ -32,6 +32,20 @@ type catalogs struct {
 	point string
 	// imported is the import whose point the catalog is (ImportCatalog), of the other cluster's data set app/orders
 	imported string
+	// site is the only site whose copy can be read, unless unread says why not
+	site   string
+	unread error
+}
+
+// CopyCatalog reads the copy of the one site: the capture site's point is no answer for it.
+func (c catalogs) CopyCatalog(ctx context.Context, site, namespace, dataSet, point string) (PointDeclarations, error) {
+	if site != c.site {
+		return PointDeclarations{}, fmt.Errorf("no key of site %s", site)
+	}
+	if c.unread != nil {
+		return PointDeclarations{}, c.unread
+	}
+	return c.PointCatalog(ctx, namespace, dataSet, point)
 }
 
 var dumpEvidence = procedure.Input{Path: "/point/database.dump", Bytes: 4711, Digest: "sha256:" + strings.Repeat("f", 64)}

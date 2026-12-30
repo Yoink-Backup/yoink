@@ -243,11 +243,15 @@ type sealedPoint struct {
 }
 
 // tested is how the newest restore test of each point ended, by the point's ID, of the runs the cluster still has
-// (newest first).
+// (newest first). A test of the copy at a site its rule names says nothing of the capture site's, which a person's
+// restore reads.
 func tested(runs []runView) map[string]string {
 	outcomes := map[string]string{}
 	for _, r := range runs {
 		if r.Kind != statusview.RunTest || r.RequestedPoint == "" || outcomes[r.RequestedPoint] != "" {
+			continue
+		}
+		if rule := r.Trigger.Rule; rule != nil && rule.Site != "" {
 			continue
 		}
 		switch r.Outcome {

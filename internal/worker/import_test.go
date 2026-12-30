@@ -28,7 +28,7 @@ import (
 // namespace/dataSet/point.
 type importRestores map[string]broker.Source
 
-func (r importRestores) Fetchable(_ context.Context, namespace, dataSet, point string) (broker.Source, error) {
+func (r importRestores) Fetchable(_ context.Context, namespace, dataSet, point, _ string) (broker.Source, error) {
 	src, ok := r[namespace+"/"+dataSet+"/"+point]
 	if !ok {
 		return broker.Source{}, os.ErrNotExist

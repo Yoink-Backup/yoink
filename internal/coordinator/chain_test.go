@@ -18,7 +18,7 @@ import (
 // chains answers the broker's chain request from a fixed answer per point ("" for the newest).
 type chains map[string]broker.ChainAnswer
 
-func (c chains) Chain(_ context.Context, namespace, dataSet, point string) (broker.ChainAnswer, error) {
+func (c chains) Chain(_ context.Context, namespace, dataSet, point, _ string) (broker.ChainAnswer, error) {
 	if namespace != "shop" || dataSet != "orders" {
 		return broker.ChainAnswer{}, nil
 	}

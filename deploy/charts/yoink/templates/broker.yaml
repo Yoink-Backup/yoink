@@ -1,6 +1,7 @@
 {{- /*
 The broker (`yoink broker`): the one holder of the cluster's writer key, which adds and reads back in the capture site's
-stores only. A seal or fetch Job sends its projected ServiceAccount token (audience backup-broker); the broker checks it
+stores only. For the restore tests that name another site (broker.testSites) it holds a second key per site, which only
+reads. A seal or fetch Job sends its projected ServiceAccount token (audience backup-broker); the broker checks it
 with a TokenReview, takes the namespace from it, admits only the coordinator's accounts yoink-seal and yoink-fetch for a
 DataSet's run there, and answers with presigned requests for that data set's place only, each bound to its body's
 checksum and to a key that does not exist yet. For a restore it derives the namespace's key from the cluster's restore
@@ -13,6 +14,8 @@ rotation needs no restart.
 {{- if not (regexMatch "^age1[02-9ac-hj-np-z]{58}$" .) }}{{ fail (printf "escrow.recipients: %s is no age recipient (age1…)" .) }}{{ end }}
 {{- end }}
 {{- $capture := include "yoink.captureSite" $ | fromJson }}
+{{- $broker := . }}
+{{- $testSites := include "yoink.testSites" $ | fromJson }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -85,17 +88,25 @@ spec:
             - {{ printf "--site=%s" $capture.name | quote }}
             {{- include "yoink.brokerStoreFlags" (dict "root" $) | nindent 12 }}
             - {{ printf "--backup-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .pointsClass)) | quote }}
-            # how long a point surely stays kept, for the restore tests that pick an older one: the points store's lock, and
-            # no longer than the objects store's lock of the objects a point reuses (30 days less than its own)
-            {{- $locks := dict }}
-            {{- range $capture.stores }}{{ $_ := set $locks .class (int .days) }}{{ end }}
-            - {{ printf "--backup-lock-days=%d" (max 0 (min (int (get $locks .pointsClass)) (sub (int (get $locks $.Values.storageCatalog.objectsClass)) 30))) | quote }}
+            # how long a point surely stays kept, for the restore tests that pick an older one (yoink.keptDays)
+            - {{ printf "--backup-lock-days=%s" (include "yoink.keptDays" (dict "root" $ "site" $capture)) | quote }}
             - {{ printf "--record-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .recordsClass)) | quote }}
             - {{ printf "--object-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" $.Values.storageCatalog.objectsClass)) | quote }}
             {{- range $recipients }}
             - {{ printf "--escrow=%s" . | quote }}
             {{- end }}
             - --key-dir=/etc/yoink/writer
+            {{- range $name := keys $testSites | sortAlpha }}
+            {{- $site := get $testSites $name }}
+            {{- $flag := dict "name" $name "driver" ($site.driver | default "s3") "endpoint" (trimSuffix "/" $site.endpoint) "region" $site.region
+                "pathStyle" (and $.Values.storageCatalog.pathStyle (eq ($site.driver | default "s3") "s3")) "accountKey" (eq ($site.credential | default "identity") "accountKey")
+                "backupBucket" (include "yoink.bucket" (dict "site" $site "class" $broker.pointsClass)) "objectBucket" (include "yoink.bucket" (dict "site" $site "class" $.Values.storageCatalog.objectsClass)) }}
+            # a site whose copies the restore tests that name it read, with its key of --test-key-dir
+            - {{ printf "--test-site=%s" (toJson $flag) | quote }}
+            {{- end }}
+            {{- if $testSites }}
+            - --test-key-dir=/etc/yoink/test-reader
+            {{- end }}
             - --master-file=/etc/yoink/master/master
             - {{ printf "--upload-grant=%s" .uploadGrant | quote }}
             - {{ printf "--read-grant=%s" .readGrant | quote }}
@@ -115,12 +126,23 @@ spec:
           securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
           volumeMounts:
             - { name: writer, mountPath: /etc/yoink/writer, readOnly: true }
+            {{- if $testSites }}
+            - { name: test-reader, mountPath: /etc/yoink/test-reader, readOnly: true }
+            {{- end }}
             - { name: master, mountPath: /etc/yoink/master, readOnly: true }
       volumes:
         - name: writer
           secret:
             secretName: {{ $.Values.keys.writer | quote }}
             {{- include "yoink.keyItems" (dict "root" $ "only" "capture") | nindent 12 }}
+        {{- if $testSites }}
+        - name: test-reader
+          secret:
+            secretName: {{ required "keys.testReader: the Secret with the read-only key of each site of broker.testSites" $.Values.keys.testReader | quote }}
+            # the other restore tests and the backups need no such key: the broker serves them while its Secret is missing
+            optional: true
+            {{- include "yoink.keyItems" (dict "root" $ "only" "test") | nindent 12 }}
+        {{- end }}
         - { name: master, secret: { secretName: {{ $.Values.keys.master | quote }}, items: [{ key: master, path: master }] } }
 ---
 apiVersion: policy/v1

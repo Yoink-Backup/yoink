@@ -17,7 +17,7 @@ The boundaries, each with what enforces it:
 | No key in a cluster can delete a backup | Compliance locks on every bucket; writers only add objects (`If-None-Match: *`, or an Azure grant that may only create); the copier never deletes or replaces an object and sends no lock headers |
 | Data is encrypted before it leaves its namespace | The seal Job encrypts each part with age in the data's namespace; the broker hands out presigned PUTs, never a key |
 | A namespace reaches only its own backups | The broker reads the namespace from the caller's ServiceAccount token (TokenReview) and grants only that namespace's objects, for one run |
-| A cluster reads and writes only its own backups, except through an import | Each cluster's broker key writes only its own prefix and site; the copier and reader keys are per site. A `ClusterBackupImport` lets a cluster read named data sets of another cluster's repositories for at most a day ([imports](#imports)) |
+| A cluster reads and writes only its own backups, except through an import | Each cluster's writer key reaches only its own prefix and site; the copier and reader keys are per site, and so are the broker's test reader keys. A `ClusterBackupImport` lets a cluster read named data sets of another cluster's repositories for at most a day ([imports](#imports)) |
 | A restore test's target reaches nothing | Zero-egress network policy, no ServiceAccount token, and a fail-closed isolation check from inside the target ([restore targets](#restore-targets)) |
 | Only the coordinator runs the platform's Jobs | Admission policies reserve the accounts `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and `yoink-target`, their bindings, Jobs and Pods to the coordinator |
 | A step never signs in to the cluster, with one exception | Steps run without a ServiceAccount token, and the coordinator refuses a grant's projected token for the API server's audiences; only an `apiServerToken` grant gives a step a token for the cluster ([API server tokens](#api-server-tokens)) |
@@ -33,13 +33,17 @@ The boundaries, each with what enforces it:
 | --- | --- | --- |
 | The trust zone's escrow key (age) | The hosting's escrow; its private half is never in a cluster | Every part of every point is an age file encrypted to it |
 | The namespace's key (age) | The broker, which derives it (HKDF-SHA-256) from the cluster's restore master | The second recipient of every part, for the scheduled restore tests |
-| The cluster's writer key | The broker alone | Signing requests for one object at a time. Steps hold no storage key |
+| The cluster's writer key | The broker alone | Signing requests for one object at a time, at the capture site only. Steps hold no storage key |
+| A test reader key per further site, where restore tests name one (none by default) | The broker alone | Signing reads of the copies at that site for those restore tests. It writes nothing |
 | The copier's, the reader's and the archive API's keys | Each component, its own | [What each may do](hosting-contract.md#keys) |
 
 The broker signs for one object only while a run needs it:
 
 - **Uploads** only for a seal of a `Backup` that finished its capture.
 - **Reads** only while an unfinished `Restore` names the point.
+- **Reads at another site than the capture site** only while the unfinished `Restore` is a restore test whose schedule
+  names that site. Only the scheduler sets a schedule, from a tier's rule, and no one can change it afterwards. The
+  broker never answers from another copy than the named one, and never uses the writer key for it.
 
 For a scheduled restore test of an older point the broker also names one of a data set's points to the coordinator,
 from the capture site's listing and manifests. For the replacement checks it names a data set's oldest kept point of

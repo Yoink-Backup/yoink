@@ -202,6 +202,7 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 	rule := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 2, "every": "24h", "select": "latest"}
 	covering := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 2, "every": "24h", "select": "latest",
 		"covers": []map[string]any{{"select": "oldest", "slot": "2026-11-27T00:00:00Z"}}}
+	atSite := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 3, "every": "168h", "select": "latest", "site": "site-b"}
 	check := map[string]any{"kind": "ClusterBackupProcedure", "name": "postgres", "generation": 4, "replaced": "generation 3", "which": "oldest"}
 	change := map[string]any{"digest": "sha256:" + strings.Repeat("a", 64), "stepImage": "registry.example/yoink@sha256:" + strings.Repeat("b", 64)}
 	for _, tc := range []struct {
@@ -213,6 +214,8 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 		{"the scheduler's restore test names its tier rule", scheduler, "drill", map[string]any{"schedule": rule}, false, true},
 		// a DataSet's only point is its newest and its oldest one: one restore test stands for both selections
 		{"the scheduler's restore test covers another selection", scheduler, "drill", map[string]any{"schedule": covering}, false, true},
+		{"the scheduler's restore test names a site", scheduler, "drill", map[string]any{"schedule": atSite}, false, true},
+		{"a person's restore test that names a site", "requester", "drill", map[string]any{"schedule": atSite}, true, false},
 		{"the scheduler's restore test without its tier rule", scheduler, "drill", nil, false, false},
 		{"the scheduler's restore beside", scheduler, "beside", map[string]any{"schedule": rule, "reason": "r"}, false, false},
 		{"a step's restore test", "system:serviceaccount:shop:yoink-step", "drill", map[string]any{"schedule": rule}, false, false},

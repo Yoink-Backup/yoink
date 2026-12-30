@@ -36,10 +36,12 @@ type Tier struct {
 	PlanRef, RetentionRef string
 }
 
-// TierTest is one restore-test rule of a tier: how often, and which points it tests ("latest": the newest).
+// TierTest is one restore-test rule of a tier: how often, which points it tests ("latest": the newest) and, where it
+// names one, the site whose copy of them it reads.
 type TierTest struct {
 	Every  time.Duration
 	Select []string
+	Site   string
 }
 
 // ReadTier reads a BackupTier's cadence, restore-test rules and references, as TierOf does.
@@ -59,8 +61,9 @@ func TierOf(o *unstructured.Unstructured) (Tier, error) {
 		RetentionRef string `json:"retentionRef"`
 		CaptureEvery string `json:"captureEvery"`
 		RestoreTests []struct {
-			Every  string   `json:"every"`
-			Select []string `json:"select"`
+			Every   string   `json:"every"`
+			Select  []string `json:"select"`
+			SiteRef string   `json:"siteRef"`
 		} `json:"restoreTests"`
 	}
 	if err := api.Decode(o.Object, &spec, "spec"); err != nil {
@@ -73,7 +76,7 @@ func TierOf(o *unstructured.Unstructured) (Tier, error) {
 	t := Tier{CaptureEvery: every, PlanRef: spec.PlanRef, RetentionRef: spec.RetentionRef}
 	for _, rule := range spec.RestoreTests {
 		if every, err := api.ParseCadence(rule.Every); err == nil {
-			t.RestoreTests = append(t.RestoreTests, TierTest{Every: every, Select: rule.Select})
+			t.RestoreTests = append(t.RestoreTests, TierTest{Every: every, Select: rule.Select, Site: rule.SiteRef})
 		}
 	}
 	return t, nil

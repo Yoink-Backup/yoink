@@ -137,12 +137,16 @@ func TestAttentionKeepsOnlyOutstandingRestoreFailures(t *testing.T) {
 	scheduled.Schedule = &api.RunSchedule{Tier: "daily", Rule: 1, Select: "oldest"}
 	newRule := ok
 	newRule.Schedule = &api.RunSchedule{Tier: "daily", Rule: 2, Select: "latest"}
+	atSite := old
+	atSite.Schedule = &api.RunSchedule{Tier: "daily", Rule: 1, Select: "oldest", Site: "site-b"}
+	noSite := ok
+	noSite.Schedule = &api.RunSchedule{Tier: "daily", Rule: 1, Select: "oldest"}
 	for _, tc := range []struct {
 		name string
 		runs []linkedRestore
 		want int
 	}{
-		{"successful retry", []linkedRestore{ok, old}, 0}, {"repeat failures", []linkedRestore{old, old}, 1}, {"retry in progress", []linkedRestore{pending, old}, 1}, {"cluster", []linkedRestore{ok, other}, 1}, {"recreated dataset", []linkedRestore{ok, replaced}, 1}, {"different recovery request", []linkedRestore{targetOK, target}, 1}, {"historical point", []linkedRestore{otherPoint, ok, historic}, 1}, {"older point passed", []linkedRestore{olderOK, old}, 1}, {"older point retried", []linkedRestore{olderOK, ok, olderFailed}, 0}, {"older point failed", []linkedRestore{ok, olderFailed}, 1}, {"procedure changed", []linkedRestore{checkOK, checked}, 0}, {"schedule rule", []linkedRestore{newRule, ok, scheduled}, 1}} {
+		{"successful retry", []linkedRestore{ok, old}, 0}, {"repeat failures", []linkedRestore{old, old}, 1}, {"retry in progress", []linkedRestore{pending, old}, 1}, {"cluster", []linkedRestore{ok, other}, 1}, {"recreated dataset", []linkedRestore{ok, replaced}, 1}, {"different recovery request", []linkedRestore{targetOK, target}, 1}, {"historical point", []linkedRestore{otherPoint, ok, historic}, 1}, {"older point passed", []linkedRestore{olderOK, old}, 1}, {"older point retried", []linkedRestore{olderOK, ok, olderFailed}, 0}, {"older point failed", []linkedRestore{ok, olderFailed}, 1}, {"procedure changed", []linkedRestore{checkOK, checked}, 0}, {"schedule rule", []linkedRestore{newRule, ok, scheduled}, 1}, {"copy at another site", []linkedRestore{noSite, atSite}, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := fmt.Sprint(tc.runs)
 			got := needAttention(tc.runs)

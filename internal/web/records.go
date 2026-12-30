@@ -313,8 +313,8 @@ type attention struct {
 // a previous failure. Keep the original slice intact for the rest of the overview and run history.
 func needAttention(restores []linkedRestore) []linkedRestore {
 	type scope struct {
-		cluster, namespace, dataset, uid, mode, check, point, tier, selection string
-		rule                                                                  int
+		cluster, namespace, dataset, uid, mode, check, point, tier, selection, site string
+		rule                                                                        int
 	}
 	seen := make(map[scope]bool)
 	var failures []linkedRestore
@@ -333,7 +333,7 @@ func needAttention(restores []linkedRestore) []linkedRestore {
 			// a passed test of one older point says nothing of another, or of the newest one
 			key.check, key.point = api.CheckOlderPoint, r.RequestedPoint
 		case r.Schedule != nil:
-			key.check, key.tier, key.selection, key.rule = "schedule", r.Schedule.Tier, r.Schedule.Select, r.Schedule.Rule
+			key.check, key.tier, key.selection, key.site, key.rule = "schedule", r.Schedule.Tier, r.Schedule.Select, r.Schedule.Site, r.Schedule.Rule
 		case r.ChangeTest != nil:
 			key.check = "change"
 		case r.Mode != api.ModeDrill:

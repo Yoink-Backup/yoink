@@ -41,7 +41,7 @@ type missedPick struct {
 func (s *Scheduler) choose(ctx context.Context, ds *unstructured.Unstructured, t dueTest, latest string) (string, *api.UnavailableTest, error) {
 	key := string(ds.GetUID()) + "/" + t.selection + "/" + t.slot.Format(time.RFC3339)
 	unavailable := func(m missedPick) *api.UnavailableTest {
-		return &api.UnavailableTest{Select: t.selection, Rule: t.rule, Reason: m.reason, Message: m.message}
+		return &api.UnavailableTest{Select: t.selection, Site: t.site, Rule: t.rule, Reason: m.reason, Message: m.message}
 	}
 	if m, ok := s.missed[key]; ok && s.Now().Sub(m.at) < pickRetry {
 		return "", unavailable(m), nil

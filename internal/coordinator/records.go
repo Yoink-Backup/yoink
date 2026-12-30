@@ -299,7 +299,9 @@ func (r *Runner) keepRecords(ctx context.Context, namespace, dataSet string, add
 // shownRestores is how many finished restores a DataSet's status shows, the newest; maxReason how much of a reason.
 const (
 	shownRestores = 10
-	maxReason     = 256
+	// shownOlder bounds what the status shows besides them, so that no number of sites outgrows its CRD's list
+	shownOlder = 100
+	maxReason  = 256
 )
 
 // restoreSummary is one finished restore in a DataSet's status.restores (v1alpha2.DataSetRestore).
@@ -322,23 +324,36 @@ type restoreSummary struct {
 	Unreleased     string `json:"unreleased,omitempty"`
 	// Selects are what a scheduled restore test selected, where that is more than the newest point.
 	Selects []string `json:"selects,omitempty"`
+	// Site is the site whose copy a scheduled restore test read, where its rule names one.
+	Site string `json:"site,omitempty"`
 }
 
 // shownRecords are the records a DataSet's status shows, oldest first: the newest shownRestores and, when they are
 // older than those, the newest restore test, the newest restore a person asked for and the newest replacement check,
 // so the status always says how each of the three last went; a restore test of each other selection than the newest
-// point counts as a kind of its own.
+// point counts as a kind of its own, and so does each selection's at each site a rule names.
 func shownRecords(records []RestoreRecord) []RestoreRecord {
 	from := max(0, len(records)-shownRestores)
-	var kept []int // of the records older than the newest
-	for _, kind := range []string{"restore", "drill", api.CheckReplacement, "drill/" + api.SelectOldest, "drill/" + api.SelectRandom} {
-		is := func(rec RestoreRecord) bool {
-			selections := recordSelections(rec)
-			if selection, ok := strings.CutPrefix(kind, "drill/"); ok {
-				return recordKind(rec) == "drill" && slices.Contains(selections, selection)
-			}
-			return recordKind(rec) == kind && (selections == nil || slices.Contains(selections, api.SelectLatest))
+	kinds := []func(RestoreRecord) bool{
+		func(rec RestoreRecord) bool { return recordKind(rec) == "restore" },
+		func(rec RestoreRecord) bool { return recordKind(rec) == api.CheckReplacement },
+	}
+	sites := make([]string, len(records))
+	for i, rec := range records {
+		sites[i] = recordSite(rec)
+	}
+	slices.Sort(sites)
+	for _, site := range slices.Compact(sites) {
+		for _, selection := range runnable {
+			kinds = append(kinds, func(rec RestoreRecord) bool {
+				selections := recordSelections(rec)
+				return recordKind(rec) == "drill" && recordSite(rec) == site &&
+					(slices.Contains(selections, selection) || (selections == nil && selection == api.SelectLatest))
+			})
 		}
+	}
+	var kept []int // of the records older than the newest
+	for _, is := range kinds {
 		if slices.ContainsFunc(records[from:], is) {
 			continue
 		}
@@ -350,8 +365,9 @@ func shownRecords(records []RestoreRecord) []RestoreRecord {
 		}
 	}
 	slices.Sort(kept)
+	kept = slices.Compact(kept)
 	var shown []RestoreRecord
-	for _, i := range slices.Compact(kept) {
+	for _, i := range kept[max(0, len(kept)-shownOlder):] {
 		shown = append(shown, records[i])
 	}
 	return append(shown, records[from:]...)
@@ -379,6 +395,13 @@ func recordSelections(rec RestoreRecord) []string {
 	return out
 }
 
+// recordSite is the site whose copy a scheduled restore test read, "" where its rule names none and for every other
+// restore.
+func recordSite(rec RestoreRecord) string {
+	site, _ := rec.Schedule["site"].(string)
+	return site
+}
+
 // recordKind is what a record is: its Check where it has one, else a restore test (`drill`) or a restore a person
 // asked for.
 func recordKind(rec RestoreRecord) string {
@@ -393,7 +416,7 @@ func recordKind(rec RestoreRecord) string {
 
 func summaryOf(rec RestoreRecord) restoreSummary {
 	s := restoreSummary{Restore: rec.Restore, Mode: rec.Mode, Check: rec.Check, Class: rec.Class, RequestedBy: rec.RequestedBy, Reason: rec.Reason, Tier: rec.Tier, Finished: rec.Finished,
-		Phase: rec.Phase, Point: rec.Point, Selects: recordSelections(rec)}
+		Phase: rec.Phase, Point: rec.Point, Selects: recordSelections(rec), Site: recordSite(rec)}
 	if len(s.Reason) > maxReason {
 		s.Reason = s.Reason[:maxReason]
 	}

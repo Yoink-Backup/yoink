@@ -101,7 +101,10 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 // archive's catalog, chunk index and evidence, checked against the manifest.
 func (j *Job) pointContents(ctx context.Context, point string) (*repository.Manifest, *repository.PointContents, error) {
 	var answer broker.ReadAnswer
-	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: point}, &answer, answerLimit); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: point, Site: j.Site}, &answer, answerLimit); err != nil {
+		return nil, nil, err
+	}
+	if err := broker.AnswersFor(j.Site, answer.Site); err != nil {
 		return nil, nil, err
 	}
 	if repository.PointID(answer.PointManifest) != point {

@@ -212,8 +212,10 @@ A **Restore** asks for one point of one DataSet, in one mode:
 | `into` | Takes a final point of the data set and restores that point into another existing, empty store of the namespace; with `spec.import`, restores another cluster's point into the data set's own store instead, and takes no final point; only on a person's request with a reason |
 | `recover` | Overwrites the data set's own store with a chosen point, after a final point of what it holds and a restore test of the chosen one; only for kinds whose procedure declares `recover`, on a person's request with a reason |
 
-A **restore test** is a Restore in mode `drill`. The coordinator schedules restore tests from the tier's
-`restoreTests` rules, of the newest, the oldest or a random kept point, and a person can ask for one. Either way these steps follow:
+A **restore test** is a Restore in mode `drill`. The coordinator schedules restore tests from the tier's `restoreTests`
+rules, of the newest, the oldest or a random kept point, at the capture site or from [the copy at another
+site](reference/procedure-runs.md#which-copy-a-restore-test-reads), and a person can ask for one. Either way these steps
+follow:
 
 1. The coordinator fetches the point (`yoink-fetch`).
 2. The coordinator runs the procedure's `prepare` steps.

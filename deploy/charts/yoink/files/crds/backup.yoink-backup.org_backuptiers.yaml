@@ -122,7 +122,8 @@ spec:
                   reads it and removes it again. A store without a tier gets none: its external points are observed only.
                 properties:
                   restoreTests:
-                    description: The rules, as for the tier's own points.
+                    description: 'The rules, as for the tier''s own points. They name
+                      no siteRef: an external point lies at its maker''s.'
                     items:
                       properties:
                         copies:
@@ -151,6 +152,14 @@ spec:
                           minItems: 1
                           type: array
                           x-kubernetes-list-type: set
+                        siteRef:
+                          description: |-
+                            The BackupSite whose copy of the selected point the test reads, and no other copy: it waits for one that has not
+                            arrived yet, and fails without it. The site holds one of the plan's copies, and the broker holds a read-only key
+                            for it (chart values broker.testSites). Unset, the test reads the copy at the capture site.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
                       required:
                       - copies
                       - every
@@ -159,6 +168,10 @@ spec:
                     maxItems: 32
                     minItems: 1
                     type: array
+                    x-kubernetes-validations:
+                    - message: 'An external point lies at its maker''s: its restore
+                        tests name no siteRef.'
+                      rule: self.all(r, !has(r.siteRef))
                 required:
                 - restoreTests
                 type: object
@@ -223,6 +236,14 @@ spec:
                       minItems: 1
                       type: array
                       x-kubernetes-list-type: set
+                    siteRef:
+                      description: |-
+                        The BackupSite whose copy of the selected point the test reads, and no other copy: it waits for one that has not
+                        arrived yet, and fails without it. The site holds one of the plan's copies, and the broker holds a read-only key
+                        for it (chart values broker.testSites). Unset, the test reads the copy at the capture site.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                   required:
                   - copies
                   - every

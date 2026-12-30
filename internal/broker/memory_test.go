@@ -76,7 +76,7 @@ func (c benchCluster) Review(_ context.Context, token string) (string, string, e
 	return "web", token, nil
 }
 func (benchCluster) Sealable(context.Context, string, string, string) error { return nil }
-func (benchCluster) Fetchable(context.Context, string, string, string) (Source, error) {
+func (benchCluster) Fetchable(context.Context, string, string, string, string) (Source, error) {
 	return Source{}, nil
 }
 

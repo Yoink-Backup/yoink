@@ -81,3 +81,40 @@ func TestEachSelectionsRestoreTestIsServedApart(t *testing.T) {
 		}
 	}
 }
+
+// A restore test of the copy at a site proves another thing than the same selection's at the capture site: its series
+// name the site as their location, and those of the tests that name none stay as they are.
+func TestACopysRestoreTestIsServedApart(t *testing.T) {
+	ds := dataSet("shop", "carts", map[string]any{"subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "carts"},
+		"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}})
+	ds.Object["status"] = map[string]any{
+		"restoreTestCadences": []any{map[string]any{"tier": "t1", "select": "latest", "every": "1d"}, map[string]any{"tier": "t1", "select": "latest", "every": "7d", "site": "site-b"}},
+		"restores": []any{
+			map[string]any{"restore": "carts-test-latest-site-b", "mode": "drill", "site": "site-b", "tier": "t1", "phase": "Failed", "finished": "2026-12-01T04:00:00Z"},
+			map[string]any{"restore": "carts-test-latest", "mode": "drill", "tier": "t1", "phase": "Succeeded", "finished": "2026-12-01T05:00:00Z"},
+			// no rule names site-c any more
+			map[string]any{"restore": "carts-test-latest-site-c", "mode": "drill", "site": "site-c", "tier": "t1", "phase": "Failed", "finished": "2026-12-01T06:00:00Z"},
+		}}
+	client := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{api.DataSets: "DataSetList"}, ds)
+	observed, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, r, reg := setup(t)
+	r.Restored, r.RestoreTests = observed.Restored, observed.RestoreTests
+	r.Poll(context.Background())
+	out := series(reg)
+	for _, want := range []string{
+		`yoink_restore_passed{dataset="shop/carts",tier="t1",type="drill"} 1`,
+		`yoink_restore_passed{dataset="shop/carts",location="site-b",tier="t1",type="drill"} 0`,
+		`yoink_restore_test_interval_seconds{dataset="shop/carts",tier="t1"} 86400`,
+		`yoink_restore_test_interval_seconds{dataset="shop/carts",location="site-b",tier="t1"} 604800`,
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("no %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "site-c") {
+		t.Errorf("a site no rule names is still served:\n%s", out)
+	}
+}

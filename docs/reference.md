@@ -20,7 +20,7 @@ hosting must provide, the [resources](resources.md) pages list every field of ev
 | [Store backends](reference/store-backends.md) | What the platform asks of a backend, A tier across three backends, S3-compatible backends, Keys of each driver |
 | [Storage permissions](reference/storage-permissions.md) | Actions per identity, What the table implies |
 | [Storage quotas](reference/storage-quotas.md) | What a quota counts, Which quota binds, States and enforcement, Who evaluates, Metrics, Alerts |
-| [The broker and the workers](reference/broker-and-workers.md) | How the broker knows its caller, Requests, The seal's uploads, Imports of another cluster's backups |
+| [The broker and the workers](reference/broker-and-workers.md) | How the broker knows its caller, Requests, Copies at other sites, The seal's uploads, Imports of another cluster's backups |
 | [The copier and the reader](reference/copier-and-age-reader.md) | The placement they read, The copier, The reader, Observed data sets, Stores and keys, The inventory, Held namespaces, The subject's readiness |
 | [Procedure runs](reference/procedure-runs.md) | A Backup, What a step is given, Chains, A Restore, Replacements, Change tests, Why a step failed, What a step logged, Permissions, Deployment check |
 | [Procedure restore admission](reference/procedure-restore-admission.md) | Flags and endpoints, Deployment, What the webhook checks, Restore beside the live data, Recover the data set's own store |

@@ -384,6 +384,13 @@ spec:
                     maxLength: 32
                     minLength: 1
                     type: string
+                  site:
+                    description: |-
+                      The BackupSite whose copy of the point the test reads, where the rule names one (siteRef). The broker grants the
+                      test reads of that copy alone.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
                   slot:
                     description: The slot's start.
                     format: date-time

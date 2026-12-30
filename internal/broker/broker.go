@@ -8,9 +8,10 @@
 // fetch reads only the point an open Restore of its namespace asks for. Every upload grant names one key under
 // <cluster>/<namespace>/<data set>/ of the in-region repository and signs x-amz-checksum-sha256 (so the body must be the
 // one the Job hashed) and If-None-Match: * (so it never replaces an object), and never Content-MD5, which some providers
-// do not check. The broker signs nothing for the second region: the copier writes that copy with an identity of its own.
-// For a read the broker presigns reads of the point's parts and derives the namespace's key from the cluster's restore
-// master.
+// do not check. The broker writes at no other site: the copier writes the copies there with an identity of its own. It
+// reads another site's copies only for a scheduled restore test that names the site, with a read-only key of that site
+// (test_site.go). For a read the broker presigns reads of the point's parts and derives the namespace's key from the
+// cluster's restore master.
 package broker
 
 import (
@@ -60,6 +61,10 @@ type Config struct {
 	PartSize     int
 	Coordinator  string // the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs
 	Archive      string // the archive API's ServiceAccount, <namespace>/<name>: the one that asks for downloads (download.go)
+	// TestSites are the sites besides the capture site whose copies scheduled restore tests may read, by name, and
+	// TestKeyDir holds the read-only key of each as KeyDir holds the writer's; none by default.
+	TestSites  map[string]TestSite
+	TestKeyDir string
 }
 
 // Reviewer authenticates a worker's token: its namespace and ServiceAccount. An error that says nothing of the token,
@@ -90,6 +95,8 @@ type Server struct {
 	Now      func() time.Time
 	// Open opens a bucket of the region's object storage with the writer's key; tests point it at the stand-in.
 	Open func(bucket string, key store.Credentials) (store.Store, error)
+	// OpenTestSite opens a bucket of one of Config.TestSites with that site's read-only key.
+	OpenTestSite func(site, bucket string, key store.Credentials) (store.Store, error)
 	// Sealable finds the captured procedure runs the seal account may write.
 	Sealable SealableRuns
 	// Fetchable finds the procedure points an open Restore asks for, which the fetch account may read.
@@ -182,6 +189,8 @@ type Read struct {
 	DataSet string `json:"dataSet"`
 	// Point names a procedure point by its manifest's SHA-256: the only way the fetch account reads.
 	Point string `json:"point,omitempty"`
+	// Site is the site whose copy the Restore's schedule names, and no other; empty for a Restore that names none.
+	Site string `json:"site,omitempty"`
 	// Checkpoint asks the seal account's read for a checkpoint, of a run before Run, the seal's own current run.
 	Checkpoint bool   `json:"checkpoint,omitempty"`
 	Run        string `json:"run,omitempty"`
@@ -191,6 +200,9 @@ type Read struct {
 // its run and grants each segment's read by its name, and holds no manifest.
 type ReadAnswer struct {
 	Run string `json:"run"`
+	// Site is the request's, whose copy the grants read: an answer without the site asked for is of another copy, as a
+	// broker that knows no sites gives it.
+	Site string `json:"site,omitempty"`
 	// PointManifest holds a procedure point's manifest exactly as stored, whose SHA-256 is the point's ID (as bytes:
 	// JSON encoding would compact it as JSON). It is the answer's one copy: a manifest can take most of a request's memory.
 	PointManifest []byte                 `json:"pointManifest,omitempty"`
@@ -306,15 +318,20 @@ func (s *Server) dataSet(ctx context.Context, namespace, name string) (repositor
 
 // fetchable checks that an unfinished Restore of the namespace asks for the point and says where it reads it, keeping
 // a positive verdict on a point of the cluster's own for VerdictsFor: a fetch and a restore test ask for a point's
-// objects many times. An import's verdict is never kept, so its expiry and removal count at once.
-func (s *Server) fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error) {
-	key := "fetch:" + namespace + "/" + dataSet + "/" + point
+// objects many times. An import's verdict is never kept, so its expiry and removal count at once. A verdict holds for
+// the site the Restore names alone.
+func (s *Server) fetchable(ctx context.Context, namespace, dataSet, point, site string) (Source, error) {
+	key := "fetch:" + namespace + "/" + dataSet + "/" + point + "@" + site
 	if s.verdicts.allowed(key, s.Now()) {
 		return Source{}, nil
 	}
-	src, err := s.Fetchable.Fetchable(ctx, namespace, dataSet, point)
+	src, err := s.Fetchable.Fetchable(ctx, namespace, dataSet, point, site)
 	if err != nil {
-		return Source{}, err
+		at := ""
+		if site != "" {
+			at = " at site " + site
+		}
+		return Source{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s%s: %v", repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: dataSet}, point, at, err)
 	}
 	if src.Import == "" {
 		s.verdicts.keepAllowed(key, s.Now())

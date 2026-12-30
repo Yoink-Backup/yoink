@@ -29,10 +29,11 @@ What the tier chooses: how often a data set is backed up, the plan that places i
 | `spec.compression.maxLevel` | integer (int32) | The highest zstd level a DataSet or a procedure may choose; 22 when unset. |
 | `spec.compression.minLevel` | integer (int32) | The lowest zstd level a DataSet or a procedure may choose; 1 when unset. |
 | `spec.externalPoints` | object | The restore tests of the external points of the tier's stores: the points someone else makes of them, such as a provider's snapshots, which an ExternalPointPolicy lists. Each rule restores a point as a copy at its maker, reads it and removes it again. A store without a tier gets none: its external points are observed only. |
-| `spec.externalPoints.restoreTests` | list of object | The rules, as for the tier's own points. Required. |
+| `spec.externalPoints.restoreTests` | list of object | The rules, as for the tier's own points. They name no siteRef: an external point lies at its maker's. Required. |
 | `spec.externalPoints.restoreTests[].copies` | string | onlineOnly: the test reads a copy at an online site. Required. One of `onlineOnly`. |
 | `spec.externalPoints.restoreTests[].every` | string | How often the rule runs: a number and m, h or d, such as 7d. Required. |
 | `spec.externalPoints.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the other, and selections that come to the same point are tested once. Required. |
+| `spec.externalPoints.restoreTests[].siteRef` | string | The BackupSite whose copy of the selected point the test reads, and no other copy: it waits for one that has not arrived yet, and fails without it. The site holds one of the plan's copies, and the broker holds a read-only key for it (chart values broker.testSites). Unset, the test reads the copy at the capture site. |
 | `spec.planRef` | string | The BackupPlan that places the tier's points. Required. |
 | `spec.requiredDomainsByAge` | list of object | How many failure domains must hold a point up to an age. The program does not read it: the reader judges every point against the plan's requiredIndependentDomains. |
 | `spec.requiredDomainsByAge[].min` | integer | The fewest failure domains that hold the point. Required. |
@@ -41,4 +42,5 @@ What the tier chooses: how often a data set is backed up, the plan that places i
 | `spec.restoreTests[].copies` | string | onlineOnly: the test reads a copy at an online site. Required. One of `onlineOnly`. |
 | `spec.restoreTests[].every` | string | How often the rule runs: a number and m, h or d, such as 7d. Required. |
 | `spec.restoreTests[].select` | list of string | Which points each run restores: the latest, the oldest the repository surely still keeps for the test, a random one of those, or several of these. A data set's tests of a tier that selects more than the latest run one after the other, and selections that come to the same point are tested once. Required. |
+| `spec.restoreTests[].siteRef` | string | The BackupSite whose copy of the selected point the test reads, and no other copy: it waits for one that has not arrived yet, and fails without it. The site holds one of the plan's copies, and the broker holds a read-only key for it (chart values broker.testSites). Unset, the test reads the copy at the capture site. |
 | `spec.retentionRef` | string | The RetentionStrategy that keeps the tier's points. Required. |

@@ -3,7 +3,8 @@
 ## Overview
 
 In a cluster the platform's steps hold no provider key (`internal/broker`, `internal/worker`). The broker is the one
-holder of the cluster's writer key. The seal and fetch Jobs ask it for grants: presigned requests for one object each.
+holder of the cluster's writer key, and of the read-only keys for [copies at other sites](#copies-at-other-sites). The
+seal and fetch Jobs ask it for grants: presigned requests for one object each.
 This page lists the broker's requests, how it knows its caller and how it serves another cluster's points, for
 whoever operates or reviews the platform.
 
@@ -47,7 +48,27 @@ at all), so it does not ask the API server for each grant of a seal or a fetch t
 | `POST /v1/oldest` | The coordinator's ServiceAccount only | The names of a data set's oldest kept points, one per procedure generation and set of runtimes, for the [replacement checks](procedure-runs.md#replacement-checks) |
 | `POST /v1/download` | The archive API's ServiceAccount only, on behalf of the person the API server authenticated | A range of at most 64 MiB of a point's file, or of the tar of all its files, in plaintext, once a SubjectAccessReview finds that the person may get `recoverypoints/download` of the point. The broker records every download it serves as an Event on the DataSet ([downloads](archive-api.md#downloads)) |
 
-The broker signs nothing for the second region.
+The broker writes at the capture site only.
+
+## Copies at other sites
+
+A restore test whose rule [names a site](procedure-runs.md#which-copy-a-restore-test-reads) reads the copy there. Its
+`read`, `objects`, `catalog` and `chain` requests carry `site`, and the broker:
+
+- answers one only while an unfinished `Restore` of the data set and point has that site in `spec.schedule.site`, for
+  the coordinator's requests too. A request without `site` is answered only for a `Restore` that names none;
+- signs with the site's own read-only key, from that site's points and objects repositories, and never from another
+  site's. It signs a read of the objects without the version ID the point records, which is the capture site's;
+- repeats `site` in the answer. The coordinator and the workers take no answer without it, as a broker of an earlier
+  version gives.
+
+| Flag | Chart value |
+| --- | --- |
+| `--test-site=<JSON>`, one per site: `name`, `driver`, `endpoint`, `region`, `pathStyle`, `accountKey`, `backupBucket`, `objectBucket` | `broker.testSites`, by name, from `storageCatalog.sites` |
+| `--test-key-dir`, laid out per site as `--key-dir` | `keys.testReader` |
+
+Without the flag or the key the broker refuses the request with 409 and says which of the two is missing for which
+site. Everything else it serves stays unaffected.
 
 ## The seal's uploads
 

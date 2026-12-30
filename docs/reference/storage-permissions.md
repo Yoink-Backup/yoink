@@ -18,6 +18,8 @@ Google Cloud Storage's equivalents.
 | Identity | Buckets | Actions |
 | --- | --- | --- |
 | The broker (the cluster's writer) | the in-region repositories, the objects repository included | `PutObject`, `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The broker's test reader, for restore tests that [name a site](procedure-runs.md#which-copy-a-restore-test-reads) | that site's points repository | `GetObject`, `ListBucket` |
+| The broker's test reader | that site's objects repository | `GetObject` |
 | The copier | the repositories a copy reads from (earlier copies' sites) | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The copier | every copy's bucket at its site | `PutObject`, `ListBucket` |
 | The copier | every preservation class's bucket at its site, and no other bucket for these | `PutObject`, `GetObject`, `GetObjectVersion`, `GetObjectRetention`, `ListBucket` |
@@ -36,8 +38,9 @@ Google Cloud Storage's equivalents.
   objects, so no right on a repository grows. The reader lists each preserved copy and reads
   the locks of its objects. No identity gets a delete, retention or policy right.
 - **Readers read versions.** Every identity that reads a repository needs `GetObjectVersion` too, since the objects
-  repository's parts are read by their version ID.
-- **Grants use the broker's key.** A seal's upload and a fetch's read go through the broker's presigned requests,
+  repository's parts are read by their version ID. The test reader alone does not: a point names the versions of the
+  capture site, so a copy is read by key and each part is checked against its length and SHA-256.
+- **Grants use the broker's keys.** A seal's upload and a fetch's read go through the broker's presigned requests,
   so both need the broker's actions above. A fetch without `GetObjectVersion` on the objects repository fails with
   `object storage answered 403`.
 - **A procedure's source is not the platform's.** A capture step's own binding is the data set's and is granted by the

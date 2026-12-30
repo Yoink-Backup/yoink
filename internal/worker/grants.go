@@ -174,10 +174,13 @@ func (g *partGrants) send(refs []broker.ObjectRef, from, to partAt) *grantCall {
 	}
 	g.call = c
 	go func() {
-		req := broker.Objects{DataSet: g.job.DataSet, Point: g.point, Objects: refs}
+		req := broker.Objects{DataSet: g.job.DataSet, Point: g.point, Site: g.job.Site, Objects: refs}
 		var answer broker.ObjectsAnswer
 		err := g.job.Broker.Post(g.ctx, "/v1/objects", req, &answer, answerLimit)
 		var id *age.X25519Identity
+		if err == nil {
+			err = broker.AnswersFor(g.job.Site, answer.Site)
+		}
 		if err == nil {
 			id, err = repository.ReadIdentity(answer.Identity)
 		}

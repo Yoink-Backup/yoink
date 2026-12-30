@@ -221,11 +221,13 @@ type brokerServing struct {
 	stopDelay        time.Duration
 	// importNamespace is the namespace of the ClusterBackupImports' Secrets; empty serves no import
 	importNamespace string
+	// openTestSite opens a repository of one of the --test-site sites
+	openTestSite func(site, bucket string, key store.Credentials) (store.Store, error)
 }
 
 func brokerFlags(args []string) (c broker.Config, open func(string, store.Credentials) (store.Store, error), serving brokerServing, err error) {
 	fs := flagset.New("broker", flag.ContinueOnError)
-	var escrow list
+	var escrow, testSites list
 	fs.StringVar(&c.Cluster, "cluster", "", "the cluster's name, the repository's first path element")
 	fs.StringVar(&c.Region, "region", "", "the in-region repositories' region, which the s3 driver signs its requests for")
 	fs.StringVar(&c.Site, "site", "", "the capture site, whose directory of --key-dir holds the writer's key (default: --region, for a site named like its region)")
@@ -235,6 +237,8 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	fs.StringVar(&c.ObjectBucket, "object-bucket", "", "the objects repository: the stored objects that runs reference")
 	fs.Var(&escrow, "escrow", "the trust zone's escrow recipient, age1… (repeatable)")
 	fs.StringVar(&c.KeyDir, "key-dir", "/etc/yoink/writer", "the writer's keys: the directory <site> of its --site with the files access_key and secret_key")
+	fs.Var(&testSites, "test-site", `a site besides the capture site whose copies a scheduled restore test may read, as JSON (repeatable): {"name", "driver", "endpoint", "region", "pathStyle", "accountKey", "backupBucket", "objectBucket"}; none by default`)
+	fs.StringVar(&c.TestKeyDir, "test-key-dir", "/etc/yoink/test-reader", "the read-only keys of the --test-site sites, laid out per site as --key-dir")
 	fs.StringVar(&c.MasterFile, "master-file", "/etc/yoink/master/master", "the cluster's restore master: its bytes, at least 32")
 	fs.DurationVar(&c.UploadFor, "upload-grant", 15*time.Minute, "how long an upload grant lasts")
 	fs.DurationVar(&c.ReadFor, "read-grant", time.Hour, "how long a read grant lasts")
@@ -285,7 +289,9 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 		return c, nil, serving, err
 	}
 	c.Escrow, c.PartSize = escrow, repository.PartSize
-	return c, open, brokerServing{audience: *audienceFlag, listen: *listenFlag, stopDelay: *stopDelay, importNamespace: *importNamespace}, nil
+	serving = brokerServing{audience: *audienceFlag, listen: *listenFlag, stopDelay: *stopDelay, importNamespace: *importNamespace}
+	c.TestSites, serving.openTestSite, err = parseTestSites(testSites, c.Site)
+	return c, open, serving, err
 }
 
 func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
@@ -309,7 +315,7 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 		// the ClusterBackupImports through which a Restore reads another cluster's point, and their repositories
 		Imports:    broker.KubeImports{Dyn: dyn, Core: core, Namespace: serving.importNamespace},
 		OpenImport: openImport,
-		Now:        time.Now, Open: open, Log: log,
+		Now:        time.Now, Open: open, OpenTestSite: serving.openTestSite, Log: log,
 	}
 	if c.Archive != "" {
 		// a download's person is asked about with a SubjectAccessReview and recorded as an Event on the DataSet
@@ -374,6 +380,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	point := fs.String("point", "/point", "a seal's captured point directory")
 	sealDir := fs.String("seal", api.SealDir, "a seal's directory with catalog.json and evidence.json from the coordinator")
 	recoveryPoint := fs.String("recovery-point", "", "a fetch's point, by its manifest's sha256:<hex>")
+	site := fs.String("site", "", "the site whose copy of the point a fetch and its stream server read, and no other; empty: the capture site's")
 	fetchOut := fs.String("fetch-out", api.FetchDir, "a fetch's directory for the point's catalog.json and evidence.json")
 	verifyArtifacts := fs.Bool("verify-artifacts", false, "a fetch's check of every chunk of the point's artifacts before it ends, for a Restore that writes a store people use")
 	streams := fs.String("streams", api.StreamDir, "a stream server's directory, where the steps ask for their streams")
@@ -388,7 +395,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	}
 	job := &worker.Job{
 		Broker: &broker.Client{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 2 * time.Minute}},
-		HTTP:   worker.ObjectClient(), DataSet: *dataSet, Tier: *tier,
+		HTTP:   worker.ObjectClient(), DataSet: *dataSet, Site: *site, Tier: *tier,
 		Interval: *interval, Version: version, Now: time.Now, Log: log, ObjectWorkers: *objectWorkers,
 	}
 	switch args[0] {

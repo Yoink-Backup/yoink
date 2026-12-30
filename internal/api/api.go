@@ -276,6 +276,8 @@ type RestoreSpec struct {
 	From    string       `json:"from,omitempty"` // a switch-back's: the copy the store serves, which it leaves
 	// Import is an into's from another cluster's backups (ImportSpec): the import, its data set and the point.
 	Import *RestoreImport `json:"import,omitempty"`
+	// Schedule is a scheduled restore test's: the tier rule and slot that started it, which never change.
+	Schedule *RunSchedule `json:"schedule,omitempty"`
 }
 
 // ProcedureBound identifies a restore addressed to a DataSet and a recovery point through the procedure API.

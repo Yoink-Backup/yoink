@@ -97,6 +97,30 @@ other namespace. */ -}}
 {{- toJson (required (printf "storageCatalog.captureSite: no site %s in storageCatalog.sites" $name) (get (include "yoink.sites" . | fromJson) $name)) }}
 {{- end -}}
 
+{{- /* The sites whose copies restore tests read besides the capture site's (broker.testSites) by name, as JSON. */ -}}
+{{- define "yoink.testSites" -}}
+{{- $out := dict }}
+{{- $sites := include "yoink.sites" . | fromJson }}
+{{- range .Values.broker.testSites }}
+{{- if eq . $.Values.storageCatalog.captureSite }}
+{{- fail (printf "broker.testSites: %s is the capture site, whose copies the broker reads with keys.writer" .) }}
+{{- end }}
+{{- $_ := set $out . (required (printf "broker.testSites: no site %s in storageCatalog.sites" .) (get $sites .)) }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{- /* How many days a point surely stays kept at a site (dict "root" "site"), for the restore tests that pick an older one:
+its points store's lock, and no longer than the objects store's lock of the objects a point reuses (30 days less than its
+own). */ -}}
+{{- define "yoink.keptDays" -}}
+{{- $locks := dict }}
+{{- range .site.stores }}{{ $_ := set $locks .class (int .days) }}{{ end }}
+{{- $points := int (get $locks .root.Values.broker.pointsClass) }}
+{{- $objects := int (get $locks .root.Values.storageCatalog.objectsClass) }}
+{{- max 0 (min $points (sub $objects 30)) }}
+{{- end -}}
+
 {{- /* A site's bucket of one store class (dict "site" <site> "class" <class>). */ -}}
 {{- define "yoink.bucket" -}}
 {{- $bucket := "" }}
@@ -142,9 +166,15 @@ one argument per line, each a YAML list item. */ -}}
 {{- end -}}
 
 {{- /* The items of a key Secret laid out as the program reads keys (config.Key): per site a directory <site> with the
-files access_key and secret_key, from the Secret's keys <site>_access_key and <site>_secret_key (dict "root" "only"). */ -}}
+files access_key and secret_key, from the Secret's keys <site>_access_key and <site>_secret_key (dict "root" "only": the
+"capture" site, the "test" sites of broker.testSites, or every site). */ -}}
 {{- define "yoink.keyItems" -}}
-{{- $sites := ternary (list (include "yoink.captureSite" .root | fromJson)) (values (include "yoink.sites" .root | fromJson)) (eq (.only | default "") "capture") }}
+{{- $sites := list }}
+{{- if eq (.only | default "") "capture" }}
+{{- $sites = list (include "yoink.captureSite" .root | fromJson) }}
+{{- else }}
+{{- $sites = values (include (ternary "yoink.testSites" "yoink.sites" (eq (.only | default "") "test")) .root | fromJson) }}
+{{- end }}
 {{- $identity := dict }}
 {{- range $sites }}{{ $_ := set $identity .name (and (eq (.driver | default "s3") "azureBlob") (ne (.credential | default "identity") "accountKey")) }}{{ end }}
 items:

@@ -21,11 +21,11 @@ type countedRestorable struct {
 	asked int
 }
 
-func (c *countedRestorable) Fetchable(ctx context.Context, namespace, dataSet, point string) (broker.Source, error) {
+func (c *countedRestorable) Fetchable(ctx context.Context, namespace, dataSet, point, site string) (broker.Source, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.asked++
-	return c.open.Fetchable(ctx, namespace, dataSet, point)
+	return c.open.Fetchable(ctx, namespace, dataSet, point, site)
 }
 
 func (c *countedRestorable) set(key string, open bool) {

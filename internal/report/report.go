@@ -116,9 +116,11 @@ type Evidence struct {
 	Selections []SelectionEvidence `json:"restoreTestSelections,omitempty"`
 }
 
-// SelectionEvidence is how the restore test of one point selection ended.
+// SelectionEvidence is how the restore test of one point selection ended, at the site whose copy the tier's rule names,
+// if any.
 type SelectionEvidence struct {
 	Select       string               `json:"select"`
+	Site         string               `json:"site,omitempty"`
 	Status       Status               `json:"status"`
 	Reason       string               `json:"reason"`
 	LimitSeconds int64                `json:"limitSeconds,omitempty"`

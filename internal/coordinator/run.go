@@ -101,7 +101,10 @@ type Runner struct {
 	// PlacementDeadline is how long a run's stream server and the step Pods beside it may stay unschedulable before
 	// the server moves or the run fails (server_placement.go); DefaultPlacementDeadline when zero.
 	PlacementDeadline time.Duration
-	StepResources     core.ResourceRequirements
+	// CopyWait is how long after its request a restore test waits for the point's copy at the site it names: as long as
+	// the copier may take to bring it there.
+	CopyWait      time.Duration
+	StepResources core.ResourceRequirements
 	// TransferResources bound the seal, stream and fetch workers' containers; the package's TransferResources when
 	// they bound nothing
 	TransferResources core.ResourceRequirements
@@ -1707,7 +1710,7 @@ func (r *Runner) previousEnd(ctx context.Context, namespace, dataSet string) (st
 	if r.Chains == nil {
 		return "", declaration(errors.New("the coordinator reads no chains: a chained procedure needs the broker"))
 	}
-	answer, err := r.Chains.Chain(ctx, namespace, dataSet, "")
+	answer, err := r.Chains.Chain(ctx, namespace, dataSet, "", "")
 	if err != nil {
 		return "", err
 	}

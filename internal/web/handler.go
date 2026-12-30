@@ -99,6 +99,7 @@ func pages(p place) *template.Template {
 		"contains":  strings.Contains,
 		"firstOf":   firstOf,
 		"selection": selection,
+		"atSite":    atSite,
 		"join":      strings.Join,
 		"everyOf":   everyOf,
 		"ref":       func(t metav1.Time) *metav1.Time { return &t },

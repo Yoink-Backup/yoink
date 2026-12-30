@@ -102,6 +102,13 @@ type BackupTierRestoreTest struct {
 	// +listType=set
 	// +required
 	Select []BackupTierRestoreTestSelectItem `json:"select,omitempty"`
+	// The BackupSite whose copy of the selected point the test reads, and no other copy: it waits for one that has not
+	// arrived yet, and fails without it. The site holds one of the plan's copies, and the broker holds a read-only key
+	// for it (chart values broker.testSites). Unset, the test reads the copy at the capture site.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	SiteRef string `json:"siteRef,omitempty"`
 }
 
 // ---
@@ -115,9 +122,10 @@ func init() {
 
 // BackupTierExternalPoints is what a tier says of its stores' external points.
 type BackupTierExternalPoints struct {
-	// The rules, as for the tier's own points.
+	// The rules, as for the tier's own points. They name no siteRef: an external point lies at its maker's.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:XValidation:rule=`self.all(r, !has(r.siteRef))`,message=`An external point lies at its maker's: its restore tests name no siteRef.`
 	// +required
 	RestoreTests []BackupTierRestoreTest `json:"restoreTests,omitempty"`
 }

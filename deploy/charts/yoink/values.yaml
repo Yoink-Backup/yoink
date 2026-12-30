@@ -44,6 +44,7 @@ keys:
   archive: yoink-archive-key      # the archive API's log bucket
   archiveSeed: yoink-archive-seed # the seed of the archive API's identity
   catalog: yoink-catalog-key      # the archive API's: lists and reads the repositories of every site
+  testReader: ""                  # the broker's second key, for broker.testSites: lists and reads their stores, writes nothing
 
 # The administrator's placement: where copies lie and for how long. Sites are failure domains, each with its stores, one
 # bucket per store class, locked in compliance mode for the class's days; plans list a tier's copies by site and class;
@@ -93,9 +94,16 @@ storageCatalog:
   #    windows:
   #      - {select: {everySealedPoint: true}, keepFor: 30d, copies: [primary, remote]}
   # each tier, a BackupTier of that name: the interval between two backups, its plan and retention strategy, and how often
-  # and which points its restore test restores: latest, oldest, random or several of these
+  # and which points its restore test restores: latest, oldest, random or several of these. restoreTest reads the capture
+  # site's copy; each of siteRestoreTests reads the copy at its site instead, and no other: a site of broker.testSites
   tiers: {}
-  #  standard: {interval: 24h, planRef: two-sites, retentionRef: rolling-30d, restoreTest: {interval: 168h, select: [latest]}}
+  #  standard:
+  #    interval: 24h
+  #    planRef: two-sites
+  #    retentionRef: rolling-30d
+  #    restoreTest: {interval: 168h, select: [latest]}
+  #    siteRestoreTests:
+  #      - {siteRef: site-b, interval: 168h, select: [latest]}
 
 broker:
   replicas: 2
@@ -105,6 +113,9 @@ broker:
   # the store classes of the capture site the broker writes points and restore records to
   pointsClass: points
   recordsClass: records
+  # the sites besides the capture site whose copies the tiers' siteRestoreTests read, by name. The broker reads them with
+  # keys.testReader, a key per site that can only read; with none it reads no site but the capture site
+  testSites: []
   resources:
     requests: {cpu: 20m, memory: 48Mi}
     # requests that come at once each hold their point's manifest, up to 32 MiB, and what they decode of it: four for
@@ -394,8 +405,9 @@ networkPolicy:
     podLabels: {k8s-app: kube-dns}
     # addresses the Pods' DNS queries go to besides those Pods, such as the DNS Service's range or a node-local cache
     cidrs: []
-  # the object storage the seal and fetch Jobs reach through the broker's presigned requests: CIDRs, since portable
-  # policies know no host names (the cilium provider takes host names instead)
+  # the object storage the seal and fetch Jobs reach through the broker's presigned requests, that of broker.testSites
+  # included: CIDRs, since portable policies know no host names (the cilium provider takes host names instead, those of
+  # the sites by itself)
   objectStorage:
     cidrs: []
     hosts: []

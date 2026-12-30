@@ -270,6 +270,7 @@ type tierRule struct {
 	Rule   int
 	Every  string
 	Select string
+	Site   string
 	Covers coveredTests
 }
 

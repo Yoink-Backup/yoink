@@ -129,6 +129,8 @@ type FinishedRestore struct {
 	Class string `json:"class,omitempty"`
 	// Selects are what a scheduled restore test selected, where that is more than the newest point.
 	Selects []string `json:"selects,omitempty"`
+	// Site is the site whose copy a scheduled restore test read, where its rule names one.
+	Site string `json:"site,omitempty"`
 	// Seconds is how long it took from its request; DataAgeSeconds how old the restored data was at the request.
 	Seconds        *int64 `json:"seconds,omitempty"`
 	DataAgeSeconds *int64 `json:"dataAgeSeconds,omitempty"`

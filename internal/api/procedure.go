@@ -95,8 +95,8 @@ type ScheduleStatus struct {
 	// RefusedRestoreTest is the newest scheduled restore test the cluster's admission refused to create, until one is
 	// admitted again.
 	RefusedRestoreTest *RefusedRun `json:"refusedRestoreTest,omitempty"`
-	// RestoreTestCadences is how often each selection is tested, where the tier's rules select more than the newest
-	// point; unset otherwise.
+	// RestoreTestCadences is how often each selection is tested at each site the rules name, where the tier's rules
+	// select more than the newest point or name a site; unset otherwise.
 	RestoreTestCadences []TestCadence `json:"restoreTestCadences,omitempty"`
 	// UnavailableRestoreTests are the selections of the tier's rules that cannot be tested now.
 	UnavailableRestoreTests []UnavailableTest `json:"unavailableRestoreTests,omitempty"`
@@ -133,7 +133,9 @@ const (
 
 // UnavailableTest is a selection of a tier's restore-test rule that cannot be tested now, and why.
 type UnavailableTest struct {
-	Select  string `json:"select"`
+	Select string `json:"select"`
+	// Site is the site whose copy the rule tests, where it names one.
+	Site    string `json:"site,omitempty"`
 	Rule    int    `json:"rule"`
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
@@ -145,22 +147,25 @@ type CoveredTest struct {
 	Slot   metav1.Time `json:"slot"`
 }
 
-// TestCadence is how often the tier's rules test one selection of a data set's points: the shortest cadence of the
-// rules that select it.
+// TestCadence is how often the tier's rules test one selection of a data set's points at one site: the shortest cadence
+// of the rules that select it there. Site is empty for the rules that name none.
 type TestCadence struct {
 	Tier   string `json:"tier"`
 	Select string `json:"select"`
+	Site   string `json:"site,omitempty"`
 	Every  string `json:"every"`
 }
 
 // NextRun is when a scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names it
-// and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
+// and, for a restore test, the rule's number in the tier's restoreTests (from 1), the points it selects and the site
+// whose copy it reads, where the rule names one.
 type NextRun struct {
 	At     metav1.Time `json:"at"`
 	Tier   string      `json:"tier"`
 	Every  string      `json:"every"`
 	Rule   int         `json:"rule,omitempty"`
 	Select string      `json:"select,omitempty"`
+	Site   string      `json:"site,omitempty"`
 }
 
 // BlockedSlot is a backup slot and the run that held it up.
@@ -178,6 +183,8 @@ type RunSchedule struct {
 	Every  string      `json:"every"`
 	Rule   int         `json:"rule,omitempty"`
 	Select string      `json:"select,omitempty"`
+	// Site is the BackupSite whose copy a restore test reads, and no other, where its rule names one.
+	Site string `json:"site,omitempty"`
 	// Covers are the other selections a restore test stands for, having come to the same point.
 	Covers []CoveredTest `json:"covers,omitempty"`
 }

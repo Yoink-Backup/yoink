@@ -98,8 +98,10 @@ type KubeFetchable struct {
 
 // Fetchable resolves a registered procedure-bound DataSet with an unfinished Restore that asks for the point: by its
 // recoveryPointRef, for an into as the final point the coordinator recorded in its status, or for an into from another
-// cluster's backups as its import's point, which the import's repositories serve (Source).
-func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error) {
+// cluster's backups as its import's point, which the import's repositories serve (Source). The Restore's schedule must
+// name site, or none for an empty one: a schedule is the scheduler's alone and never changes, so a restore test gets no
+// other copy than the one its tier rule names, and nobody else a copy at another site.
+func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point, site string) (Source, error) {
 	ds, err := k.Dyn.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})
 	if err != nil {
 		return Source{}, err
@@ -130,6 +132,9 @@ func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point 
 			continue
 		}
 		if api.RestoreFinished(st.Phase) || rs.DataSetRef == nil || rs.DataSetRef.Name != dataSet {
+			continue
+		}
+		if named := rs.Schedule; (named == nil && site != "") || (named != nil && named.Site != site) {
 			continue
 		}
 		if rs.Import != nil {
