@@ -42,7 +42,9 @@ The broker signs for one object only while a run needs it:
 - **Reads** only while an unfinished `Restore` names the point.
 
 For a scheduled restore test of an older point the broker also names one of a data set's points to the coordinator,
-from the capture site's listing and manifests. It grants and decrypts nothing with that answer.
+from the capture site's listing and manifests. For the replacement checks it names a data set's oldest kept point of
+each procedure generation and set of runtimes, with the names and digests the point's catalog froze. It grants and
+decrypts nothing with either answer.
 
 Whoever reads a repository without a key learns little from it:
 

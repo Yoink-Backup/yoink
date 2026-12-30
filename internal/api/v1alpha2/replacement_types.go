@@ -4,8 +4,9 @@ package v1alpha2
 // ReplacementStatus is what the coordinator records of a procedure's or runtime's replacements (spec.replaces): the
 // restore tests that prove its declaration restores the points of what it replaces.
 type ReplacementStatus struct {
-	// ReplacementsVerified: True once a restore test of the oldest and the newest retained point of each replaced
-	// generation or image of each data set passed, False naming the failed ones, Unknown while they run.
+	// ReplacementsVerified: True once a restore test of the oldest stored and the newest retained point of each replaced
+	// generation or image of each data set passed, False naming the failed ones, Unknown while they run or while the
+	// stored points cannot be read.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -34,7 +35,7 @@ type ReplacementCheck struct {
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +required
 	Point string `json:"point"`
-	// oldest or newest of the replaced generation's or image's retained points.
+	// oldest of the replaced generation's or image's stored points, or newest of its retained ones.
 	// +kubebuilder:validation:Enum="oldest";"newest"
 	// +required
 	Which string `json:"which"`

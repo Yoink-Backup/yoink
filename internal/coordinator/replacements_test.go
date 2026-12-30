@@ -3,6 +3,8 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -10,7 +12,9 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -23,6 +27,7 @@ type replacementEnv struct {
 	t        *testing.T
 	platform *dynfake.FakeDynamicClient
 	checks   *Replacements
+	stored   *storedPoints
 	now      time.Time
 }
 
@@ -30,6 +35,26 @@ var (
 	frozenDigest = "sha256:" + strings.Repeat("a", 64)
 	oldImage     = "sha256:" + strings.Repeat("e", 64)
 )
+
+// storedPoints is what the broker says each data set's repository holds, by <namespace>/<name>.
+type storedPoints struct {
+	points map[string][]broker.OldestPoint
+	why    string
+	err    error
+	asked  int
+}
+
+func (s *storedPoints) OldestPoints(_ context.Context, namespace, dataSet string) ([]broker.OldestPoint, string, error) {
+	s.asked++
+	return s.points[namespace+"/"+dataSet], s.why, s.err
+}
+
+// storedPoint is the broker's answer about the point succeededBackup(name, ...) sealed.
+func storedPoint(name string, gen int64, image, run string) broker.OldestPoint {
+	return broker.OldestPoint{Point: "sha256:" + strings.Repeat(name[len(name)-1:], 64), Run: run,
+		Procedure: &procedure.FrozenProcedure{Kind: "ClusterBackupProcedure", Name: "postgres", UID: "uid-postgres", Generation: gen, Digest: frozenDigest},
+		Runtimes:  []procedure.FrozenRuntime{{Kind: "ClusterBackupRuntime", Name: "postgres-client", Digest: image}}}
+}
 
 // succeededBackup is a sealed point of shop/<dataSet> frozen with generation gen of the procedure postgres and the image.
 func succeededBackup(name, dataSet string, gen int64, image, run string, started time.Time) *unstructured.Unstructured {
@@ -67,11 +92,12 @@ func newReplacementEnv(t *testing.T) *replacementEnv {
 		ClusterProcedures: "ClusterBackupProcedureList", NamespacedProcedures: "BackupProcedureList",
 		Runtimes: "ClusterBackupRuntimeList", NamespacedRuntimes: "BackupRuntimeList",
 	}, objects...)
-	e := &replacementEnv{t: t, platform: platform, now: now}
+	e := &replacementEnv{t: t, platform: platform, now: now, stored: &storedPoints{}}
 	e.checks = &Replacements{
 		Runner: &Runner{Cluster: "east", Catalogs: catalogs{}, Platform: coordinatorAPI.Dynamic(platform), Journal: testJournal, Now: func() time.Time { return e.now },
 			Log: slog.New(slog.NewTextHandler(io.Discard, nil))},
 		Failed: NewReplacementMetrics(&metrics.Registry{}),
+		Points: e.stored,
 	}
 	return e
 }
@@ -369,7 +395,8 @@ func (e *replacementEnv) frozenCatalogs(legacy string) *replacementCatalogs {
 		}
 		id, _, _ := unstructured.NestedString(b.Object, "status", "point", "id")
 		c.raw[id] = raw
-		if err := unstructured.SetNestedField(b.Object, frozenProcedure(raw).Digest, "status", "procedure", "digest"); err != nil {
+		frozen, _ := frozenDeclarations(raw)
+		if err := unstructured.SetNestedField(b.Object, frozen.Digest, "status", "procedure", "digest"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := backups.UpdateStatus(t.Context(), b, metav1.UpdateOptions{}); err != nil {
@@ -448,5 +475,156 @@ func TestExistingObjectSetFailureStopsCounting(t *testing.T) {
 	e.pass()
 	if v, _ := e.checks.Failed.Value(labels); v != 1 {
 		t.Fatalf("lost genuine failure: %v", v)
+	}
+}
+
+// onlyRuns replaces the environment's Backups with those of five points of one generation of shop/orders of which the
+// cluster still holds the runs of the last three, as it keeps them; the repository holds all five.
+func (e *replacementEnv) onlyRuns() {
+	t := e.t
+	t.Helper()
+	backups := e.platform.Resource(Backups).Namespace("shop")
+	for _, name := range []string{"orders-1", "orders-2", "orders-3", "orders-4", "quiet-5"} {
+		if err := backups.Delete(t.Context(), name, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range []string{"orders-3", "orders-4", "orders-5"} {
+		b := succeededBackup(name, "orders", 2, oldImage, fmt.Sprintf("2026112%dt000000z", i+2), e.now.Add(time.Duration(i-8)*24*time.Hour))
+		if _, err := backups.Create(t.Context(), b, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.stored.points = map[string][]broker.OldestPoint{"shop/orders": {storedPoint("orders-1", 2, oldImage, "20261120t000000z")}}
+}
+
+func checkedPoints(s api.ReplacementStatusView) string {
+	var got []string
+	for _, c := range s.ReplacementChecks {
+		got = append(got, c.Which+" "+c.Point[7:8]+" "+c.Result)
+	}
+	return strings.Join(got, ", ")
+}
+
+func TestTheOldestPointCheckedIsTheOldestStoredOneNotTheOldestOfTheBackupRuns(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.onlyRuns()
+	e.pass()
+	s := e.status(ClusterProcedures, "", "postgres")
+	if got, want := checkedPoints(s), "oldest 1 Running, newest 5 Pending"; got != want {
+		t.Fatalf("checks %s, want %s", got, want)
+	}
+}
+
+func TestAPointOfAReplacedGenerationThatOnlyTheRepositoryHoldsIsChecked(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.onlyRuns()
+	e.stored.points["shop/orders"] = append(e.stored.points["shop/orders"], storedPoint("orders-2", 1, oldImage, "20261119t000000z"))
+	e.pass()
+	s := e.status(ClusterProcedures, "", "postgres")
+	if got, want := checkedPoints(s), "oldest 2 Running, oldest 1 Pending, newest 5 Pending"; got != want || !strings.HasPrefix(s.ReplacementChecks[0].Replaced, "generation 1 ") {
+		t.Fatalf("checks %s, want %s", got, want)
+	}
+	if c := condition(s); strings.Contains(c.Message, "Backup runs") {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+// The Backup of an oldest stored point is gone, or soon will be, so the broker says whether the point is still there.
+func TestAnOldestStoredPointIsCheckedUntilTheRepositoryNoLongerHoldsIt(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.onlyRuns()
+	e.pass()
+	first := e.status(ClusterProcedures, "", "postgres")
+	e.pass()
+	e.end(first.ReplacementChecks[0].Restore, api.Failed, "the dump is damaged")
+	e.pass()
+	e.pass()
+	if got, want := checkedPoints(e.status(ClusterProcedures, "", "postgres")), "oldest 1 Failed, newest 5 Running"; got != want {
+		t.Fatalf("checks %s, want %s", got, want)
+	}
+	// an unreadable broker drops nothing
+	e.stored.points, e.stored.err = nil, Retryable{errors.New("refused")}
+	e.now = e.now.Add(2 * time.Hour)
+	e.pass()
+	if got, want := checkedPoints(e.status(ClusterProcedures, "", "postgres")), "oldest 1 Failed, newest 5 Running"; got != want {
+		t.Fatalf("checks %s, want %s", got, want)
+	}
+	// the point expires
+	e.stored.err = nil
+	e.stored.points = map[string][]broker.OldestPoint{"shop/orders": {storedPoint("orders-2", 2, oldImage, "20261121t000000z")}}
+	e.now = e.now.Add(2 * time.Hour)
+	e.pass()
+	if got, want := checkedPoints(e.status(ClusterProcedures, "", "postgres")), "newest 5 Running"; got != want {
+		t.Fatalf("checks %s, want %s", got, want)
+	}
+}
+
+func TestAPendingOldestCheckTakesTheOldestPointStoredWhenItStarts(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.onlyRuns()
+	e.stored.points["shop/orders"] = append(e.stored.points["shop/orders"], storedPoint("orders-2", 1, oldImage, "20261119t000000z"))
+	e.pass()
+	// while the check of generation 1 runs, the oldest point of generation 2 expires
+	e.stored.points = map[string][]broker.OldestPoint{"shop/orders": {storedPoint("orders-2", 2, oldImage, "20261121t000000z")}}
+	e.now = e.now.Add(2 * time.Hour)
+	e.pass()
+	s := e.status(ClusterProcedures, "", "postgres")
+	if got, want := checkedPoints(s), "oldest 2 Running, oldest 2 Pending, newest 5 Pending"; got != want {
+		t.Fatalf("checks %s, want %s", got, want)
+	}
+}
+
+// As a scheduled restore test of an older point, a check is not replaced by a weaker one while the broker cannot be
+// read: none starts, the status says why, and a later pass plans again.
+func TestNoReplacementIsCheckedWhileTheStoredPointsCannotBeRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"unreachable":         {Retryable{errors.New(`Post "http://broker.example/v1/oldest?signature=secret": refused`)}, "the broker could not be read"},
+		"an unreadable point": {UnreadablePoint("the catalog of the point of run r cannot be read"), "the catalog of the point of run r cannot be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newReplacementEnv(t)
+			e.onlyRuns()
+			e.stored.err = tc.err
+			e.pass()
+			e.pass()
+			s := e.status(ClusterProcedures, "", "postgres")
+			c := condition(s)
+			if len(e.restores()) != 0 || len(s.ReplacementChecks) != 0 || s.ObservedGeneration != 0 || c.Status != "Unknown" || c.Reason != api.ReasonPickFailed ||
+				c.ObservedGeneration != 4 || !strings.Contains(c.Message, "shop/orders") || !strings.Contains(c.Message, tc.want) || strings.Contains(c.Message, "secret") {
+				t.Fatalf("status %+v", s)
+			}
+			if e.stored.asked != 1 {
+				t.Fatalf("asked %d times within the retry delay", e.stored.asked)
+			}
+			e.stored.err = nil
+			e.now = e.now.Add(pickRetry)
+			e.pass()
+			if got, want := checkedPoints(e.status(ClusterProcedures, "", "postgres")), "oldest 1 Running, newest 5 Pending"; got != want {
+				t.Fatalf("checks %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestAChecksConditionSaysWhenTheStoredPointsAreUnknown(t *testing.T) {
+	e := newReplacementEnv(t)
+	e.onlyRuns()
+	e.stored.points, e.stored.why = nil, "the broker is not told how long the backups' repository keeps a point"
+	e.pass()
+	const want = "not of the stored points: the broker is not told how long the backups' repository keeps a point."
+	s := e.status(ClusterProcedures, "", "postgres")
+	if got := checkedPoints(s); got != "oldest 3 Running, newest 5 Pending" || !strings.HasSuffix(condition(s).Message, want) {
+		t.Fatalf("checks %s, condition %+v", got, condition(s))
+	}
+	e.end(s.ReplacementChecks[0].Restore, api.RestoreVerified, "")
+	e.pass()
+	e.end(e.status(ClusterProcedures, "", "postgres").ReplacementChecks[1].Restore, api.RestoreVerified, "")
+	e.pass()
+	if c := condition(e.status(ClusterProcedures, "", "postgres")); c.Status != "True" || !strings.HasSuffix(c.Message, want) {
+		t.Fatalf("condition %+v", c)
 	}
 }

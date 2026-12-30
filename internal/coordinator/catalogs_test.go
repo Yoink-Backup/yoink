@@ -107,3 +107,15 @@ func TestAPointTheBrokerCannotReadIsNamed(t *testing.T) {
 		t.Fatalf("%q %q %v", point, why, err)
 	}
 }
+
+// A broker of an earlier version has no /v1/oldest: that is an error, never an empty list of points.
+func TestABrokerThatCannotNameTheOldestPointsIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(file, []byte("t"), 0o600)
+	c := BrokerCatalogs{URL: srv.URL, TokenFile: file, HTTP: srv.Client()}
+	if points, why, err := c.OldestPoints(t.Context(), "shop", "orders"); err == nil || points != nil || why != "" {
+		t.Fatalf("%v %q %v", points, why, err)
+	}
+}

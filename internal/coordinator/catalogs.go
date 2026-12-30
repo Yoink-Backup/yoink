@@ -98,6 +98,23 @@ func (b BrokerCatalogs) PickPoint(ctx context.Context, namespace, dataSet, selec
 	return answer.Point, answer.Why, nil
 }
 
+// OldestPoints has the broker name a data set's oldest kept points, one per set of frozen declarations
+// (broker.OldestRequest); why is why it cannot tell.
+func (b BrokerCatalogs) OldestPoints(ctx context.Context, namespace, dataSet string) ([]broker.OldestPoint, string, error) {
+	raw, err := b.post(ctx, "/v1/oldest", broker.OldestRequest{Namespace: namespace, DataSet: dataSet}, 1<<20)
+	if err != nil {
+		return nil, "", err
+	}
+	var answer broker.OldestAnswer
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return nil, "", err
+	}
+	if answer.Failed != "" {
+		return nil, "", UnreadablePoint(answer.Failed)
+	}
+	return answer.Points, answer.Why, nil
+}
+
 // post sends one request to the broker with the coordinator's token and returns its answer of at most limit bytes.
 func (b BrokerCatalogs) post(ctx context.Context, path string, in any, limit int) ([]byte, error) {
 	token, err := os.ReadFile(b.TokenFile)

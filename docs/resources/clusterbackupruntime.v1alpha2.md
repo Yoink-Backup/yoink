@@ -41,7 +41,7 @@ What the coordinator found of its replacements (spec.replaces).
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status.conditions` | list of object | ReplacementsVerified: True once a restore test of the oldest and the newest retained point of each replaced generation or image of each data set passed, False naming the failed ones, Unknown while they run. |
+| `status.conditions` | list of object | ReplacementsVerified: True once a restore test of the oldest stored and the newest retained point of each replaced generation or image of each data set passed, False naming the failed ones, Unknown while they run or while the stored points cannot be read. |
 | `status.conditions[].lastTransitionTime` | string (date-time) | When the condition's status last changed. Required. |
 | `status.conditions[].message` | string | What the condition says, in words for people. Required. |
 | `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
@@ -56,4 +56,4 @@ What the coordinator found of its replacements (spec.replaces).
 | `status.replacementChecks[].replaced` | string | What is replaced: "generation &lt;n&gt;" of a procedure (of its UID), or a runtime's image digest. Required. |
 | `status.replacementChecks[].restore` | string | The Restore that tests it, in the data set's namespace. |
 | `status.replacementChecks[].result` | string | How the restore test went; Skipped when the point could not be tested. Required. One of `Pending`, `Running`, `Succeeded`, `Failed`, `Skipped`. |
-| `status.replacementChecks[].which` | string | oldest or newest of the replaced generation's or image's retained points. Required. One of `oldest`, `newest`. |
+| `status.replacementChecks[].which` | string | oldest of the replaced generation's or image's stored points, or newest of its retained ones. Required. One of `oldest`, `newest`. |

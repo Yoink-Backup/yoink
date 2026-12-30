@@ -24,7 +24,7 @@ whoever operates or reviews the platform.
    ServiceAccounts for the three requests that name them.
 4. A caller sends a request again for up to five minutes while the broker refuses connections or answers 503, as
    during a rollout. A request that only reads or grants (`read`, `objects`, `upload`, `uploads`, `written`, `catalog`,
-   `chain`, `pick`) is also sent again when it gets no answer or its connection breaks, since repeating it changes nothing.
+   `chain`, `pick`, `oldest`) is also sent again when it gets no answer or its connection breaks, since repeating it changes nothing.
    A run's `begin` is not.
 
 The broker keeps a token's review and its own verdict on a seal's run or a fetch's point for 30 seconds (a refusal not
@@ -44,6 +44,7 @@ at all), so it does not ask the API server for each grant of a seal or a fetch t
 | `POST /v1/catalog` | The coordinator's ServiceAccount only | A procedure point's frozen catalog, the declarations its restore steps run from, before anything is decrypted |
 | `POST /v1/chain` | The coordinator's ServiceAccount only | A chained data set's links around a point, read from the manifests alone ([procedure runs](procedure-runs.md)) |
 | `POST /v1/pick` | The coordinator's ServiceAccount only | The name of a data set's oldest or a random kept point, for a scheduled [restore test](procedure-runs.md#which-point-a-restore-test-restores) |
+| `POST /v1/oldest` | The coordinator's ServiceAccount only | The names of a data set's oldest kept points, one per procedure generation and set of runtimes, for the [replacement checks](procedure-runs.md#replacement-checks) |
 | `POST /v1/download` | The archive API's ServiceAccount only, on behalf of the person the API server authenticated | A range of at most 64 MiB of a point's file, or of the tar of all its files, in plaintext, once a SubjectAccessReview finds that the person may get `recoverypoints/download` of the point. The broker records every download it serves as an Event on the DataSet ([downloads](archive-api.md#downloads)) |
 
 The broker signs nothing for the second region.

@@ -33,9 +33,30 @@ type PickAnswer struct {
 	Failed string `json:"failed,omitempty"`
 }
 
-// pickPoint picks a restorable procedure point of the capture site's repository for a restore test, among those the
-// repository surely keeps for drill.TestMargin more: a point's objects are locked for LockDays from its run, after which
-// the storage may remove them. It serves the coordinator only, and answers with the point's name alone.
+// keptPoints lists, oldest first, a data set's points of the capture site's repository that it surely keeps for
+// drill.TestMargin more: a point's objects are locked for LockDays from its run, after which the storage may remove
+// them. why is why the broker cannot tell which those are.
+func (s *Server) keptPoints(ctx context.Context, d repository.DataSet) (c store.Store, kept []repository.Backup, why string, err error) {
+	if s.Config.LockDays <= 0 {
+		return nil, nil, "the broker is not told how long the backups' repository keeps a point (--backup-lock-days), so no older point is known to outlast its restore test", nil
+	}
+	if c, err = s.writer(s.Config.BackupBucket); err != nil {
+		return nil, nil, "", err
+	}
+	objects, err := c.List(ctx, d.Prefix()+"backups/")
+	if err != nil {
+		return nil, nil, "", err
+	}
+	for _, b := range repository.Catalog(objects)[d] {
+		if b.Time.AddDate(0, 0, s.Config.LockDays).After(s.Now().Add(drill.TestMargin)) {
+			kept = append(kept, b)
+		}
+	}
+	return c, kept, "", nil
+}
+
+// pickPoint picks a restorable procedure point for a restore test among the kept points (keptPoints). It serves the
+// coordinator only, and answers with the point's name alone.
 func (s *Server) pickPoint(ctx context.Context, in PickRequest) (PickAnswer, error) {
 	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: in.Namespace, Name: in.DataSet}
 	if err := d.Validate(); err != nil {
@@ -44,22 +65,14 @@ func (s *Server) pickPoint(ctx context.Context, in PickRequest) (PickAnswer, err
 	if in.Seed == "" || (in.Select != api.SelectOldest && in.Select != api.SelectRandom) {
 		return PickAnswer{}, refuse(http.StatusBadRequest, "pick", "a pick names its seed and selects the oldest or a random point")
 	}
-	if s.Config.LockDays <= 0 {
-		return PickAnswer{Why: "the broker is not told how long the backups' repository keeps a point (--backup-lock-days), so no older point is known to outlast its restore test"}, nil
-	}
-	c, err := s.writer(s.Config.BackupBucket)
-	if err != nil {
-		return PickAnswer{}, err
-	}
-	objects, err := c.List(ctx, d.Prefix()+"backups/")
-	if err != nil {
-		return PickAnswer{}, err
+	c, kept, why, err := s.keptPoints(ctx, d)
+	if err != nil || why != "" {
+		return PickAnswer{Why: why}, err
 	}
 	// oldest first
 	var older, newer []repository.Backup
-	for _, b := range repository.Catalog(objects)[d] {
+	for _, b := range kept {
 		switch {
-		case !b.Time.AddDate(0, 0, s.Config.LockDays).After(s.Now().Add(drill.TestMargin)):
 		case in.Select == api.SelectOldest || b.Time.Before(in.Before):
 			older = append(older, b)
 		default:
@@ -87,7 +100,11 @@ func (s *Server) pickPoint(ctx context.Context, in PickRequest) (PickAnswer, err
 		if m.Kind != repository.KindProcedure || m.Payload.Format != repository.PointArchive {
 			continue
 		}
-		retired, err := retiredFormat(ctx, c, b)
+		catalog, err := c.Get(ctx, b.Dir+repository.CatalogName, "", "", maxCatalog)
+		if err != nil {
+			return unreadable("catalog", err)
+		}
+		retired, err := retiredFormat(catalog)
 		if err != nil {
 			return unreadable("catalog", err)
 		}
@@ -102,12 +119,8 @@ func (s *Server) pickPoint(ctx context.Context, in PickRequest) (PickAnswer, err
 }
 
 // retiredFormat reports whether a point was captured in a format no restore reads any more: an artifact of type
-// versionedObjectSet in its frozen procedure.
-func retiredFormat(ctx context.Context, c store.Store, b repository.Backup) (bool, error) {
-	data, err := c.Get(ctx, b.Dir+repository.CatalogName, "", "", maxCatalog)
-	if err != nil {
-		return false, err
-	}
+// versionedObjectSet in the frozen procedure of its catalog.
+func retiredFormat(data []byte) (bool, error) {
 	var catalog struct {
 		Procedure struct {
 			Spec struct {

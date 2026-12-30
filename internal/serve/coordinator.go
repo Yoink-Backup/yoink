@@ -180,7 +180,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	// the moves beside the runs': the replacement checks, the enrollment's coverage, and the recovery bundle where the
 	// deployment keeps one
-	replacements := &coordinator.Replacements{Runner: runner, Failed: coordinator.NewReplacementMetrics(reg)}
+	replacements := &coordinator.Replacements{Runner: runner, Points: catalogs, Failed: coordinator.NewReplacementMetrics(reg)}
 	// the enrollment's coverage: every subject a policy selects, with its registration state, read without writing
 	coverage := &coordinator.Coverage{Now: time.Now, Preview: func(ctx context.Context) ([]enrollment.Result, error) {
 		report, err := registrations.Preview(ctx, nil)
